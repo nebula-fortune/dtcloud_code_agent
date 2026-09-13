@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { fetchSessions } from "../../lib/api";
 import type { SessionSummary } from "../../types";
 
@@ -79,13 +80,14 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
         <span className="text-xs font-semibold uppercase tracking-wide text-muted flex-1">
           {t("sessions.title", { count: sessions.length })}
         </span>
-        <button
-          onClick={onNewSession}
-          className="text-xs px-2 py-0.5 rounded border border-border text-muted hover:text-content hover:border-primary transition-colors"
-          title={t("chat.newSession")}
-        >
-          {t("sessions.new")}
-        </button>
+        <Tooltip content={t("chat.newSession")} side="bottom">
+          <button
+            onClick={onNewSession}
+            className="text-xs px-2 py-0.5 rounded border border-border text-muted hover:text-content hover:border-primary transition-colors"
+          >
+            {t("sessions.new")}
+          </button>
+        </Tooltip>
       </div>
       <div className="flex-1 overflow-y-auto">
         {isLoading && sessions.length === 0 && (
@@ -99,32 +101,36 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
         {sessions.map((session) => {
           const isActive = session.id === currentSessionId;
           return (
-            <button
-              key={session.id}
-              onClick={() => onSelect(session.id)}
-              className={`session-row ${
-                isActive
-                  ? "bg-primary/20 text-content"
-                  : "text-muted hover:bg-surface-2 hover:text-content"
-              }`}
-              title={t("sessions.recoveryTitle", { point: session.recoveryPoint || t("sessions.noUserMessage") })}
-            >
-              <span className={`session-row-dot is-${session.status}`} />
-              <span className="min-w-0 flex-1">
-                <span className="flex min-w-0 items-center gap-2">
-                  <span className="block min-w-0 flex-1 truncate text-xs font-medium">{session.taskSummary || t("sessions.newSession")}</span>
-                  <span className={`session-status is-${session.status}`}>{isActive ? t("sessions.current", { status: statusLabel(session.status) }) : statusLabel(session.status)}</span>
-                </span>
-                <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-content-4">
-                  <span className="truncate font-mono">{session.model || t("sessions.defaultModel")}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="shrink-0">{relativeTime(session.updatedAt)}</span>
-                </span>
-                <span className="mt-1 block truncate text-xs text-content-3">
-                  {t("sessions.recovery", { turn: session.turnCount > 0 ? `#${session.turnCount}` : "-", point: session.recoveryPoint || t("sessions.noMessage") })}
-                </span>
-              </span>
-            </button>
+            // Tooltip 包裹 span 是 inline-flex，[&>span]:w-full 撑满行宽，
+            // 保住 session-row 的整行点击/高亮区域。
+            <div key={session.id} className="[&>span]:w-full">
+              <Tooltip content={t("sessions.recoveryTitle", { point: session.recoveryPoint || t("sessions.noUserMessage") })}>
+                <button
+                  onClick={() => onSelect(session.id)}
+                  className={`session-row ${
+                    isActive
+                      ? "bg-primary/20 text-content"
+                      : "text-muted hover:bg-surface-2 hover:text-content"
+                  }`}
+                >
+                  <span className={`session-row-dot is-${session.status}`} />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="block min-w-0 flex-1 truncate text-xs font-medium">{session.taskSummary || t("sessions.newSession")}</span>
+                      <span className={`session-status is-${session.status}`}>{isActive ? t("sessions.current", { status: statusLabel(session.status) }) : statusLabel(session.status)}</span>
+                    </span>
+                    <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-content-4">
+                      <span className="truncate font-mono">{session.model || t("sessions.defaultModel")}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="shrink-0">{relativeTime(session.updatedAt)}</span>
+                    </span>
+                    <span className="mt-1 block truncate text-xs text-content-3">
+                      {t("sessions.recovery", { turn: session.turnCount > 0 ? `#${session.turnCount}` : "-", point: session.recoveryPoint || t("sessions.noMessage") })}
+                    </span>
+                  </span>
+                </button>
+              </Tooltip>
+            </div>
           );
         })}
       </div>

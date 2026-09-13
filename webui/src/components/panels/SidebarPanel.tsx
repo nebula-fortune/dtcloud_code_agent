@@ -9,10 +9,11 @@ const FileExplorerPanel = lazy(() => import("./FileExplorerPanel").then((module)
 const SkillsPanel = lazy(() => import("./SkillsPanel").then((module) => ({ default: module.SkillsPanel })));
 const McpPanel = lazy(() => import("./McpPanel").then((module) => ({ default: module.McpPanel })));
 const ToolsPanel = lazy(() => import("./ToolsPanel").then((module) => ({ default: module.ToolsPanel })));
-const EmptyPanel = lazy(() => import("./EmptyPanel").then((module) => ({ default: module.EmptyPanel })));
 const SearchPanel = lazy(() => import("./SearchPanel").then((module) => ({ default: module.SearchPanel })));
 const SettingsPanel = lazy(() => import("./SettingsPanel").then((module) => ({ default: module.SettingsPanel })));
 const GitPanel = lazy(() => import("./GitPanel").then((module) => ({ default: module.GitPanel })));
+const RulesPanel = lazy(() => import("./RulesPanel").then((module) => ({ default: module.RulesPanel })));
+const MemoriesPanel = lazy(() => import("./MemoriesPanel").then((module) => ({ default: module.MemoriesPanel })));
 
 function LazyPanel({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();
@@ -26,16 +27,6 @@ function LazyPanel({ children }: { children: React.ReactNode }) {
 interface Props {
   panel: SP;
   onInsertContext?: (path: string) => void;
-}
-
-function RulesPanel() {
-  const { t } = useTranslation();
-  return <EmptyPanel icon="rules" title={t("sidebarPanel.rulesTitle")} description={t("sidebarPanel.rulesEmpty")} />;
-}
-
-function MemoriesPanel() {
-  const { t } = useTranslation();
-  return <EmptyPanel icon="memories" title={t("panel.memories")} description={t("sidebarPanel.memoriesEmpty")} />;
 }
 
 /** 侧栏面板 dispatcher：按 panel id 渲染对应面板组件（每面板一个文件，全部懒加载）。 */
@@ -60,6 +51,11 @@ export function SidebarPanel({ panel, onInsertContext }: Props) {
     case "settings":
       return <LazyPanel><SettingsPanel /></LazyPanel>;
     default:
-      return <div className="p-3 text-xs text-content-4">Panel: {panel}</div>;
+      return <UnknownPanel panel={panel} />;
   }
+}
+
+function UnknownPanel({ panel }: { panel: SP }) {
+  const { t } = useTranslation();
+  return <div className="p-3 text-xs text-content-4">{t("sidebarPanel.unknownPanel", { panel })}</div>;
 }

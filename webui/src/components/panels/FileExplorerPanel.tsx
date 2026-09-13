@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
+import { PanelEmptyState, PanelHeader } from "@dtcloud/shared-ui/components/panels/PanelPrimitives";
 import { LoadingSkeleton } from "@dtcloud/shared-ui/components/LoadingSkeleton";
 import { fetchProjectFiles, type FileEntry } from "../../lib/sidebarApi";
 
@@ -21,25 +23,28 @@ function FileRows({ entries, depth = 0, expanded, children, loadingPath, onToggl
   return entries.map((entry) => {
     const isExpanded = entry.is_dir && expanded.has(entry.path);
     return (
-      <div key={entry.path}>
-        <button
-          type="button"
-          aria-expanded={entry.is_dir ? isExpanded : undefined}
-          className={`w-full text-left text-sm transition-colors flex items-center gap-1 rounded py-0.5 ${entry.is_dir ? "text-content-2 hover:bg-surface-2" : "text-content-3 hover:bg-surface-2 cursor-pointer"} ${selectedPath === entry.path ? "bg-surface-3 text-content" : ""}`}
-          style={{ paddingLeft: depth * 12 }}
-          onClick={() => {
-            if (entry.is_dir) onToggle(entry.path);
-            else {
-              onSelectFile(entry.path);
-              onInsertContext?.(entry.path);
-            }
-          }}
-          title={t(entry.is_dir ? "sidebarPanel.expandPath" : "sidebarPanel.addPath", { path: entry.path })}
-          aria-label={t(entry.is_dir ? "sidebarPanel.expandName" : "sidebarPanel.addFile", { name: entry.name, path: entry.path })}
-        >
-          <Icon name={entry.is_dir ? (isExpanded ? "chevronDown" : "chevronRight") : "file"} size={14} className={entry.is_dir ? "text-warning" : "text-content-4"} />
-          <span className="truncate">{entry.name}</span>
-        </button>
+      // Tooltip 包裹 span 是 inline-flex，[&>span]:w-full 让它撑满行宽，
+      // 保住按钮的整行点击区域与截断布局（否则行塌缩成内容宽）。
+      <div key={entry.path} className="[&>span]:w-full">
+        <Tooltip content={t(entry.is_dir ? "sidebarPanel.expandPath" : "sidebarPanel.addPath", { path: entry.path })}>
+          <button
+            type="button"
+            aria-expanded={entry.is_dir ? isExpanded : undefined}
+            className={`w-full text-left text-sm transition-colors flex items-center gap-1 rounded py-0.5 ${entry.is_dir ? "text-content-2 hover:bg-surface-2" : "text-content-3 hover:bg-surface-2 cursor-pointer"} ${selectedPath === entry.path ? "bg-surface-3 text-content" : ""}`}
+            style={{ paddingLeft: depth * 12 }}
+            onClick={() => {
+              if (entry.is_dir) onToggle(entry.path);
+              else {
+                onSelectFile(entry.path);
+                onInsertContext?.(entry.path);
+              }
+            }}
+            aria-label={t(entry.is_dir ? "sidebarPanel.expandName" : "sidebarPanel.addFile", { name: entry.name, path: entry.path })}
+          >
+            <Icon name={entry.is_dir ? (isExpanded ? "chevronDown" : "chevronRight") : "file"} size={14} className={entry.is_dir ? "text-warning" : "text-content-4"} />
+            <span className="truncate">{entry.name}</span>
+          </button>
+        </Tooltip>
         {isExpanded && (
           loadingPath === entry.path ? (
             <div className="text-xs text-content-4 py-1" style={{ paddingLeft: (depth + 1) * 12 }}>{t("sidebarPanel.loading")}</div>
@@ -98,42 +103,39 @@ export function FileExplorerPanel({ onInsertContext }: { onInsertContext?: (path
   };
 
   return (
-    <div className="p-3">
-      <div className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-content-3 mb-3">
-        <Icon name="files" size={14} />
-        <span>{t("sidebarPanel.projectFiles")}</span>
-        <span className="font-normal normal-case text-content-4">{t("sidebarPanel.fileHint")}</span>
-        {loading && (
-          <LoadingSkeleton
-            className="ml-auto inline-flex"
-            message={t("sidebarPanel.loading")}
-          />
+    <div>
+      <PanelHeader
+        icon="files"
+        title={t("sidebarPanel.projectFiles")}
+        action={loading ? <LoadingSkeleton className="inline-flex" message={t("sidebarPanel.loading")} /> : undefined}
+      />
+      <div className="p-3">
+        <p className="mb-2 text-xs text-content-4">{t("sidebarPanel.fileHint")}</p>
+        {loading && files.length === 0 ? (
+          <div className="space-y-1">
+            {[1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="h-4 shimmer rounded" />
+            ))}
+          </div>
+        ) : error ? (
+          <p className="text-xs text-danger">{t("sidebarPanel.loadFailed")}<button className="underline ml-1" onClick={() => load()}>{t("sidebarPanel.retry")}</button></p>
+        ) : files.length === 0 ? (
+          <PanelEmptyState>{t("sidebarPanel.emptyProject")}</PanelEmptyState>
+        ) : (
+          <div className="space-y-0.5">
+            <FileRows
+              entries={files}
+              expanded={expanded}
+              children={children}
+              loadingPath={loadingPath}
+              onToggle={toggleDir}
+              onInsertContext={onInsertContext}
+              selectedPath={selectedPath}
+              onSelectFile={setSelectedPath}
+            />
+          </div>
         )}
       </div>
-      {loading && files.length === 0 ? (
-        <div className="space-y-1">
-          {[1, 2, 3, 4, 5].map((i) => (
-            <div key={i} className="h-4 shimmer rounded" />
-          ))}
-        </div>
-      ) : error ? (
-        <p className="text-xs text-danger">{t("sidebarPanel.loadFailed")}<button className="underline ml-1" onClick={() => load()}>{t("sidebarPanel.retry")}</button></p>
-      ) : files.length === 0 ? (
-        <p className="text-xs text-content-4">{t("sidebarPanel.emptyProject")}</p>
-      ) : (
-        <div className="space-y-0.5">
-          <FileRows
-            entries={files}
-            expanded={expanded}
-            children={children}
-            loadingPath={loadingPath}
-            onToggle={toggleDir}
-            onInsertContext={onInsertContext}
-            selectedPath={selectedPath}
-            onSelectFile={setSelectedPath}
-          />
-        </div>
-      )}
     </div>
   );
 }

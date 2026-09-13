@@ -21,31 +21,11 @@ body {
 button, input, textarea, select { font: inherit; }
 .mobile-sidebar-backdrop { display: none; }
 .mobile-activity-bar { display: none; }
-/* 移动端更多抽屉已由 shared Sheet 渲染（自带遮罩/定位），原 .mobile-more-backdrop /
-   .mobile-more-sheet 规则删除；桌面浮层仍用下方 .more-backdrop/.more-sheet。 */
+/* 更多抽屉两种形态均已迁 shared overlay：移动端 Sheet、桌面 Popover（自带定位/
+   遮罩/Esc），原 .mobile-more-backdrop/.mobile-more-sheet/.more-backdrop/.more-sheet
+   规则删除；下方仅保留两形态共用的 header/grid 内容样式。 */
 
 @media (min-width: 769px) {
-  .more-backdrop {
-    position: fixed;
-    z-index: calc(var(--z-overlay) + 1);
-    inset: 48px 0 0 72px;
-    display: block;
-    border: 0;
-    background: rgba(0, 0, 0, 0.38);
-  }
-  .more-sheet {
-    position: fixed;
-    z-index: calc(var(--z-overlay) + 2);
-    top: 60px;
-    left: 84px;
-    display: block;
-    width: 320px;
-    padding: 12px;
-    border: 1px solid var(--border-2);
-    border-radius: var(--radius-lg);
-    background: var(--bg-surface);
-    box-shadow: var(--shadow-lg);
-  }
   .mobile-more-header { display: flex; min-height: 36px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
   .mobile-more-header h2 { color: var(--content-1); font-size: 13px; font-weight: 600; }
   .mobile-more-header button { display: grid; width: 32px; height: 32px; place-items: center; color: var(--content-3); }

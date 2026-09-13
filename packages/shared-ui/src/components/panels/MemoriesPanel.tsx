@@ -1,18 +1,35 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { tauriListMemories, tauriSetMemory, tauriDeleteMemory } from "../../lib/tauri";
 import { usePanelRefresh } from "../../hooks/usePanelRefresh";
-import { formatError } from "../../lib/utils";
-import { useToast } from "../common/useToast";
-import { Icon } from "@dtcloud/shared-ui/components/Icons";
-import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
-import { ConfirmDialog } from "../common/ConfirmDialog";
-import { useConfirm } from "../common/useConfirm";
+import { useConfirm } from "../../hooks/useConfirm";
+import { errorMessage } from "../../lib/errorMessage";
+import { Icon } from "../Icons";
+import { Tooltip } from "../overlay/Tooltip";
+import { ConfirmDialog } from "../ConfirmDialog";
+import { useToast } from "../Toast";
 import { PanelCreateForm, PanelEmptyState, PanelHeader, PanelInput, PanelPrimaryButton, PanelTextarea } from "./PanelPrimitives";
 
-type MemoryEntry = { key: string; value: string };
+/** 记忆条目（desktop 由 Tauri list_memories 返回，webui 由 GET /api/memories 返回）。 */
+export interface MemoryEntry {
+  key: string;
+  value: string;
+}
 
-export function MemoriesPanel() {
+/**
+ * 记忆面板传输层：desktop 走 Tauri list_memories/set_memory/delete_memory，
+ * webui 走 serve /api/memories*（set 语义为新增或覆盖）。
+ */
+export interface MemoriesTransport {
+  list(): Promise<MemoryEntry[]>;
+  set(key: string, value: string): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+export interface MemoriesPanelProps {
+  transport: MemoriesTransport;
+}
+
+export function MemoriesPanel({ transport }: MemoriesPanelProps) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [memories, setMemories] = useState<MemoryEntry[]>([]);
@@ -26,8 +43,8 @@ export function MemoriesPanel() {
   const { confirm, state: confirmState, handleResult } = useConfirm();
 
   const load = async () => {
-    try { setMemories(await tauriListMemories()); }
-    catch (e) { toast(formatError(e, t("error.loadFailed")), "error"); }
+    try { setMemories(await transport.list()); }
+    catch (e) { toast(errorMessage(e, t("error.loadFailed")), "error"); }
   };
 
   // 统一刷新：挂载（面板激活）+ 窗口重新聚焦/恢复可见时重载
@@ -36,12 +53,12 @@ export function MemoriesPanel() {
   const handleAdd = async () => {
     if (!newKey.trim()) return;
     try {
-      await tauriSetMemory(newKey, newValue);
+      await transport.set(newKey, newValue);
       setNewKey(""); setNewValue("");
       setShowCreate(false);
       load();
     } catch (e) {
-      toast(formatError(e, t("error.updateFailed")), "error");
+      toast(errorMessage(e, t("error.updateFailed")), "error");
     }
   };
 
@@ -53,23 +70,23 @@ export function MemoriesPanel() {
   const handleSaveEdit = async () => {
     if (!editingKey) return;
     try {
-      await tauriSetMemory(editingKey, editValue);
+      await transport.set(editingKey, editValue);
       setEditingKey(null);
       setEditValue("");
       load();
     } catch (e) {
-      toast(formatError(e, t("error.updateFailed")), "error");
+      toast(errorMessage(e, t("error.updateFailed")), "error");
     }
   };
 
   const handleDelete = async (key: string) => {
     if (!await confirm({ message: t("error.deleteConfirm", { name: key }), confirmText: t("common.delete"), danger: true })) return;
     try {
-      await tauriDeleteMemory(key);
+      await transport.delete(key);
       if (editingKey === key) { setEditingKey(null); setEditValue(""); }
       load();
     } catch (e) {
-      toast(formatError(e, t("error.deleteFailed")), "error");
+      toast(errorMessage(e, t("error.deleteFailed")), "error");
     }
   };
 

@@ -55,25 +55,45 @@ impl Memory {
                         return None;
                     }
                 };
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent).ok();
-                }
+                Self::open_at(&path)
+            })
+            .clone();
 
-                let db = Connection::open(&path).or_else(|e| {
-                    tracing::warn!(error = %e, "failed to open memory db, using in-memory fallback");
-                    Connection::open_in_memory()
-                });
-                match db {
-                    Ok(db) => {
-                        // 记忆写入是高频小事务；WAL + NORMAL 避免每次 remember
-                        // 都触发完整日志同步，同时保持进程崩溃后的数据库一致性。
-                        if let Err(e) = db.execute_batch(
-                            "PRAGMA journal_mode = WAL;
-                             PRAGMA synchronous = NORMAL;",
-                        ) {
-                            tracing::warn!(error = %e, "failed to configure memory database pragmas");
-                        }
-                        match db.execute_batch(
+        Self { db }
+    }
+
+    /// Open the memory database at an explicit path, bypassing the
+    /// process-wide cached default ([`Memory::load`]).
+    ///
+    /// 供 serve HTTP 端点注入 home（测试隔离）使用；生产路径仍走 `load()`
+    /// 的缓存单例。同一文件可被多条 WAL 连接并发读写，与缓存连接共存安全。
+    #[must_use]
+    pub fn load_from(path: &std::path::Path) -> Self {
+        Self {
+            db: Self::open_at(path),
+        }
+    }
+
+    fn open_at(path: &std::path::Path) -> Option<SharedDb> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).ok();
+        }
+
+        let db = Connection::open(path).or_else(|e| {
+            tracing::warn!(error = %e, "failed to open memory db, using in-memory fallback");
+            Connection::open_in_memory()
+        });
+        match db {
+            Ok(db) => {
+                // 记忆写入是高频小事务；WAL + NORMAL 避免每次 remember
+                // 都触发完整日志同步，同时保持进程崩溃后的数据库一致性。
+                if let Err(e) = db.execute_batch(
+                    "PRAGMA journal_mode = WAL;
+                     PRAGMA synchronous = NORMAL;",
+                ) {
+                    tracing::warn!(error = %e, "failed to configure memory database pragmas");
+                }
+                match db.execute_batch(
                     "CREATE TABLE IF NOT EXISTS entries (
                         key TEXT PRIMARY KEY,
                         value TEXT NOT NULL,
@@ -93,32 +113,28 @@ impl Memory {
                         INSERT INTO entries_fts(rowid, key, value) VALUES (new.rowid, new.key, new.value);
                     END;",
                 ) {
-                            Ok(()) => {
-                                Self::migrate_legacy(&db);
-                                purge_entries(&db);
-                                Some(Arc::new(Mutex::new(db)))
-                            }
-                            Err(e) => {
-                                tracing::warn!(
-                                    error = %e,
-                                    "failed to create memory schema; memory disabled (no-op)"
-                                );
-                                None
-                            }
-                        }
+                    Ok(()) => {
+                        Self::migrate_legacy(&db, path);
+                        purge_entries(&db);
+                        Some(Arc::new(Mutex::new(db)))
                     }
                     Err(e) => {
-                        tracing::error!(
+                        tracing::warn!(
                             error = %e,
-                            "failed to open any memory db; memory disabled (no-op)"
+                            "failed to create memory schema; memory disabled (no-op)"
                         );
                         None
                     }
                 }
-            })
-            .clone();
-
-        Self { db }
+            }
+            Err(e) => {
+                tracing::error!(
+                    error = %e,
+                    "failed to open any memory db; memory disabled (no-op)"
+                );
+                None
+            }
+        }
     }
 
     fn locked_db(&self) -> Option<MutexGuard<'_, Connection>> {
@@ -133,10 +149,11 @@ impl Memory {
     }
 
     /// Migrate legacy .md files into SQLite.
-    fn migrate_legacy(db: &Connection) {
-        // HOME 无法解析时跳过迁移（不回退 `.`——legacy 目录本就在 home 下，
-        // 拿 cwd 冒充会误读用户项目里的 ./.dtcloud-code/memory）。
-        let Some(data_dir) = dtcloud_data_dir() else {
+    ///
+    /// 旧版目录是数据库旁的文件树（`<db 所在目录>/memory`）；`db_path` 即
+    /// 本连接的目标库路径（`load()` 时即 `~/.dtcloud-code/memory.db`）。
+    fn migrate_legacy(db: &Connection, db_path: &std::path::Path) {
+        let Some(data_dir) = db_path.parent() else {
             return;
         };
         let legacy_dir = data_dir.join("memory");
@@ -568,6 +585,31 @@ mod tests {
             elapsed < std::time::Duration::from_millis(100),
             "100 cached remember calls took {elapsed:?}"
         );
+    }
+
+    #[test]
+    fn load_from_uses_explicit_path_without_touching_home() {
+        // 不碰真实 $HOME：显式路径库与进程级缓存单例互不影响。
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("memory.db");
+        let m = Memory::load_from(&db);
+        m.remember("k", "v");
+        assert_eq!(m.recall("k"), Some("v".to_string()));
+        assert!(db.exists());
+        // 重开同一路径（新连接）仍读到数据 → 确实落盘。
+        let m2 = Memory::load_from(&db);
+        assert_eq!(m2.recall("k"), Some("v".to_string()));
+    }
+
+    #[test]
+    fn load_from_migrates_legacy_md_dir_next_to_db() {
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy = tmp.path().join("memory");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("note.md"), "legacy value").unwrap();
+
+        let m = Memory::load_from(&tmp.path().join("memory.db"));
+        assert_eq!(m.recall("note"), Some("legacy value".to_string()));
     }
 
     #[test]

@@ -2,13 +2,15 @@ import { lazy, Suspense } from "react";
 import { ErrorBoundary } from "../common/ErrorBoundary";
 import { LoadingSkeleton } from "../common/LoadingSkeleton";
 import { FileExplorer } from "../panels/FileExplorer";
+import { rulesTransport } from "../../lib/rulesTransport";
+import { memoriesTransport } from "../../lib/memoriesTransport";
 import type { SidebarPanel } from "../../types";
 
 const SearchPanel = lazy(() => import("../panels/SearchPanel").then(m => ({ default: m.SearchPanel })));
 const GitPanel = lazy(() => import("../panels/GitPanel").then(m => ({ default: m.GitPanel })));
 const SkillsPanel = lazy(() => import("../panels/SkillsPanel").then(m => ({ default: m.SkillsPanel })));
-const RulesPanel = lazy(() => import("../panels/RulesPanel").then(m => ({ default: m.RulesPanel })));
-const MemoriesPanel = lazy(() => import("../panels/MemoriesPanel").then(m => ({ default: m.MemoriesPanel })));
+const RulesPanel = lazy(() => import("@dtcloud/shared-ui/components/panels/RulesPanel").then(m => ({ default: m.RulesPanel })));
+const MemoriesPanel = lazy(() => import("@dtcloud/shared-ui/components/panels/MemoriesPanel").then(m => ({ default: m.MemoriesPanel })));
 const McpPanel = lazy(() => import("../panels/McpPanel").then(m => ({ default: m.McpPanel })));
 const SpecPanel = lazy(() => import("../panels/SpecPanel").then(m => ({ default: m.SpecPanel })));
 const RemotePanel = lazy(() => import("../panels/RemotePanel").then(m => ({ default: m.RemotePanel })));
@@ -34,8 +36,8 @@ export function SidebarHost({ panel, onFileOpen, onFileIntent, onProjectChange, 
             case "search": return <SearchPanel onFileOpen={onSearchFileOpen} />;
             case "git": return <GitPanel />;
             case "skills": return <SkillsPanel />;
-            case "rules": return <RulesPanel />;
-            case "memories": return <MemoriesPanel />;
+            case "rules": return <RulesPanel transport={rulesTransport} />;
+            case "memories": return <MemoriesPanel transport={memoriesTransport} />;
             case "mcp": return <McpPanel />;
             case "spec": return <SpecPanel />;
             case "remote": return <RemotePanel />;

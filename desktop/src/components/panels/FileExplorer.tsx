@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, lazy, Suspense } from "react";
+import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import {
   tauriListDirectory,
@@ -12,6 +12,7 @@ import {
 import { open } from "@tauri-apps/plugin-dialog";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
+import { Menu } from "@dtcloud/shared-ui/components/overlay/Menu";
 import { joinPath, pathBasename, pathDirname } from "../../lib/path";
 import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { LoadingSkeleton } from "../common/LoadingSkeleton";
@@ -64,7 +65,6 @@ export function FileExplorer({ onFileOpen, onFileIntent, onProjectChange }: File
   const [focusedPath, setFocusedPath] = useState("");
   const treeRef = useRef<HTMLDivElement>(null);
   const contextTriggerRef = useRef<HTMLElement | null>(null);
-  const contextMenuRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
   const { confirm: confirmDelete, state: confirmState, handleResult } = useConfirm();
 
@@ -72,11 +72,6 @@ export function FileExplorer({ onFileOpen, onFileIntent, onProjectChange }: File
   const openNameDialogFor = (kind: "file" | "directory" | "rename", path: string, isDir: boolean) => {
     setNameDialog({ kind, path, isDir });
     setContextMenu(null);
-  };
-
-  const openNameDialog = (kind: "file" | "directory" | "rename") => {
-    if (!contextMenu) return;
-    openNameDialogFor(kind, contextMenu.path, contextMenu.isDir);
   };
 
   const submitNameDialog = async (rawName: string) => {
@@ -234,37 +229,29 @@ export function FileExplorer({ onFileOpen, onFileIntent, onProjectChange }: File
     setContextMenu({ x: e.clientX, y: e.clientY, path: node.path, isDir: node.is_dir });
   };
 
-  useEffect(() => {
-    if (!contextMenu) return undefined;
-    const close = () => setContextMenu(null);
-    // 右键菜单关闭：点击任意位置 + Esc + 滚动/缩放（避免菜单漂离触发位置）
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        close();
-        contextTriggerRef.current?.focus();
-      }
-    };
-    window.addEventListener("click", close);
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("scroll", close, true);
-    window.addEventListener("resize", close);
-    return () => {
-      window.removeEventListener("click", close);
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("scroll", close, true);
-      window.removeEventListener("resize", close);
-    };
-  }, [contextMenu]);
-
-  useLayoutEffect(() => {
-    if (!contextMenu || !contextMenuRef.current) return;
-    const margin = 4;
-    const rect = contextMenuRef.current.getBoundingClientRect();
-    const x = Math.max(margin, Math.min(contextMenu.x, window.innerWidth - rect.width - margin));
-    const y = Math.max(margin, Math.min(contextMenu.y, window.innerHeight - rect.height - margin));
-    if (x === contextMenu.x && y === contextMenu.y) return;
-    setContextMenu((current) => current ? { ...current, x, y } : current);
-  }, [contextMenu]);
+  // 右键菜单的选择分发：shared Menu 在选择后自动调 onClose 收 open。
+  // delete 沿用 useConfirm 确认流；其余打开命名对话框。
+  const handleMenuSelect = (id: string) => {
+    if (!contextMenu) return;
+    if (id === "delete") {
+      const targetName = pathBasename(contextMenu.path);
+      const targetPath = contextMenu.path;
+      void (async () => {
+        const ok = await confirmDelete({
+          message: t("error.deleteConfirm", { name: targetName }),
+          danger: true,
+        });
+        if (!ok) return;
+        try {
+          await tauriDeleteFile(targetPath);
+          await refreshDirectory(pathDirname(targetPath));
+          toast(t("error.deleted"), "success");
+        } catch { toast(t("error.deleteFailed"), "error"); }
+      })();
+      return;
+    }
+    openNameDialogFor(id === "newFile" ? "file" : id === "newDir" ? "directory" : "rename", contextMenu.path, contextMenu.isDir);
+  };
 
   const renderNode = (node: FileNode, depth: number): React.ReactNode => {
     const isExpanded = expanded.has(node.path);
@@ -448,75 +435,23 @@ export function FileExplorer({ onFileOpen, onFileIntent, onProjectChange }: File
         )}
       </div>
 
-      {/* Context menu */}
+      {/* Context menu：定位/视口 clamp/键盘导航/Esc/外点关闭统一走 shared Menu；
+          anchorRef 传入触发节点，Esc 关闭时焦点还原到被右键的树节点 */}
       {contextMenu && (
-        <div
-          ref={contextMenuRef}
-          className="fixed bg-surface border border-border rounded shadow-md py-1 z-50 text-sm"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-          onClick={(e) => e.stopPropagation()}
-          onKeyDown={(event) => {
-            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-            const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
-            if (items.length === 0) return;
-            const currentIndex = items.indexOf(document.activeElement as HTMLElement);
-            const nextIndex = event.key === "Home"
-              ? 0
-              : event.key === "End"
-                ? items.length - 1
-                : event.key === "ArrowDown"
-                  ? (currentIndex + 1) % items.length
-                  : (currentIndex - 1 + items.length) % items.length;
-            event.preventDefault();
-            items[nextIndex]?.focus();
-          }}
-          role="menu"
-          aria-label={t("explorer.contextMenu")}
-        >
-          <button
-            autoFocus
-            role="menuitem"
-            onClick={() => openNameDialog("file")}
-            className="block w-full text-left px-4 py-1.5 hover:bg-surface-2 text-content-2"
-          >
-            {t("explorer.newFile")}
-          </button>
-          <button
-            role="menuitem"
-            onClick={() => openNameDialog("directory")}
-            className="block w-full text-left px-4 py-1.5 hover:bg-surface-2 text-content-2"
-          >
-            {t("explorer.newDir")}
-          </button>
-          <button
-            role="menuitem"
-            onClick={() => openNameDialog("rename")}
-            className="block w-full text-left px-4 py-1.5 hover:bg-surface-2 text-content-2"
-          >
-            {t("common.rename")}
-          </button>
-          <button
-            role="menuitem"
-            onClick={async () => {
-              const targetName = pathBasename(contextMenu.path);
-              setContextMenu(null);
-              const ok = await confirmDelete({
-                message: t("error.deleteConfirm", { name: targetName }),
-                danger: true,
-              });
-              if (!ok) return;
-              try {
-                await tauriDeleteFile(contextMenu.path);
-                await refreshDirectory(pathDirname(contextMenu.path));
-                toast(t("error.deleted"), "success");
-              } catch { toast(t("error.deleteFailed"), "error"); }
-            }}
-            className="block w-full text-left px-4 py-1.5 hover:bg-surface-2"
-            style={{ color: "var(--color-danger)" }}
-          >
-            {t("common.delete")}
-          </button>
-        </div>
+        <Menu
+          open
+          onClose={() => setContextMenu(null)}
+          anchorPoint={{ x: contextMenu.x, y: contextMenu.y }}
+          anchorRef={contextTriggerRef}
+          label={t("explorer.contextMenu")}
+          items={[
+            { id: "newFile", label: t("explorer.newFile") },
+            { id: "newDir", label: t("explorer.newDir") },
+            { id: "rename", label: t("common.rename") },
+            { id: "delete", label: t("common.delete"), danger: true },
+          ]}
+          onSelect={handleMenuSelect}
+        />
       )}
       {nameDialog && (
         <Suspense fallback={null}>

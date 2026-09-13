@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { tauriListAgents, tauriCreateAgent, tauriDeleteAgent, tauriListSubagents } from "../../lib/tauri";
+import { tauriListAgents, tauriCreateAgent, tauriDeleteAgent } from "../../lib/tauri";
 import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
@@ -13,7 +13,6 @@ export function AgentPanel() {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [agents, setAgents] = useState<Array<{ name: string; description: string; model?: string; builtin: boolean }>>([]);
-  const [, setSubagents] = useState<Array<Record<string, unknown>>>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
@@ -25,7 +24,6 @@ export function AgentPanel() {
   const load = async () => {
     try {
       setAgents(await tauriListAgents());
-      setSubagents(await tauriListSubagents());
     } catch (e) {
       toast(formatError(e, t("error.loadFailed")), "error");
     }
@@ -89,7 +87,7 @@ export function AgentPanel() {
               <div className="text-xs text-muted truncate">{agent.description}</div>
             </div>
             {agent.builtin ? (
-              <span className="text-xs px-1.5 py-0.5 rounded shrink-0" style={{ background: "var(--bg-tertiary)", color: "var(--text-muted)" }}>{t("agent.builtin")}</span>
+              <span className="shrink-0 rounded bg-surface-3 px-1.5 py-0.5 text-xs text-muted">{t("agent.builtin")}</span>
             ) : (
               <button onClick={() => handleDelete(agent.name)}
                 aria-label={t("common.delete")}

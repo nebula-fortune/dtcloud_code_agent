@@ -7,6 +7,7 @@ import { useToast } from "../common/useToast";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
+import { PanelHeader, PanelPrimaryButton } from "./PanelPrimitives";
 
 interface Task {
   id: string;
@@ -91,12 +92,12 @@ export function TasksPanel() {
     }
   };
 
-  const getStatusColor = (status: string) => {
+  const getStatusDotClass = (status: string) => {
     switch (status) {
-      case "running": return "var(--color-primary)";
-      case "done": return "var(--color-success)";
-      case "error": return "var(--color-danger)";
-      default: return "var(--text-muted)";
+      case "running": return "bg-primary";
+      case "done": return "bg-success";
+      case "error": return "bg-danger";
+      default: return "bg-muted";
     }
   };
 
@@ -113,16 +114,13 @@ export function TasksPanel() {
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-center px-3 h-9 bg-surface-2 border-b border-border shrink-0">
-        <Icon name="tasks" size={16} className="text-primary" />
-        <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("tasks.header")}</span>
-      </div>
+      <PanelHeader icon="tasks" title={t("tasks.header")} />
 
       <div className="flex-1 overflow-y-auto p-3">
         {tasks.map((task) => (
           <div key={task.id} className="px-3 py-2 mb-2 bg-surface-2 rounded group">
             <div className="flex items-center gap-2">
-              <span aria-hidden="true" className="w-2 h-2 rounded-full shrink-0" style={{ background: getStatusColor(task.status) }} />
+              <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${getStatusDotClass(task.status)}`} />
               <span className="text-sm text-content flex-1 truncate">{task.title}</span>
               <span className="text-xs text-muted shrink-0">{getStatusLabel(task.status)}</span>
               <button onClick={() => handleDelete(task.id)}
@@ -148,11 +146,9 @@ export function TasksPanel() {
           className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
         <input value={newPrompt} onChange={(e) => setNewPrompt(e.target.value)} placeholder={t("tasks.promptPlaceholder")}
           className="w-full px-2 py-1.5 bg-base border border-border rounded text-sm text-content outline-none focus:border-primary" />
-        <button type="submit" disabled={!newTitle.trim() || creating}
-          className="w-full px-3 py-1.5 text-white rounded text-sm disabled:cursor-not-allowed disabled:opacity-50"
-          style={{ background: "var(--color-primary)" }}>
+        <PanelPrimaryButton type="submit" disabled={!newTitle.trim() || creating} className="!h-9">
           {creating ? t("tasks.creating") : t("tasks.createTask")}
-        </button>
+        </PanelPrimaryButton>
       </form>
       <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>

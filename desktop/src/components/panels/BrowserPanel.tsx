@@ -95,8 +95,9 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
 
   return (
     <div className="flex flex-col h-full">
-      {/* Toolbar */}
-      <div className="flex items-center gap-1 px-2 h-9 bg-surface-2 border-b border-border shrink-0">
+      {/* 工具条：整行都是控件（无标题文本），不套 PanelHeader，
+          但高度/底色/间距与 PanelHeader 对齐（h-11 / bg-surface / px-3） */}
+      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border bg-surface px-3">
         <Tooltip content={t("browser.back")}>
           <button onClick={goBack} aria-label={t("browser.back")} className="p-1 text-muted hover:text-content">
             <Icon name="chevronRight" size={16} className="rotate-180" />
@@ -133,8 +134,7 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
           <button
             onClick={() => setShowLogs(!showLogs)}
             aria-label={t("browser.consoleLogs")}
-            className={`px-1.5 py-0.5 text-xs rounded flex items-center gap-1 ${errorCount > 0 ? "" : "text-muted hover:text-content"}`}
-            style={errorCount > 0 ? { color: "var(--color-danger)", background: "var(--color-danger-light)" } : undefined}
+            className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-xs ${errorCount > 0 ? "bg-danger/10 text-danger" : "text-muted hover:text-content"}`}
           >
             <Icon name="terminal" size={12} />
             {errorCount > 0 && <span>{errorCount}</span>}
@@ -170,8 +170,7 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
                       const text = errors.map((e) => `[${e.time}] ${e.text}`).join("\n");
                       onSendToChat(`${t("browser.consoleErrorPrefix")}\n\n${text}`);
                     }}
-                    className="text-xs hover:opacity-80"
-                    style={{ color: "var(--color-info)" }}
+                    className="text-xs text-info hover:opacity-80"
                   >
                     {t("browser.sendToChat")}
                   </button>
@@ -182,19 +181,25 @@ export function BrowserPanel({ onSendToChat }: BrowserPanelProps) {
               {logs.length === 0 && (
                 <div className="text-muted p-2">{t("browser.noLogs")}</div>
               )}
-              {logs.map((msg, i) => (
-                <div
-                  key={`${i}:${msg.type}:${msg.text.slice(0, 20)}`}
-                  className={`px-1 py-0.5 border-b border-border/30 cursor-pointer hover:bg-surface-3 ${
-                    msg.type === "error" || msg.type === "warn" ? "" : "text-muted"
-                  }`}
-                  style={msg.type === "error" ? { color: "var(--color-danger)" } : msg.type === "warn" ? { color: "var(--color-warning)" } : undefined}
-                  onClick={() => msg.type === "error" && sendErrorToChat(msg)}
-                  title={msg.type === "error" ? t("browser.clickToSend") : undefined}
-                >
-                  <span className="text-muted/60">{msg.time}</span> {msg.text}
-                </div>
-              ))}
+              {logs.map((msg, i) => {
+                const row = (
+                  <div
+                    key={`${i}:${msg.type}:${msg.text.slice(0, 20)}`}
+                    className={`w-full cursor-pointer border-b border-border/30 px-1 py-0.5 hover:bg-surface-3 ${
+                      msg.type === "error" ? "text-danger" : msg.type === "warn" ? "text-warning" : "text-muted"
+                    }`}
+                    onClick={() => msg.type === "error" && sendErrorToChat(msg)}
+                  >
+                    <span className="text-muted/60">{msg.time}</span> {msg.text}
+                  </div>
+                );
+                // 仅 error 行提示「点击发送到聊天」；wrapper 撑满行宽保持 hover/边框整行
+                return msg.type === "error" ? (
+                  <Tooltip key={row.key} content={t("browser.clickToSend")} wrapperClassName="!flex w-full">
+                    {row}
+                  </Tooltip>
+                ) : row;
+              })}
               <div ref={logsEndRef} />
             </div>
           </div>

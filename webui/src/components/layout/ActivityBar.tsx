@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { Sheet } from "@dtcloud/shared-ui/components/overlay/Sheet";
@@ -6,6 +6,9 @@ import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { navRegistry } from "../../lib/navItems";
 import type { SidebarPanel } from "../../types";
+
+// 桌面"更多"浮层走 shared Popover，懒加载以免 Popover/anchoredOverlay 进入 entry chunk
+const DesktopMoreSheet = lazy(() => import("./DesktopMoreSheet").then((module) => ({ default: module.DesktopMoreSheet })));
 
 interface ActivityBarProps {
   activePanel: SidebarPanel | null;
@@ -23,17 +26,9 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
   const { t } = useTranslation();
   const [moreOpen, setMoreOpen] = useState(false);
   // 更多抽屉两种形态：移动端走 shared Sheet（滑入/下滑关闭/焦点陷阱），
-  // 桌面保持原有浮层（定位在 ActivityBar 旁，CSS .more-sheet）。
+  // 桌面走 shared Popover（锚定"更多"按钮，Esc/外点/滚动关闭并还原焦点）。
   const isMobile = useMediaQuery("(max-width: 768px)");
-
-  useEffect(() => {
-    if (!moreOpen || isMobile) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMoreOpen(false);
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [moreOpen, isMobile]);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
 
   const closeMore = () => setMoreOpen(false);
 
@@ -76,7 +71,10 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
 
   return (
     <>
-    <nav className="desktop-activity-bar relative flex w-[72px] shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-border-1 bg-base py-2" aria-label={t("navigation.features")}>
+    <nav className="desktop-activity-bar relative flex w-[72px] shrink-0 flex-col items-center border-r border-border-1 bg-base py-2" aria-label={t("navigation.features")}>
+      {/* 主列 items 在独立滚动区；矮窗口（如 844×390 landscape）下由它溢出滚动，
+          "更多"按钮 shrink-0 钉在 rail 底部，始终在视口内可点。 */}
+      <div className="desktop-activity-scroll flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto">
       {[{ id: "chat" as const, icon: "chat" as const, labelKey: "panel.chat" }, ...DESKTOP_PRIMARY_ITEMS].map((panel) => {
         const isActive = panel.id === "chat" ? activePanel === null : activePanel === panel.id;
         return (
@@ -85,7 +83,7 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
               onClick={() => panel.id === "chat" ? onChatClick() : onPanelClick(panel.id as SidebarPanel)}
               aria-label={t(panel.labelKey)}
               aria-pressed={isActive}
-              className={`relative flex h-12 w-16 flex-col items-center justify-center gap-0.5 rounded-md text-xs transition-colors ${
+              className={`relative flex h-12 w-16 shrink-0 flex-col items-center justify-center gap-0.5 rounded-md text-xs transition-colors ${
                 isActive
                   ? "bg-brand-subtle text-content-1"
                   : "text-content-3 hover:bg-surface-2 hover:text-content-1"
@@ -102,8 +100,10 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
           </Tooltip>
         );
       })}
-      <Tooltip content={t("navigation.moreFeatures")} side="right">
+      </div>
+      <Tooltip content={t("navigation.moreFeatures")} side="right" wrapperClassName="mt-1 shrink-0">
         <button
+          ref={moreButtonRef}
           type="button"
           onClick={() => setMoreOpen((open) => !open)}
           aria-label={t("navigation.moreFeatures")}
@@ -148,18 +148,12 @@ export function ActivityBar({ activePanel, onPanelClick, onChatClick }: Activity
         {moreSheetContent}
       </Sheet>
     ) : (
-      // 桌面：原有浮层形态不变（.more-backdrop/.more-sheet 媒体查询规则）。
-      <>
-        <button
-          type="button"
-          className="more-backdrop"
-          aria-label={t("navigation.closeMore")}
-          onClick={closeMore}
-        />
-        <section className="more-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-more-title">
+      // 桌面：Popover 锚定"更多"按钮（懒加载；Esc 关闭后焦点还原到按钮）。
+      <Suspense fallback={null}>
+        <DesktopMoreSheet onClose={closeMore} anchorRef={moreButtonRef}>
           {moreSheetContent}
-        </section>
-      </>
+        </DesktopMoreSheet>
+      </Suspense>
     ))}
     </>
   );

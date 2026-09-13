@@ -67,10 +67,6 @@
     "createFileFailed": "Failed to create file",
     "createDirFailed": "Failed to create directory",
     "renameFailed": "Rename failed",
-    "deleteFailed": "Delete failed",
-    "createFailed": "Failed to create",
-    "updateFailed": "Failed to save",
-    "deleteConfirm": "Delete \"{{name}}\"?",
     "fileCreated": "File created",
     "dirCreated": "Directory created",
     "renamed": "Renamed",
@@ -379,28 +375,6 @@
     "saved": "Saved",
     "readonlyHint": "Built-in and global skills are read-only; only project skills can be edited",
     "sourceBuiltin": "Built-in"
-  },
-  "rules": {
-    "title": "Rules",
-    "newBtn": "+ New",
-    "namePlaceholder": "Rule name",
-    "contentPlaceholder": "Rule content (Markdown)...",
-    "save": "Save",
-    "saved": "Saved",
-    "empty": "No rules yet — create one above",
-    "discardConfirm": "Discard unsaved changes to this rule?",
-    "discard": "Discard",
-    "unsavedChanges": "Unsaved",
-    "discardDeleteConfirm": "Delete {{name}} and discard its unsaved changes?"
-  },
-  "memories": {
-    "title": "Memories",
-    "searchPlaceholder": "Search memories...",
-    "keyPlaceholder": "Key",
-    "valuePlaceholder": "Value",
-    "empty": "No memories",
-    "newBtn": "+ Add",
-    "noMatch": "No matching memories"
   },
   "mcp": {
     "title": "MCP servers",

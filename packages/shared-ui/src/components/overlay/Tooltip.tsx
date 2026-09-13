@@ -18,6 +18,12 @@ export interface TooltipProps {
   side?: "top" | "bottom" | "left" | "right";
   /** 显示延迟；默认 300ms。 */
   delayMs?: number;
+  /**
+   * 追加到包裹 span 的 class。触发元素是绝对定位（如输入框内密码显隐按钮）
+   * 时，用它把定位 class 移到 wrapper 上，避免触发元素脱离文档流后
+   * wrapper 矩形塌缩为 0×0。
+   */
+  wrapperClassName?: string;
 }
 
 type Side = NonNullable<TooltipProps["side"]>;
@@ -54,7 +60,7 @@ function positionFor(rect: DOMRect, side: Side): TooltipPosition {
  * 已知限制：不做视口边缘翻转（flip）——side 是请求方向，贴边时可能超出
  * 视口；当前调用点（ActivityBar 右侧、面板工具栏上方）空间充足，需要时再加。
  */
-export function Tooltip({ content, children, side = "top", delayMs = 300 }: TooltipProps) {
+export function Tooltip({ content, children, side = "top", delayMs = 300, wrapperClassName = "" }: TooltipProps) {
   const id = useId();
   const reduced = usePrefersReducedMotion();
   const [visible, setVisible] = useState(false);
@@ -122,7 +128,7 @@ export function Tooltip({ content, children, side = "top", delayMs = 300 }: Tool
   return (
     <span
       ref={wrapperRef}
-      className="inline-flex"
+      className={`inline-flex ${wrapperClassName}`}
       onMouseEnter={show}
       onMouseLeave={hide}
       onFocus={show}

@@ -16,7 +16,7 @@ import { useConfirm } from "../common/useConfirm";
 import { useToast } from "../common/useToast";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
-import { PanelHeader } from "./PanelPrimitives";
+import { PanelHeader, PanelPrimaryButton } from "./PanelPrimitives";
 
 interface ModuleInfo {
   name: string;
@@ -125,24 +125,22 @@ export function DTCloudPanel() {
 
       {/* 环境状态条：未安装时显示一键安装按钮，引导用户而非让他们看错误提示 */}
       {env && !env.dtcloud_installed && (
-        <div className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs"
-          style={{ background: "var(--color-warning-light)" }}>
-          <span aria-hidden="true" style={{ color: "var(--color-warning)" }}>
+        <div className="flex items-center gap-2 border-b border-border bg-warning/10 px-3 py-2 text-xs">
+          <span aria-hidden="true" className="text-warning">
             <Icon name="alert" size={13} />
           </span>
           <span className="flex-1 text-content-2">{t("dtcloud.envNotInstalled")}</span>
-          <button
+          <PanelPrimaryButton
             onClick={handleAutoSetup}
             disabled={setupRunning}
-            className="rounded px-2 py-1 text-xs text-white disabled:opacity-50"
-            style={{ background: "var(--color-primary)" }}>
+            className="!h-8 !w-auto shrink-0 !text-xs !font-normal">
             {setupRunning ? t("dtcloud.envInstalling") : t("dtcloud.envAutoInstall")}
-          </button>
+          </PanelPrimaryButton>
         </div>
       )}
       {env && env.dtcloud_installed && (
         <div className="flex items-center gap-3 border-b border-border px-3 py-1.5 text-xs text-muted">
-          <span style={{ color: "var(--color-success)" }}>{t("dtcloud.envOk")}</span>
+          <span className="text-success">{t("dtcloud.envOk")}</span>
           <span className="flex items-center gap-1">
             · {t("dtcloud.envDetailVenv")}:
             <span aria-hidden="true" className={env.venv_ok ? "text-success" : "text-danger"}>
@@ -173,14 +171,13 @@ export function DTCloudPanel() {
               className="min-w-0 flex-1 rounded border border-border bg-base px-2 py-1.5 text-sm text-content outline-none focus:border-primary"
               onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) handleCreate(); }}
             />
-            <button
+            <PanelPrimaryButton
               onClick={handleCreate}
               disabled={loading || !moduleName.trim()}
-              className="rounded px-3 py-1.5 text-xs text-white disabled:opacity-50"
-              style={{ background: "var(--color-primary)" }}
+              className="!h-9 !w-auto shrink-0 !text-xs !font-normal"
             >
               {t("common.create")}
-            </button>
+            </PanelPrimaryButton>
           </div>
         </section>
 

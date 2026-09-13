@@ -47,17 +47,46 @@ describe("ActivityBar", () => {
     expect(onPanelClick).toHaveBeenCalledWith("explorer");
   });
 
-  it("opens infrequent destinations from the desktop more sheet", () => {
+  it("opens infrequent destinations from the desktop more popover", async () => {
     const onPanelClick = vi.fn();
     render(<ActivityBar activePanel={null} onPanelClick={onPanelClick} onChatClick={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "更多功能" }));
-    const sheet = screen.getByRole("dialog", { name: "更多功能" });
+    // 桌面浮层经 React.lazy + Popover 渲染，用 findBy 等 chunk 就位
+    const sheet = await screen.findByRole("dialog", { name: "更多功能" });
     expect(sheet).toHaveTextContent("源代码管理");
     expect(sheet).toHaveTextContent("设置");
 
     fireEvent.click(within(sheet).getByRole("button", { name: "源代码管理" }));
     expect(onPanelClick).toHaveBeenCalledWith("git");
+    expect(screen.queryByRole("dialog", { name: "更多功能" })).toBeNull();
+  });
+
+  it("closes the desktop more popover on Escape and restores focus to the trigger", async () => {
+    render(<ActivityBar activePanel={null} onPanelClick={vi.fn()} onChatClick={vi.fn()} />);
+    const moreButton = screen.getByRole("button", { name: "更多功能" });
+
+    fireEvent.click(moreButton);
+    expect(await screen.findByRole("dialog", { name: "更多功能" })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "更多功能" })).toBeNull();
+    expect(moreButton).toHaveFocus();
+  });
+
+  it("closes the desktop more popover on outside pointerdown and toggles from the anchor", async () => {
+    render(<ActivityBar activePanel={null} onPanelClick={vi.fn()} onChatClick={vi.fn()} />);
+    const moreButton = screen.getByRole("button", { name: "更多功能" });
+
+    fireEvent.click(moreButton);
+    expect(await screen.findByRole("dialog", { name: "更多功能" })).toBeInTheDocument();
+    // 点击触发按钮本身不算外点：由按钮 onClick 完成 toggle 关闭
+    fireEvent.click(moreButton);
+    expect(screen.queryByRole("dialog", { name: "更多功能" })).toBeNull();
+
+    fireEvent.click(moreButton);
+    expect(await screen.findByRole("dialog", { name: "更多功能" })).toBeInTheDocument();
+    fireEvent.pointerDown(document.body);
     expect(screen.queryByRole("dialog", { name: "更多功能" })).toBeNull();
   });
 
@@ -96,6 +125,21 @@ describe("ActivityBar", () => {
     fireEvent.touchMove(sheet, { touches: [{ clientY: 250 }] });
     fireEvent.touchEnd(sheet);
     expect(screen.queryByRole("dialog", { name: "更多功能" })).toBeNull();
+  });
+
+  it("pins the desktop more button outside the scrollable region so short windows keep it visible", () => {
+    render(<ActivityBar activePanel={null} onPanelClick={vi.fn()} onChatClick={vi.fn()} />);
+
+    // jsdom 无真实布局，用 DOM 结构断言：主列 items 在滚动区内，
+    // "更多"在滚动区外、直接挂在 rail 底部（shrink-0 不被挤出视口）。
+    const moreButton = screen.getByRole("button", { name: "更多功能" });
+    expect(moreButton.closest(".desktop-activity-scroll")).toBeNull();
+    expect(moreButton.closest("nav")?.className).toContain("desktop-activity-bar");
+
+    const explorerButton = screen
+      .getAllByRole("button", { name: "文件" })
+      .find((button) => button.hasAttribute("aria-pressed"))!;
+    expect(explorerButton.closest(".desktop-activity-scroll")).not.toBeNull();
   });
 
   it("clears the active vertical indicator when the sidebar enters compact mode", () => {

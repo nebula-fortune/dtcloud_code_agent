@@ -10,7 +10,7 @@ import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { useConfirm } from "../common/useConfirm";
-import { PanelHeader, PanelInput } from "./PanelPrimitives";
+import { PanelHeader, PanelInput, PanelPrimaryButton } from "./PanelPrimitives";
 
 /** 远程连接面板。窄侧栏下表单纵向排布（label 在上、控件全宽），
  *  host/port/user 横排会把 host 压到 100px 以下。 */
@@ -118,16 +118,20 @@ export function RemotePanel() {
                 placeholder={t("remote.password")}
                 className="h-9 w-full rounded border border-border bg-base px-3 pr-9 text-sm text-content outline-none focus:border-primary"
               />
-              <button
-                type="button"
-                onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? t("remote.hidePassword") : t("remote.showPassword")}
-                title={showPassword ? t("remote.hidePassword") : t("remote.showPassword")}
-                aria-pressed={showPassword}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 font-mono text-[10px] text-muted hover:text-content"
+              <Tooltip
+                content={showPassword ? t("remote.hidePassword") : t("remote.showPassword")}
+                wrapperClassName="absolute right-1.5 top-1/2 -translate-y-1/2"
               >
-                {showPassword ? "abc" : "***"}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? t("remote.hidePassword") : t("remote.showPassword")}
+                  aria-pressed={showPassword}
+                  className="rounded p-1 font-mono text-[10px] text-muted hover:text-content"
+                >
+                  {showPassword ? "abc" : "***"}
+                </button>
+              </Tooltip>
             </div>
           </div>
           <div className="flex items-center gap-2 pt-1">
@@ -145,14 +149,13 @@ export function RemotePanel() {
               aria-label={t("remote.saveName")}
               className="!h-9 min-w-0 flex-1"
             />
-            <button
+            <PanelPrimaryButton
               onClick={handleSshSave}
               disabled={!sshName.trim() || !sshHost.trim()}
-              className="h-9 shrink-0 rounded px-3 text-xs text-white disabled:opacity-50"
-              style={{ background: "var(--color-primary)" }}
+              className="!h-9 !w-auto shrink-0 !text-xs !font-normal"
             >
               {t("remote.save")}
-            </button>
+            </PanelPrimaryButton>
           </div>
 
           {sshList.length > 0 && (
@@ -161,14 +164,17 @@ export function RemotePanel() {
               <ul className="space-y-1">
                 {sshList.map((s) => (
                   <li key={s.name} className="group flex items-center rounded bg-surface-2 px-2 py-1.5 text-xs">
-                    <button
-                      onClick={() => handleSshSelect(s)}
-                      className="min-w-0 flex-1 truncate text-left text-content-2 hover:text-primary"
-                      title={`${s.user}@${s.host}:${s.port}`}
-                    >
-                      <span className="text-content">{s.name}</span>
-                      <span className="text-muted"> · {s.user}@{s.host}:{s.port}</span>
-                    </button>
+                    <div className="min-w-0 flex-1">
+                      <Tooltip content={`${s.user}@${s.host}:${s.port}`}>
+                        <button
+                          onClick={() => handleSshSelect(s)}
+                          className="w-full truncate text-left text-content-2 hover:text-primary"
+                        >
+                          <span className="text-content">{s.name}</span>
+                          <span className="text-muted"> · {s.user}@{s.host}:{s.port}</span>
+                        </button>
+                      </Tooltip>
+                    </div>
                     <Tooltip content={t("common.delete")}>
                       <button
                         onClick={() => handleSshDelete(s.name)}

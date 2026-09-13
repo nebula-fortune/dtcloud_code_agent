@@ -7,7 +7,7 @@ const budgets = [
     name: "webui",
     directory: "webui/dist/assets",
     // entry 目前是最大 chunk（见下方 entry 预算注释），maxChunk 需 ≥ entry 预算。
-    maxChunk: 275 * KB,
+    maxChunk: 276 * KB,
     // Marked + DOMPurify live in the lazy chat surface; keep the entry chunk
     // capped separately while accounting for the audited parser payload.
     // 2026-08 UI 架构重组（见 entry 注释）同时推高总量 380 → 381.1 KiB，
@@ -19,13 +19,19 @@ const budgets = [
     // shortcuts/storage）与 overlay 原语（Modal/Sheet/portal Tooltip），两端
     // 模态与面板已懒加载拆出 entry（entry 274.5/275 达标）；新增代码全部落
     // lazy chunk，总量 430 → 443.3 KiB。新基线 450 KiB。
-    maxTotal: 450 * KB,
+    // 2026-09-13 rules/memories 真实面板接入 webui（共享 RulesPanel/
+    // MemoriesPanel + HTTP transport 薄壳）+ 桌面 more-sheet 迁 shared Popover：
+    // 全部走 lazy chunk（RulesPanel/MemoriesPanel/DesktopMoreSheet/useConfirm/
+    // panelApi），总量 443.3 → 455.6 KiB。新基线 460 KiB。
+    maxTotal: 460 * KB,
     chunks: [
       // 2026-08 UI 架构重组（聊天栈与 i18n 上收 @dtcloud/shared-ui）后 entry
       // 静态依赖增加 ~18 KiB：245.4 → 262.9 KiB。新基线 270 KiB 留少量余量。
       // 2026-09 git/diff/review 面板文案迁入 canonical i18n（随入口静态加载）：
       // 269 → 272.9 KiB（BottomPanel 已懒加载出 entry）。新基线 275 KiB。
-      { label: "entry", match: /^index-.*\.js$/, max: 275 * KB },
+      // 2026-09-13 rules/memories 面板文案入 canonical i18n（同上随入口静态
+      // 加载，面板本体已 lazy）：274.5 → 275.2 KiB。新基线 276 KiB。
+      { label: "entry", match: /^index-.*\.js$/, max: 276 * KB },
       { label: "chat", match: /^ChatPanel-.*\.js$/, max: 45 * KB },
       { label: "markdown", match: /^markdown-runtime-.*\.js$/, max: 80 * KB },
     ],

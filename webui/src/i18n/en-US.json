@@ -92,13 +92,8 @@
     "mcpTitle": "MCP Plugins",
     "mcpHelp": "Shows MCP services enabled in the current configuration.",
     "noPlugins": "No plugins are configured",
-    "addResult": "Add {{path}} to chat",
-    "rulesTitle": "Project rules",
-    "rulesEmpty": "Rules management is under development. Conventions from AGENTS.md and .dtcloud-code.md remain active.",
-    "memoriesEmpty": "Memories management is under development. Use /remember in chat to save important context across sessions.",
-    "gitEmpty": "The source control view is under development. Use /diff, /changes, or /undo in chat for now.",
-    "comingSoon": "Coming soon",
-    "availableTools": "Available tools ({{count}})"
+    "availableTools": "Available tools ({{count}})",
+    "unknownPanel": "Unknown panel: {{panel}}"
   },
   "sessions": {
     "justCreated": "Just created",

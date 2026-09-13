@@ -324,7 +324,26 @@ syntect 传递依赖的 2 项攻击面局限在本地 TUI 静态渲染（HTML/�
   "新代码勿用"。
 
 **已知遗留（低优先级）**：Tooltip 无视口边缘 flip；`PanelTabBar` 内部 tab
-按钮无法从端侧注入 Tooltip（需 shared 支持）；desktop 少量绝对定位/条件
-title 按钮（SettingsModelSection 密码切换、RemotePanel 等 ~5 处）需 Tooltip
-支持 wrapper className 后才能迁移；desktop 未采用 ShellLayout（四列结构 +
-`data-layout` e2e 选择器不兼容插槽模型），如未来统一需 ShellLayout 支持右栏。
+按钮无法从端侧注入 Tooltip（需 shared 支持）；desktop 未采用 ShellLayout
+（四列结构 + `data-layout` e2e 选择器不兼容插槽模型），如未来统一需
+ShellLayout 支持右栏。
+
+**2026-09-13 续（菜单与面板内容全面覆盖）**：
+- webui rules/memories 占位面板接入真实内容：serve 新增 `/api/rules*`、
+  `/api/memories*` 端点（rules 白名单逻辑从 src-tauri 下沉 `core::rules`，
+  src-tauri 命令变薄壳；memories 复用 crates/memory，spawn_blocking）；
+  RulesPanel/MemoriesPanel 上收 shared-ui（transport 注入），desktop 本地
+  实现删除。
+- shared-ui 新增 `Menu`（anchorPoint 右键/anchorRef 下拉、方向键导航、
+  trailing/separator 支持）与 `Popover`（自定义内容浮层）原语：desktop
+  FileExplorer 右键菜单与 SettingsModelSection 添加 provider 下拉、webui
+  桌面端 more-sheet 浮层全部收敛。
+- desktop 面板规范化：Solo/Tasks/Figma/DTCloud/Remote/Spec 等面板头部换
+  PanelHeader、主按钮换 PanelPrimaryButton、var() 状态色归并 token class；
+  两端原生 `title=` 清零（Tooltip `wrapperClassName` 覆盖绝对定位按钮）。
+- 修复回归：矮窗口下 ActivityBar"更多"按钮被溢出（移出滚动区钉底）。
+- AgentPanel 删除从未渲染的 subagents fetch（后端返回静态清单，无 UI 设计）。
+
+**新遗留**：TerminalPanel 自写 tab 条未迁 PanelTabBar（xterm 场景特殊，
+低优先）；webui 面板区存在"壳标题栏 + PanelHeader"双横条（去重需动
+SidebarSection chrome）。

@@ -100,9 +100,11 @@ export function TitleBar({ mode, onModeChange, compact = false, onOpenCommandPal
       </div>
 
       {currentModel && !compact && (
-        <span className="max-w-64 shrink-0 truncate rounded border border-border bg-base px-2 py-0.5 font-mono text-xs text-muted" title={currentModel}>
-          {currentModel}
-        </span>
+        <Tooltip content={currentModel}>
+          <span className="max-w-64 shrink-0 truncate rounded border border-border bg-base px-2 py-0.5 font-mono text-xs text-muted">
+            {currentModel}
+          </span>
+        </Tooltip>
       )}
 
       {!compact && onOpenCommandPalette && (

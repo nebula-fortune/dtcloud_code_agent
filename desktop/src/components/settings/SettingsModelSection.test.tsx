@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "../common/Toast";
 import { SettingsModelSection } from "./SettingsModelSection";
@@ -93,6 +93,33 @@ describe("SettingsModelSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "settings.addProviderButton" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /deepseek/ }));
     expect((screen.getByLabelText("settings.name") as HTMLInputElement).value).toBe("deepseek");
+  });
+
+  it("marks already-added presets with a checkmark and separates the custom entry", async () => {
+    renderSection();
+    await screen.findByText("deepseek-chat", { selector: "div.text-xs" });
+
+    fireEvent.click(screen.getByRole("button", { name: "settings.addProviderButton" }));
+    const menu = await screen.findByRole("menu", { name: "settings.aiModel" });
+
+    // 已配置的 deepseek / glm 行尾带 ✓（aria-hidden，不进可访问名），未配置的 qwen 没有
+    const deepseekItem = within(menu).getByRole("menuitem", { name: "deepseek" });
+    const glmItem = within(menu).getByRole("menuitem", { name: "glm" });
+    const qwenItem = within(menu).getByRole("menuitem", { name: "qwen" });
+    expect(within(deepseekItem).getByText("✓")).toBeInTheDocument();
+    expect(within(glmItem).getByText("✓")).toBeInTheDocument();
+    expect(within(qwenItem).queryByText("✓")).not.toBeInTheDocument();
+
+    // 预设列表与「自定义」之间一条分隔线：前邻最后一个预设（kimi），后邻自定义项
+    expect(within(menu).getAllByRole("separator")).toHaveLength(1);
+    const entries = Array.from(menu.children);
+    const separatorIndex = entries.findIndex((el) => el.getAttribute("role") === "separator");
+    expect(entries[separatorIndex - 1]).toBe(within(menu).getByRole("menuitem", { name: "kimi" }));
+    expect(entries[separatorIndex + 1]).toBe(within(menu).getByRole("menuitem", { name: "settings.addCustom" }));
+
+    // 选择行为不变：点自定义项新增自定义 provider 并选中
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "settings.addCustom" }));
+    expect(await screen.findByLabelText("settings.name")).toBeInTheDocument();
   });
 
   it("changes the selected model from the dropdown", async () => {

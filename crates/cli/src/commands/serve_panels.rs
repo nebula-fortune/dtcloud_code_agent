@@ -945,6 +945,190 @@ async fn run_review(
     Ok(())
 }
 
+// ────────────────────────────── Rules / Memories 面板 ──────────────────────────────
+//
+// 逻辑分别在 core::rules（白名单文件读写，与 desktop Tauri 命令共享）和
+// dtcloud-code-memory（SQLite+FTS5，与 agent 的 remember/recall 工具同库）。
+// 响应 shape 对齐 desktop 前端面板消费类型（RuleFile / MemoryEntry）。
+
+/// 面板 home：`home_override`（测试注入）优先，否则真实 $HOME。
+fn panel_home(state: &AppState) -> Option<PathBuf> {
+    state
+        .home_override
+        .clone()
+        .or_else(dtcloud_code_core::util::home_dir)
+}
+
+fn rules_api_error(error: dtcloud_code_core::rules::RulesError) -> ApiError {
+    use dtcloud_code_core::rules::RulesError as E;
+    let status = match &error {
+        // 白名单外路径/名称一律 403（与 git 面板"仓库外路径"语义一致）。
+        E::PathNotAllowed | E::CreateNotAllowed | E::DeleteNotAllowed => {
+            axum::http::StatusCode::FORBIDDEN
+        }
+        E::AlreadyExists(_) => axum::http::StatusCode::CONFLICT,
+        E::Io { .. } => axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    (
+        status,
+        axum::Json(serde_json::json!({ "error": error.to_string() })),
+    )
+}
+
+/// GET /api/rules[?root=...] —— 全局 + 项目规则文件列表。
+pub async fn rules_list_handler(
+    state: State<AppState>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let root = resolve_workspace_root(query.get("root").map(String::as_str))?;
+    let home = panel_home(&state);
+    let rules = dtcloud_code_core::rules::list_rules(home.as_deref(), &root).await;
+    Ok(axum::Json(serde_json::json!({ "rules": rules })))
+}
+
+#[derive(Deserialize)]
+pub struct RuleCreateBody {
+    pub name: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub root: Option<String>,
+}
+
+/// POST /api/rules {name, content, root?} —— 创建项目规则文件（已存在则 409）。
+pub async fn rule_create_handler(
+    _state: State<AppState>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+    axum::Json(body): axum::Json<RuleCreateBody>,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let root = resolve_workspace_root(root_of(&body.root, &query))?;
+    dtcloud_code_core::rules::create_rule(&root, &body.name, &body.content)
+        .await
+        .map_err(rules_api_error)?;
+    Ok(axum::Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct RuleSaveBody {
+    pub path: String,
+    pub content: String,
+    #[serde(default)]
+    pub root: Option<String>,
+}
+
+/// POST /api/rules/save {path, content, root?} —— 覆盖保存（全局/项目白名单）。
+pub async fn rule_save_handler(
+    state: State<AppState>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+    axum::Json(body): axum::Json<RuleSaveBody>,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let root = resolve_workspace_root(root_of(&body.root, &query))?;
+    let home = panel_home(&state);
+    dtcloud_code_core::rules::save_rule(home.as_deref(), &root, &body.path, &body.content)
+        .await
+        .map_err(rules_api_error)?;
+    Ok(axum::Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct RulePathBody {
+    pub path: String,
+    #[serde(default)]
+    pub root: Option<String>,
+}
+
+/// POST /api/rules/delete {path, root?} —— 删除项目规则（全局不可删）。
+pub async fn rule_delete_handler(
+    _state: State<AppState>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+    axum::Json(body): axum::Json<RulePathBody>,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let root = resolve_workspace_root(root_of(&body.root, &query))?;
+    dtcloud_code_core::rules::delete_rule(&root, &body.path)
+        .await
+        .map_err(rules_api_error)?;
+    Ok(axum::Json(serde_json::json!({ "ok": true })))
+}
+
+/// 打开记忆库：生产路径走 `Memory::load()` 进程级缓存连接（与 agent 工具
+/// 同库同连接）；测试注入 `home_override` 时用显式路径打开，隔离真实用户库。
+fn open_panel_memory(state: &AppState) -> dtcloud_code_memory::Memory {
+    match &state.home_override {
+        Some(home) => {
+            dtcloud_code_memory::Memory::load_from(&home.join(".dtcloud-code").join("memory.db"))
+        }
+        None => dtcloud_code_memory::Memory::load(),
+    }
+}
+
+/// GET /api/memories —— 全部记忆条目（按 key 排序）。
+pub async fn memories_list_handler(
+    state: State<AppState>,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let memory = open_panel_memory(&state);
+    // rusqlite 连接是同步阻塞 IO：整段进 spawn_blocking（与 desktop
+    // memory.rs / core memory_tools.rs 同一范式）。
+    let entries = tokio::task::spawn_blocking(move || memory.list())
+        .await
+        .map_err(|error| internal_api_error("记忆列表任务异常", error))?;
+    let memories: Vec<serde_json::Value> = entries
+        .into_iter()
+        .map(|(key, value)| serde_json::json!({ "key": key, "value": value }))
+        .collect();
+    Ok(axum::Json(serde_json::json!({ "memories": memories })))
+}
+
+#[derive(Deserialize)]
+pub struct MemorySetBody {
+    pub key: String,
+    #[serde(default)]
+    pub value: String,
+}
+
+/// POST /api/memories {key, value} —— 新增或覆盖记忆。
+pub async fn memory_set_handler(
+    state: State<AppState>,
+    axum::Json(body): axum::Json<MemorySetBody>,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let key = body.key.trim().to_string();
+    if key.is_empty() {
+        return Err((
+            axum::http::StatusCode::BAD_REQUEST,
+            axum::Json(serde_json::json!({ "error": "key 不能为空" })),
+        ));
+    }
+    let memory = open_panel_memory(&state);
+    let value = body.value;
+    tokio::task::spawn_blocking(move || memory.remember(&key, &value))
+        .await
+        .map_err(|error| internal_api_error("记忆写入任务异常", error))?;
+    Ok(axum::Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct MemoryDeleteBody {
+    pub key: String,
+}
+
+/// POST /api/memories/delete {key} —— 删除记忆（不存在的 key 幂等成功）。
+pub async fn memory_delete_handler(
+    state: State<AppState>,
+    axum::Json(body): axum::Json<MemoryDeleteBody>,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let key = body.key.trim().to_string();
+    if key.is_empty() {
+        return Err((
+            axum::http::StatusCode::BAD_REQUEST,
+            axum::Json(serde_json::json!({ "error": "key 不能为空" })),
+        ));
+    }
+    let memory = open_panel_memory(&state);
+    tokio::task::spawn_blocking(move || memory.forget(&key))
+        .await
+        .map_err(|error| internal_api_error("记忆删除任务异常", error))?;
+    Ok(axum::Json(serde_json::json!({ "ok": true })))
+}
+
 // ────────────────────────────── 公众号激活（免费通道） ──────────────────────────────
 
 /// 网关基地址（config `free_gateway_url` 经三级解析：env > config > 默认）。

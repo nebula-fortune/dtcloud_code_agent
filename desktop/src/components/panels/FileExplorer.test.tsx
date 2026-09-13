@@ -123,10 +123,11 @@ describe("FileExplorer keyboard focus", () => {
 
     fireEvent.contextMenu(src, { clientX: window.innerWidth - 1, clientY: window.innerHeight - 1 });
 
+    // 视口 clamp 在 shared Menu（边距 VIEWPORT_EDGE_PX=8）
     await waitFor(() => {
       expect(screen.getByRole("menu")).toHaveStyle({
-        left: `${window.innerWidth - 204}px`,
-        top: `${window.innerHeight - 164}px`,
+        left: `${window.innerWidth - 208}px`,
+        top: `${window.innerHeight - 168}px`,
       });
     });
     bounds.mockRestore();

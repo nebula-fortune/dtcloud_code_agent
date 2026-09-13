@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
+import { Menu } from "@dtcloud/shared-ui/components/overlay/Menu";
 import { tauriGetModelConfig, tauriSetModelConfig, tauriSwitchModel } from "../../lib/tauri";
 import { formatError } from "../../lib/utils";
 import { useConfirm } from "../common/useConfirm";
@@ -28,9 +29,12 @@ function Field({ label, htmlFor, hint, children }: {
   hint?: string;
   children: React.ReactNode;
 }) {
+  const labelEl = (
+    <label htmlFor={htmlFor} className="block text-xs font-medium text-content-2">{label}</label>
+  );
   return (
     <div className="space-y-1">
-      <label htmlFor={htmlFor} className="block text-xs font-medium text-content-2" title={hint}>{label}</label>
+      {hint ? <Tooltip content={hint}>{labelEl}</Tooltip> : labelEl}
       {children}
     </div>
   );
@@ -89,23 +93,8 @@ export function SettingsModelSection() {
 
   const currentProvider = modelConfig.providers[selectedProviderIdx];
 
-  // ── 添加菜单：点击外部 / Escape 关闭 ──
-  const addMenuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!addMenuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (!addMenuRef.current?.contains(e.target as Node)) setAddMenuOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setAddMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [addMenuOpen]);
+  // ── 添加菜单：外点 / Esc / 滚动关闭与焦点还原统一走 shared Menu ──
+  const addButtonRef = useRef<HTMLButtonElement>(null);
 
   const handleAddProvider = (presetName?: string) => {
     // 去重：同名 provider 已存在则不重复添加，直接选中它
@@ -220,8 +209,9 @@ export function SettingsModelSection() {
       <section>
         <div className="mb-2 flex items-center justify-between">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">{t("settings.aiModel")}</h3>
-          <div ref={addMenuRef} className="relative">
+          <div>
             <button
+              ref={addButtonRef}
               type="button"
               onClick={() => setAddMenuOpen((v) => !v)}
               aria-haspopup="menu"
@@ -230,38 +220,28 @@ export function SettingsModelSection() {
             >
               {t("settings.addProviderButton")}
             </button>
-            {addMenuOpen && (
-              <div
-                role="menu"
-                aria-label={t("settings.aiModel")}
-                className="absolute right-0 top-full z-20 mt-1 w-44 rounded border border-border bg-surface py-1 shadow-md"
-              >
-                {Object.keys(PROVIDER_PRESETS).map((name) => {
-                  const added = modelConfig.providers.some((p) => p.name === name);
-                  return (
-                    <button
-                      key={name}
-                      type="button"
-                      role="menuitem"
-                      onClick={() => { handleAddProvider(name); setAddMenuOpen(false); }}
-                      className="flex w-full items-center justify-between px-3 py-1.5 text-left text-sm text-content-2 transition-colors hover:bg-surface-3 hover:text-content"
-                    >
-                      <span>{name}</span>
-                      {added && <span aria-hidden="true" className="text-primary">✓</span>}
-                    </button>
-                  );
-                })}
-                <div className="my-1 border-t border-border" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => { handleAddProvider(); setAddMenuOpen(false); }}
-                  className="block w-full px-3 py-1.5 text-left text-sm text-muted transition-colors hover:bg-surface-3 hover:text-content"
-                >
-                  {t("settings.addCustom")}
-                </button>
-              </div>
-            )}
+            <Menu
+              open={addMenuOpen}
+              onClose={() => setAddMenuOpen(false)}
+              anchorRef={addButtonRef}
+              anchorSide="bottom-end"
+              label={t("settings.aiModel")}
+              items={[
+                // 已添加的预设在行尾标 ✓（点击仍可选中查看，handleAddProvider 内部去重）
+                ...Object.keys(PROVIDER_PRESETS).map((name) => ({
+                  id: `preset:${name}`,
+                  label: name,
+                  trailing: modelConfig.providers.some((p) => p.name === name)
+                    ? <span aria-hidden="true" className="text-primary">✓</span>
+                    : undefined,
+                })),
+                { type: "separator" as const },
+                { id: "custom", label: t("settings.addCustom") },
+              ]}
+              onSelect={(id) => {
+                handleAddProvider(id === "custom" ? undefined : id.slice("preset:".length));
+              }}
+            />
           </div>
         </div>
 
@@ -293,25 +273,27 @@ export function SettingsModelSection() {
                       <div className={`flex items-center gap-1.5 text-sm truncate ${isSelected ? "text-primary font-medium" : "text-content"}`}>
                         <span>{p.name}</span>
                         {isActiveProvider(p) && (
-                          <span
-                            className="inline-flex items-center gap-1 rounded px-1 py-px text-[10px] font-normal"
-                            title={t("settings.activeBadge")}
-                            style={{ background: "var(--color-success-light, rgba(34,197,94,0.15))", color: "var(--color-success)" }}
-                          >
-                            ● {t("settings.activeBadge")}
-                          </span>
+                          <Tooltip content={t("settings.activeBadge")}>
+                            <span
+                              className="inline-flex items-center gap-1 rounded px-1 py-px text-[10px] font-normal"
+                              style={{ background: "var(--color-success-light, rgba(34,197,94,0.15))", color: "var(--color-success)" }}
+                            >
+                              ● {t("settings.activeBadge")}
+                            </span>
+                          </Tooltip>
                         )}
                       </div>
                       <div className="text-xs text-muted truncate">{p.model || "—"}</div>
                     </div>
                     {isDefaultProvider(p) && (
-                      <span
-                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px]"
-                        title={t("settings.defaultBadge")}
-                        style={{ background: "var(--color-primary)", color: "#fff", opacity: 0.85 }}
-                      >
-                        ★ {t("settings.defaultBadge")}
-                      </span>
+                      <Tooltip content={t("settings.defaultBadge")}>
+                        <span
+                          className="shrink-0 rounded px-1.5 py-0.5 text-[10px]"
+                          style={{ background: "var(--color-primary)", color: "#fff", opacity: 0.85 }}
+                        >
+                          ★ {t("settings.defaultBadge")}
+                        </span>
+                      </Tooltip>
                     )}
                     <Tooltip content={t("settings.deleteProvider", { name: p.name })}>
                       <button
@@ -387,17 +369,18 @@ export function SettingsModelSection() {
               />
             </Field>
             <Field label={t("settings.contextWindow")} htmlFor="provider-context-window" hint={t("settings.contextWindowHint")}>
-              <select
-                id="provider-context-window"
-                value={currentProvider.contextWindow ?? 0}
-                onChange={(e) => handleProviderChange("contextWindow", parseInt(e.target.value))}
-                title={t("settings.contextWindowHint")}
-                className={inputClass}
-              >
-                {CONTEXT_WINDOW_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
-                ))}
-              </select>
+              <Tooltip content={t("settings.contextWindowHint")}>
+                <select
+                  id="provider-context-window"
+                  value={currentProvider.contextWindow ?? 0}
+                  onChange={(e) => handleProviderChange("contextWindow", parseInt(e.target.value))}
+                  className={inputClass}
+                >
+                  {CONTEXT_WINDOW_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
+                  ))}
+                </select>
+              </Tooltip>
             </Field>
           </div>
 
@@ -414,16 +397,20 @@ export function SettingsModelSection() {
                   placeholder="sk-..."
                   className={`${inputClass} pr-8 font-mono text-xs`}
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowKey((v) => !v)}
-                  aria-label={showKey ? t("settings.hideApiKey") : t("settings.showApiKey")}
-                  title={showKey ? t("settings.hideApiKey") : t("settings.showApiKey")}
-                  aria-pressed={showKey}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 font-mono text-[10px] text-muted hover:text-content"
+                <Tooltip
+                  content={showKey ? t("settings.hideApiKey") : t("settings.showApiKey")}
+                  wrapperClassName="absolute right-1.5 top-1/2 -translate-y-1/2"
                 >
-                  {showKey ? "abc" : "***"}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowKey((v) => !v)}
+                    aria-label={showKey ? t("settings.hideApiKey") : t("settings.showApiKey")}
+                    aria-pressed={showKey}
+                    className="rounded p-1 font-mono text-[10px] text-muted hover:text-content"
+                  >
+                    {showKey ? "abc" : "***"}
+                  </button>
+                </Tooltip>
               </div>
             </Field>
             <Field label={t("settings.apiKeyEnvLabel")} htmlFor="provider-api-key-env">
@@ -454,17 +441,18 @@ export function SettingsModelSection() {
           <div className="space-y-3 border-t border-border pt-3">
             <h5 className="text-[10px] font-semibold uppercase tracking-wide text-muted/70">{t("settings.groupModels")}</h5>
             <Field label={t("settings.thinking")} htmlFor="provider-thinking" hint={t("settings.thinkingHint")}>
-              <select
-                id="provider-thinking"
-                value={currentProvider.thinking ?? ""}
-                onChange={(e) => handleProviderChange("thinking", e.target.value)}
-                title={t("settings.thinkingHint")}
-                className={inputClass}
-              >
-                {THINKING_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
-                ))}
-              </select>
+              <Tooltip content={t("settings.thinkingHint")}>
+                <select
+                  id="provider-thinking"
+                  value={currentProvider.thinking ?? ""}
+                  onChange={(e) => handleProviderChange("thinking", e.target.value)}
+                  className={inputClass}
+                >
+                  {THINKING_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
+                  ))}
+                </select>
+              </Tooltip>
             </Field>
             <Field label={t("settings.groupModels")} htmlFor="provider-model">
               <select
@@ -566,13 +554,16 @@ export function SettingsModelSection() {
               {isDefaultProvider(currentProvider) ? t("settings.currentDefault") : t("settings.setCurrent")}
             </button>
             {isDirty && (
-              <span
-                className="min-w-0 flex-1 truncate text-right text-xs cursor-help"
-                title={dirtyDetails}
-                style={{ color: "var(--color-warning)" }}
-              >
-                {t("settings.unsavedChanges")}
-              </span>
+              <div className="min-w-0 flex-1">
+                <Tooltip content={dirtyDetails}>
+                  <span
+                    className="block truncate text-right text-xs cursor-help"
+                    style={{ color: "var(--color-warning)" }}
+                  >
+                    {t("settings.unsavedChanges")}
+                  </span>
+                </Tooltip>
+              </div>
             )}
             <Tooltip content={t("settings.saveHint")}>
               <button

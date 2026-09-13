@@ -80,6 +80,10 @@ pub struct AppState {
     /// 审查（/api/review）等面板级 LLM 调用直接复用会话同款 provider，
     /// 不再各自装配。
     pub provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    /// 面板 home 覆盖：rules 全局文件目录与 memory.db 都按 `$HOME` 解析，
+    /// 集成测试注入临时 home 以隔离真实用户数据。生产恒为 None（走
+    /// `util::home_dir()` 的真实 home）。
+    pub home_override: Option<std::path::PathBuf>,
 }
 
 /// 活跃的 watch 会话：取消句柄 + 命令 + 最近的执行记录（环形截断）。
@@ -325,6 +329,7 @@ pub async fn serve(
         modes: Arc::new(AsyncMutex::new(HashMap::new())),
         watch: Arc::new(AsyncMutex::new(None)),
         provider,
+        home_override: None,
     };
 
     // Build the HTTP app.
@@ -427,6 +432,28 @@ pub fn build_app(state: AppState) -> axum::Router {
             post(super::serve_panels::git_commit_handler),
         )
         .route("/api/review", post(super::serve_panels::review_handler))
+        .route(
+            "/api/rules",
+            get(super::serve_panels::rules_list_handler)
+                .post(super::serve_panels::rule_create_handler),
+        )
+        .route(
+            "/api/rules/save",
+            post(super::serve_panels::rule_save_handler),
+        )
+        .route(
+            "/api/rules/delete",
+            post(super::serve_panels::rule_delete_handler),
+        )
+        .route(
+            "/api/memories",
+            get(super::serve_panels::memories_list_handler)
+                .post(super::serve_panels::memory_set_handler),
+        )
+        .route(
+            "/api/memories/delete",
+            post(super::serve_panels::memory_delete_handler),
+        )
         .layer(axum::middleware::from_fn(crate::webui::require_session));
 
     // Asset router — accepts EITHER a valid session cookie OR an

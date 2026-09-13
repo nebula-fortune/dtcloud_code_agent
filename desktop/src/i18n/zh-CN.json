@@ -67,10 +67,6 @@
     "createFileFailed": "创建文件失败",
     "createDirFailed": "创建目录失败",
     "renameFailed": "重命名失败",
-    "deleteFailed": "删除失败",
-    "createFailed": "创建失败",
-    "updateFailed": "保存失败",
-    "deleteConfirm": "确定删除\"{{name}}\"？",
     "fileCreated": "文件已创建",
     "dirCreated": "目录已创建",
     "renamed": "已重命名",
@@ -379,28 +375,6 @@
     "saved": "已保存",
     "readonlyHint": "内置/全局技能只读，仅项目技能支持编辑",
     "sourceBuiltin": "内置"
-  },
-  "rules": {
-    "title": "规则",
-    "newBtn": "+ 新建",
-    "namePlaceholder": "规则名称",
-    "contentPlaceholder": "规则内容 (Markdown)...",
-    "save": "保存",
-    "saved": "已保存",
-    "empty": "还没有规则，点击右上角新建",
-    "discardConfirm": "当前规则有未保存的修改，放弃吗？",
-    "discard": "放弃修改",
-    "unsavedChanges": "未保存",
-    "discardDeleteConfirm": "删除 {{name}} 将同时丢弃未保存的修改，确定吗？"
-  },
-  "memories": {
-    "title": "记忆",
-    "searchPlaceholder": "搜索记忆...",
-    "keyPlaceholder": "键",
-    "valuePlaceholder": "值",
-    "empty": "暂无记忆",
-    "newBtn": "+ 新增",
-    "noMatch": "没有匹配的记忆"
   },
   "mcp": {
     "title": "MCP 服务器",

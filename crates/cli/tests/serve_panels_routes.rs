@@ -75,11 +75,20 @@ mod tests {
             modes: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             watch: Arc::new(tokio::sync::Mutex::new(None)),
             provider,
+            home_override: None,
         }
     }
 
     fn make_state() -> AppState {
         make_state_with_provider(Arc::new(MockProvider::new("mock", "mock-model")))
+    }
+
+    /// 注入临时 home 的 AppState：rules 全局文件与 memory.db 都解析到
+    /// `home` 下，测试绝不读写真实 `$HOME`。
+    fn make_state_with_home(home: &std::path::Path) -> AppState {
+        let mut state = make_state();
+        state.home_override = Some(home.to_path_buf());
+        state
     }
 
     async fn body_json(body: Body) -> serde_json::Value {
@@ -414,5 +423,251 @@ mod tests {
             !wire.contains("event: error"),
             "unexpected error event: {wire}"
         );
+    }
+
+    // ────────────────────────── rules / memories 面板端点 ──────────────────────────
+
+    #[tokio::test]
+    async fn rules_and_memories_require_session_cookie() {
+        let app = build_app(make_state());
+        for (method, uri) in [
+            ("GET", "/api/rules"),
+            ("POST", "/api/rules"),
+            ("POST", "/api/rules/save"),
+            ("POST", "/api/rules/delete"),
+            ("GET", "/api/memories"),
+            ("POST", "/api/memories"),
+            ("POST", "/api/memories/delete"),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {uri} must require session auth"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn rules_endpoints_cover_crud_and_whitelist() {
+        let home = tempfile::tempdir().unwrap();
+        let workspace = scratch_workspace("rules");
+        let root = root_param(workspace.path());
+        let app = build_app(make_state_with_home(home.path()));
+
+        // 创建项目规则
+        let response = app
+            .clone()
+            .oneshot(authed_json_post(
+                "/api/rules",
+                serde_json::to_string(&serde_json::json!({
+                    "name": "AGENTS.md", "content": "project rules", "root": root
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "create must succeed");
+        assert!(workspace.path().join("AGENTS.md").exists());
+
+        // 全局规则直接在注入 home 下落盘，列表应同时包含两者（global 在前）。
+        let global_path = home.path().join(".dtcloud-code").join("AGENTS.md");
+        std::fs::create_dir_all(global_path.parent().unwrap()).unwrap();
+        std::fs::write(&global_path, "global rules").unwrap();
+
+        let response = app
+            .clone()
+            .oneshot(authed(
+                "GET",
+                &format!("/api/rules?root={root}"),
+                Body::empty(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let list = body_json(response.into_body()).await;
+        let rules = list["rules"].as_array().expect("rules array");
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[0]["source"], "global");
+        assert_eq!(rules[0]["content"], "global rules");
+        assert_eq!(
+            rules[0]["path"].as_str().unwrap(),
+            global_path.to_string_lossy()
+        );
+        assert_eq!(rules[1]["source"], "project");
+        assert_eq!(rules[1]["path"], "AGENTS.md");
+        assert_eq!(rules[1]["content"], "project rules");
+
+        // save 覆盖项目规则
+        let response = app
+            .clone()
+            .oneshot(authed_json_post(
+                "/api/rules/save",
+                serde_json::to_string(&serde_json::json!({
+                    "path": "AGENTS.md", "content": "updated", "root": root
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            std::fs::read_to_string(workspace.path().join("AGENTS.md")).unwrap(),
+            "updated"
+        );
+
+        // save 白名单外路径 → 403
+        let response = app
+            .clone()
+            .oneshot(authed_json_post(
+                "/api/rules/save",
+                serde_json::to_string(&serde_json::json!({
+                    "path": "../outside.md", "content": "x", "root": root
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+        // create 已存在 → 409；非白名单名 → 403
+        let response = app
+            .clone()
+            .oneshot(authed_json_post(
+                "/api/rules",
+                serde_json::to_string(&serde_json::json!({
+                    "name": "AGENTS.md", "content": "x", "root": root
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let response = app
+            .clone()
+            .oneshot(authed_json_post(
+                "/api/rules",
+                serde_json::to_string(&serde_json::json!({
+                    "name": "custom.md", "content": "x", "root": root
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+        // 删除全局规则 → 403；删除项目规则 → 200 且文件消失
+        let response = app
+            .clone()
+            .oneshot(authed_json_post(
+                "/api/rules/delete",
+                serde_json::to_string(&serde_json::json!({
+                    "path": global_path.to_string_lossy(), "root": root
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let response = app
+            .clone()
+            .oneshot(authed_json_post(
+                "/api/rules/delete",
+                serde_json::to_string(&serde_json::json!({
+                    "path": "AGENTS.md", "root": root
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!workspace.path().join("AGENTS.md").exists());
+    }
+
+    #[tokio::test]
+    async fn memories_endpoints_cover_set_list_delete() {
+        let home = tempfile::tempdir().unwrap();
+        let app = build_app(make_state_with_home(home.path()));
+
+        // 初始为空
+        let response = app
+            .clone()
+            .oneshot(authed("GET", "/api/memories", Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let list = body_json(response.into_body()).await;
+        assert_eq!(list["memories"].as_array().unwrap().len(), 0);
+
+        // 空 key → 400
+        let response = app
+            .clone()
+            .oneshot(authed_json_post(
+                "/api/memories",
+                r#"{"key":"  ","value":"v"}"#.to_string(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+        // set → list 可见
+        let response = app
+            .clone()
+            .oneshot(authed_json_post(
+                "/api/memories",
+                r#"{"key":"editor","value":"vscode"}"#.to_string(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = app
+            .clone()
+            .oneshot(authed("GET", "/api/memories", Body::empty()))
+            .await
+            .unwrap();
+        let list = body_json(response.into_body()).await;
+        let memories = list["memories"].as_array().unwrap();
+        assert_eq!(memories.len(), 1);
+        assert_eq!(memories[0]["key"], "editor");
+        assert_eq!(memories[0]["value"], "vscode");
+
+        // 落盘位置在注入 home 下，不在真实 $HOME
+        assert!(home.path().join(".dtcloud-code/memory.db").exists());
+
+        // delete → list 空；重复 delete 幂等成功
+        let response = app
+            .clone()
+            .oneshot(authed_json_post(
+                "/api/memories/delete",
+                r#"{"key":"editor"}"#.to_string(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = app
+            .clone()
+            .oneshot(authed_json_post(
+                "/api/memories/delete",
+                r#"{"key":"editor"}"#.to_string(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = app
+            .oneshot(authed("GET", "/api/memories", Body::empty()))
+            .await
+            .unwrap();
+        let list = body_json(response.into_body()).await;
+        assert_eq!(list["memories"].as_array().unwrap().len(), 0);
     }
 }

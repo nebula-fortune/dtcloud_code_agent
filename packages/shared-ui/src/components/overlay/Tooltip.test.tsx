@@ -125,4 +125,16 @@ describe("Tooltip", () => {
     fireEvent(window, new Event("resize"));
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
+
+  it("wrapperClassName 追加到包裹 span（绝对定位触发元素场景）", () => {
+    const { container } = render(
+      <Tooltip content="显隐" wrapperClassName="absolute right-2 top-1/2">
+        <button type="button">眼睛</button>
+      </Tooltip>,
+    );
+    const wrapper = container.firstElementChild as HTMLElement;
+    expect(wrapper.className).toContain("inline-flex");
+    expect(wrapper.className).toContain("absolute");
+    expect(wrapper.className).toContain("right-2");
+  });
 });

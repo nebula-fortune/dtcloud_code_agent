@@ -256,6 +256,28 @@
     "empty": "Click \"Start review\" to AI-review current changes",
     "scope": "Reviewing only the {{count}} files touched this turn"
   },
+  "rules": {
+    "title": "Rules",
+    "newBtn": "+ New",
+    "namePlaceholder": "Rule name",
+    "contentPlaceholder": "Rule content (Markdown)...",
+    "save": "Save",
+    "saved": "Saved",
+    "empty": "No rules yet — create one above",
+    "discardConfirm": "Discard unsaved changes to this rule?",
+    "discard": "Discard",
+    "unsavedChanges": "Unsaved",
+    "discardDeleteConfirm": "Delete {{name}} and discard its unsaved changes?"
+  },
+  "memories": {
+    "title": "Memories",
+    "searchPlaceholder": "Search memories...",
+    "keyPlaceholder": "Key",
+    "valuePlaceholder": "Value",
+    "empty": "No memories",
+    "newBtn": "+ Add",
+    "noMatch": "No matching memories"
+  },
   "officialAccount": {
     "title": "Official Account · Boost daily quota",
     "tier": "Tier",
@@ -287,6 +309,10 @@
   },
   "error": {
     "loadFailed": "Failed to load",
-    "operationFailed": "Operation failed"
+    "operationFailed": "Operation failed",
+    "updateFailed": "Failed to save",
+    "createFailed": "Failed to create",
+    "deleteFailed": "Delete failed",
+    "deleteConfirm": "Delete \"{{name}}\"?"
   }
 }
