@@ -169,7 +169,7 @@ pub struct FeishuConfig {
 }
 
 /// A provider entry in config.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProviderEntry {
     pub name: String,
     pub kind: String,

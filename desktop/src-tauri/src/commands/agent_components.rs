@@ -35,17 +35,9 @@ pub(crate) async fn build_agent_components(
         .or_else(|| config.providers.first())
         .ok_or("没有可用的 provider")?;
 
-    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
-        name: provider_entry.name.clone(),
-        kind: provider_entry.kind.clone(),
-        base_url: provider_entry.base_url.clone(),
-        model: provider_entry.model.clone(),
-        api_key: provider_entry.api_key.clone(),
-        api_key_env: provider_entry.api_key_env.clone(),
-        extra: provider_entry.extra.clone(),
-        model_alias: None,
-        compat: None,
-    };
+    // 统一转换入口（免费通道附带设备身份 extra；此前手写字段表会静默丢
+    // model_alias/compat，且是设备头漂移的装配隐患点）。
+    let provider_cfg = dtcloud_code_core::provider::provider_config_from_entry(provider_entry);
 
     let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
         .map_err(|e| format!("provider 初始化失败: {e}"))?;
@@ -118,6 +110,18 @@ async fn register_mcp_tools(
     }
 }
 
+/// 模型切换后重建 provider + registry（会话 ID 保留，当前会话下一条消息
+/// 即走新模型）。此前 switch_model 只写 config.toml + 发事件，进程内缓存
+/// 的 provider 实例永不重建——显示切了、实际对话仍走旧模型。
+pub(crate) async fn rebuild_agent_components(
+    state: &tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    let (provider, registry) = build_agent_components(&state.mcp_manager).await?;
+    *state.provider.lock().await = Some(provider);
+    *state.registry.lock().await = Some(registry);
+    Ok(())
+}
+
 /// 初始化 provider + registry（首次调用时自动触发）。
 pub(crate) async fn ensure_initialized(state: &State<'_, AppState>) -> Result<(), String> {
     let mut initialized = state.initialized.lock().await;
@@ -125,49 +129,7 @@ pub(crate) async fn ensure_initialized(state: &State<'_, AppState>) -> Result<()
         return Ok(());
     }
 
-    let config = dtcloud_code_config::loader::load_or_auto(None);
-    if config.providers.is_empty() {
-        return Err("未配置 API key。请设置 DEEPSEEK_API_KEY 环境变量。".into());
-    }
-
-    dtcloud_code_provider_openai::register();
-    dtcloud_code_provider_claude::register();
-
-    let provider_entry = config
-        .providers
-        .iter()
-        .find(|p| p.name == config.default_model)
-        .or_else(|| config.providers.first())
-        .ok_or("没有可用的 provider")?;
-
-    let provider_cfg = dtcloud_code_core::provider::ProviderConfig {
-        name: provider_entry.name.clone(),
-        kind: provider_entry.kind.clone(),
-        base_url: provider_entry.base_url.clone(),
-        model: provider_entry.model.clone(),
-        api_key: provider_entry.api_key.clone(),
-        api_key_env: provider_entry.api_key_env.clone(),
-        extra: provider_entry.extra.clone(),
-        model_alias: None,
-        compat: None,
-    };
-
-    let provider = dtcloud_code_core::provider::new_provider(provider_cfg)
-        .map_err(|e| format!("provider 初始化失败: {e}"))?;
-    let provider: Arc<dyn dtcloud_code_core::provider::Provider> = Arc::from(provider);
-
-    let mut registry = dtcloud_code_core::tool::Registry::new();
-    for tool in dtcloud_code_tool_builtin::all_builtins(None, config.permissions.bash_safe_env) {
-        registry.register(tool);
-    }
-    for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
-        registry.register(tool);
-    }
-
-    // 注册 MCP 工具（在包装为 Arc 之前）
-    register_mcp_tools(&state.mcp_manager, &mut registry).await;
-
-    let registry = Arc::new(registry);
+    let (provider, registry) = build_agent_components(&state.mcp_manager).await?;
 
     *state.provider.lock().await = Some(provider);
     *state.registry.lock().await = Some(registry);

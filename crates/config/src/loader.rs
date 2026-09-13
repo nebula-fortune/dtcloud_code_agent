@@ -306,6 +306,38 @@ pub fn user_config_path() -> Option<std::path::PathBuf> {
     Some(home_dir()?.join(".dtcloud-code").join("config.toml"))
 }
 
+/// 只读用户文件层（`~/.dtcloud-code/config.toml`）：不含 env 自动探测
+/// provider、不含内置免费通道注入、不含项目层覆盖——专供"写回"路径
+/// 使用（load → modify → save）。以它为基底的写回**天然不会**把内存态
+/// 的明文 key 或注入条目落盘（对齐 work_buddy `Config::load_user` 约定）。
+/// 文件缺失/解析失败返回空 Config（等价于首次使用）。
+#[must_use]
+pub fn load_user_layer() -> Config {
+    let Some(path) = user_config_path() else {
+        return Config::default();
+    };
+    if !path.exists() {
+        return Config::default();
+    }
+    match std::fs::read_to_string(&path) {
+        Ok(text) => toml::from_str(&text).unwrap_or_default(),
+        Err(_) => Config::default(),
+    }
+}
+
+/// 写回前的 provider 列表净化：剔除内置免费通道（运行时动态注入，落盘
+/// 即违反"注入态绝不落盘"约定；用户显式切换到该通道时由调用方追加净化
+/// 形态的条目，见 `free_channel_persisted_entry`）。
+#[must_use]
+pub fn strip_builtin_free(
+    providers: Vec<crate::types::ProviderEntry>,
+) -> Vec<crate::types::ProviderEntry> {
+    providers
+        .into_iter()
+        .filter(|p| !crate::free_gateway::is_builtin_free(p))
+        .collect()
+}
+
 /// Append a rule to `[permissions].allow` in the user config file
 /// (`~/.dtcloud-code/config.toml`), creating the file/section if missing
 /// and de-duplicating existing entries.
@@ -894,5 +926,57 @@ model = "m1"
             "placeholder '***' must be skipped, no provider may carry it as key"
         );
         drop(env);
+    }
+
+    /// 写回路径的正解基底：load_user_layer 只读用户文件层——不含 env 探测
+    /// 条目（明文 key）、不含注入条目。以它为基底的写回天然不落内存态。
+    #[test]
+    #[serial_test::serial]
+    fn load_user_layer_reads_only_user_file() {
+        let env = ScopedCleanEnv::enter();
+        // 文件层写一个 provider；env 再探测出另一个（带明文 key）。
+        let user_cfg = crate::types::Config {
+            default_model: "user-p".into(),
+            providers: vec![crate::types::ProviderEntry {
+                name: "user-p".into(),
+                kind: "openai".into(),
+                base_url: "https://user.example/v1".into(),
+                model: "m".into(),
+                api_key_env: "USER_P_KEY".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let path = crate::loader::user_config_path().expect("path");
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&path, toml::to_string(&user_cfg).expect("serialize")).expect("write");
+        std::env::set_var("DEEPSEEK_API_KEY", "sk-plain-secret");
+
+        let layer = load_user_layer();
+        assert_eq!(layer.default_model, "user-p");
+        assert_eq!(layer.providers.len(), 1, "只含用户文件条目，无 env/注入");
+        assert_eq!(layer.providers[0].name, "user-p");
+
+        // 对照：完整 load_or_auto 会合并 env 探测 + 注入（4 条）。
+        let full = load_or_auto(None);
+        assert!(full.providers.len() > layer.providers.len());
+
+        let _ = std::fs::remove_file(&path);
+        drop(env);
+    }
+
+    /// 写回净化：剔除内置免费通道（运行时动态注入，不得落盘）。
+    #[test]
+    fn strip_builtin_free_removes_injected_channel() {
+        let providers = vec![
+            crate::types::ProviderEntry {
+                name: "deepseek-chat".into(),
+                ..Default::default()
+            },
+            crate::free_gateway::builtin_free_provider(None),
+        ];
+        let stripped = strip_builtin_free(providers);
+        assert_eq!(stripped.len(), 1);
+        assert_eq!(stripped[0].name, "deepseek-chat");
     }
 }

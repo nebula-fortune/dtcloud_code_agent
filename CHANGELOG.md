@@ -4,6 +4,35 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fix: desktop model switching takes effect immediately + persist hygiene
+
+- **Immediate effect** (root cause): `switch_model` used to only write
+  config.toml and emit an event — the provider instance cached in
+  `AppState` was never rebuilt, so **the UI showed the new model while
+  chats kept hitting the old one**. It now rebuilds provider/registry
+  after persisting (session kept; the very next message uses the new
+  model), and fail-fast validates the target provider before writing
+  (picking a keyless template reports the reason instead of persisting
+  a half-switched state).
+- **Write-back via the user file layer**: new `config::load_user_layer`
+  (reads only ~/.dtcloud-code/config.toml — no env-probed entries, no
+  injected free channel); switch_model now does load → modify → save on
+  that base, so **the plaintext DeepSeek key and the injected DT-AI-Free
+  entry no longer leak into config.toml on every switch**. Explicitly
+  switching to the free channel persists a sanitized entry (extra
+  cleared; device identity is injected at assembly time).
+- set_model_config strips the built-in free channel when saving the list
+  (runtime-injected, never persisted).
+- Desktop ensure_initialized/build_agent_components now route through the
+  canonical `provider_config_from_entry` (the 9th scattered assembly
+  site; also fixes model_alias/compat being silently dropped); the two
+  duplicated inline builders are merged.
+- Known limitation: when the switch target is an env-probed provider
+  (e.g. deepseek-chat) with a specific model, the model-level choice is
+  not persisted (falls back to that provider's default after restart) —
+  env entries are never persisted by design; provider-level switches are
+  unaffected.
+
 ### Official Account follow-to-activate (Batch 5, ported from dtcloud_work_buddy)
 
 Quota activation loop for the free channel: scan the QR code, follow the

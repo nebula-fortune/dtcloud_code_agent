@@ -89,6 +89,16 @@ pub fn is_builtin_free(p: &ProviderEntry) -> bool {
     p.name == BUILTIN_FREE_PROVIDER_NAME
 }
 
+/// 用户显式切换到免费通道时的**可落盘**形态：与注入条目同字段，但清空
+/// extra——设备身份（device_id/device_name）由 provider 装配时动态注入，
+/// 落盘无意义且会随设备迁移失效。下次加载时同名条目存在，注入自动跳过。
+#[must_use]
+pub fn free_channel_persisted_entry(gateway_url: Option<&str>) -> ProviderEntry {
+    let mut entry = builtin_free_provider(gateway_url);
+    entry.extra.clear();
+    entry
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
