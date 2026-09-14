@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useFocusTrap } from "@dtcloud/shared-ui/hooks/useFocusTrap";
 import type { ConfirmOptions } from "@dtcloud/shared-ui/hooks/useConfirm";
 import { SessionList } from "../chat/SessionList";
-import { SidebarPanel } from "../panels/SidebarPanel";
+import { SidebarPanel, PANELS_WITH_HEADER } from "../panels/SidebarPanel";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import type { SidebarPanel as SidebarPanelType } from "../../types";
 
@@ -40,24 +40,36 @@ export function SidebarSection({
   // 由 shell reducer 保证），桌面常驻侧栏不截获焦点。
   const isMobile = useMediaQuery("(max-width: 768px)");
   useFocusTrap(asideRef, { active: isMobile });
+  // 双横条去重（技术债 §9）：git/rules/memories 自带 PanelHeader，桌面端
+  // 壳层不再画自己的标题栏，关闭钮浮动到 PanelHeader 行右侧；移动端抽屉
+  // 始终保留完整壳标题栏（关闭途径必须可见，不能只靠 Esc/backdrop）。
+  const panelHasOwnHeader = !isMobile && panel !== "sessions" && PANELS_WITH_HEADER.has(panel);
+  const closeButton = (
+    <button
+      onClick={onClose}
+      className="grid h-7 w-7 place-items-center rounded text-content-3 transition-colors hover:bg-surface-3 hover:text-content-1"
+      aria-label={t("app.closeSidebar")}
+    >
+      <span aria-hidden="true">×</span>
+    </button>
+  );
   return (
     <aside
       ref={asideRef}
-      className="web-sidebar flex w-72 shrink-0 flex-col overflow-hidden border-r border-border-1 bg-surface max-md:w-[min(88vw,340px)]"
+      className="web-sidebar relative flex w-72 shrink-0 flex-col overflow-hidden border-r border-border-1 bg-surface max-md:w-[min(88vw,340px)]"
       aria-label={t("app.sidebar")}
     >
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-border-1 bg-surface-2 px-3">
-        <span className="text-xs font-semibold text-content-2">
-          {t(`panel.${panel}`)}
-        </span>
-        <button
-          onClick={onClose}
-          className="grid h-7 w-7 place-items-center rounded text-content-3 transition-colors hover:bg-surface-3 hover:text-content-1"
-          aria-label={t("app.closeSidebar")}
-        >
-          <span aria-hidden="true">×</span>
-        </button>
-      </div>
+      {panelHasOwnHeader ? (
+        // 面板自带标题行：关闭钮绝对定位浮到右上角（叠在 PanelHeader 的 action 区旁）
+        <div className="pointer-events-none absolute right-2 top-2 z-10">{closeButton}</div>
+      ) : (
+        <div className="flex h-11 shrink-0 items-center justify-between border-b border-border-1 bg-surface-2 px-3">
+          <span className="text-xs font-semibold text-content-2">
+            {t(`panel.${panel}`)}
+          </span>
+          {closeButton}
+        </div>
+      )}
       <div className="flex-1 overflow-y-auto">
         {panel === "sessions" ? (
           <SessionList

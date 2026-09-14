@@ -198,3 +198,16 @@ button {
   [aria-pressed="true"], [aria-selected="true"], [aria-current] { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; }
   button:disabled, [disabled] { opacity: 1 !important; color: GrayText !important; }
 }
+
+/* 双横条去重（技术债 §9）：git/rules/memories 自带 PanelHeader 的面板，
+   桌面端壳层不画自己的标题栏，关闭钮浮动到 PanelHeader 行右上角；
+   action 区（新建/刷新按钮）让位 32px 避免叠按。移动端抽屉保留完整
+   壳标题栏（关闭途径必须可见），无需让位。 */
+.web-sidebar .panel-header-action {
+  margin-right: 32px;
+}
+@media (max-width: 768px) {
+  .web-sidebar .panel-header-action {
+    margin-right: 0;
+  }
+}

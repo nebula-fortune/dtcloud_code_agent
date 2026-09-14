@@ -6,7 +6,9 @@ export function PanelHeader({ icon, title, action }: { icon: IconName; title: st
     <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface px-3">
       <Icon name={icon} size={15} className="text-primary" />
       <h2 className="min-w-0 flex-1 truncate text-xs font-semibold text-content-2">{title}</h2>
-      {action}
+      {/* action 带 stable class：宿主壳可用 CSS 给浮动控件（如 webui 侧栏
+          双横条去重后的浮动关闭钮）让位。 */}
+      {action != null && <span className="panel-header-action inline-flex items-center">{action}</span>}
     </div>
   );
 }

@@ -345,8 +345,21 @@ ShellLayout 支持右栏。
 - AgentPanel 删除从未渲染的 subagents fetch（后端返回静态清单，无 UI 设计）。
 
 **新遗留**：TerminalPanel 自写 tab 条未迁 PanelTabBar（xterm 场景特殊，
-低优先）；webui 面板区存在"壳标题栏 + PanelHeader"双横条（去重需动
-SidebarSection chrome）。
+低优先）；~~webui 面板区存在"壳标题栏 + PanelHeader"双横条~~（✅ 已修，
+见下方 2026-09-14 第二次续）。
+
+**2026-09-14 第二次续（双横条去重 + typeahead + 门禁补洞）**：
+- ~~双横条去重~~：git/rules/memories 自带 PanelHeader 的面板，桌面端壳层
+  不再画自己的标题栏，关闭钮浮动到 PanelHeader 行右上角（action 区
+  CSS 让位 32px）；移动端抽屉保留完整壳标题栏。面板登记在
+  `SidebarPanel.tsx` 的 `PANELS_WITH_HEADER`（有钉住测试，新增带
+  PanelHeader 的面板需登记）；PanelHeader 原语 action 带稳定 class
+  `panel-header-action`。
+- Menu 原语补 WAI-ARIA typeahead（重复同字符循环、不同字符延伸前缀）。
+- 两端 TitleBar/ActivityBar/BottomPanelBar/命令面板的硬编码 Ctrl 文案
+  全部换 formatShortcut 同源（mac ⌘）。
+- quality-gate.sh/.ps1 quick 档补 build + check:bundle（堵 !90 式回归）。
+- ~~Tooltip 无视口翻转~~（✅ 首次续已修，含 3 个测试）。
 
 **2026-09-14 续（UI/交互审计批次6，PR fix/ui-audit-batch6）**：
 

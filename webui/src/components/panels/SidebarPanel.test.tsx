@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, act } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SidebarPanel } from "./SidebarPanel";
+import { SidebarPanel, PANELS_WITH_HEADER } from "./SidebarPanel";
 import { FileExplorerPanel } from "./FileExplorerPanel";
 
 const mocks = vi.hoisted(() => ({
@@ -87,5 +87,11 @@ describe("sidebar panels with shared PanelPrimitives", () => {
     const wrapper = fileButton.parentElement as HTMLElement;
     expect(wrapper.className).toContain("inline-flex");
     expect((wrapper.parentElement as HTMLElement).className).toContain("w-full");
+  });
+
+  it("PANELS_WITH_HEADER 登记了自带 PanelHeader 的面板（壳层双横条去重依据）", () => {
+    // git/rules/memories 使用 shared PanelHeader；新增此类面板若漏登记，
+    // 壳层会画出双标题栏。在此钉住集合内容，道漏时测试提醒。
+    expect([...PANELS_WITH_HEADER].sort()).toEqual(["git", "memories", "rules"]);
   });
 });

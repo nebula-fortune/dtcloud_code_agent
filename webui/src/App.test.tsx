@@ -40,7 +40,7 @@ vi.mock("./components/layout/TitleBar", () => ({
 vi.mock("./components/layout/ActivityBar", () => ({ ActivityBar: () => <nav>activity</nav> }));
 vi.mock("./components/layout/StatusBar", () => ({ StatusBar: () => <footer>status</footer> }));
 vi.mock("./components/chat/SessionList", () => ({ SessionList: () => <div>sessions</div> }));
-vi.mock("./components/panels/SidebarPanel", () => ({ SidebarPanel: () => <div>panel</div> }));
+vi.mock("./components/panels/SidebarPanel", () => ({ SidebarPanel: () => <div>panel</div>, PANELS_WITH_HEADER: new Set(["git", "rules", "memories"]) }));
 vi.mock("./components/chat/ChatPanel", () => ({
   ChatPanel: (props: { onOpenChangeView?: (view: "git" | "diff" | "review", files: string[]) => void }) => {
     mocks.chatProps = props;
@@ -157,7 +157,8 @@ describe("App", () => {
     expect(readSidebarMode()).toBe("compact");
     act(() => mocks.chatProps.onOpenChangeView?.("git", []));
     expect(readSidebarMode()).toBe("full");
-    expect(screen.getByRole("complementary", { name: "侧边栏" })).toHaveTextContent("源代码管理");
+    // git 面板自带 PanelHeader（双横条去重），壳层不再画标题——断言面板本体挂载
+    expect(screen.getByRole("complementary", { name: "侧边栏" })).toHaveTextContent("panel");
   });
 
   it("keeps the previous mode and surfaces a toast when fetchMode fails", async () => {
