@@ -143,6 +143,65 @@ describe("Tooltip", () => {
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
+  it("side=right 但右侧空间不足时翻转到左侧（视口边缘 flip）", () => {
+    vi.useFakeTimers();
+    const { container } = render(<Harness side="right" />);
+    // 触发元素贴近视口右缘（jsdom 默认 innerWidth=1024）：right=1040 + 间距 5 已超可用区
+    mockTriggerRect(container.firstElementChild as HTMLElement);
+    // jsdom 不做真实布局，offsetWidth/offsetHeight 恒为 0，不足以影响判定，直接用坐标驱动翻转
+    const rightEdgeRect = container.firstElementChild!.getBoundingClientRect() as DOMRect;
+    vi.spyOn(container.firstElementChild as HTMLElement, "getBoundingClientRect").mockReturnValue({
+      ...rightEdgeRect,
+      left: 1000, right: 1040, x: 1000,
+    } as DOMRect);
+
+    fireEvent.mouseEnter(screen.getByRole("button", { name: "触发" }));
+    act(() => { vi.advanceTimersByTime(300); });
+
+    const tip = screen.getByRole("tooltip");
+    // 翻转后：left = rect.left - 5，transform 变为右侧锚定（translateX(-100%)）
+    expect(tip.style.left).toBe("995px");
+    expect(tip.style.transform).toBe("translate(-100%, -50%)");
+  });
+
+  it("side=top 但上方空间不足时翻转到下方", () => {
+    vi.useFakeTimers();
+    const { container } = render(<Harness side="top" />);
+    mockTriggerRect(container.firstElementChild as HTMLElement);
+    const baseRect = container.firstElementChild!.getBoundingClientRect() as DOMRect;
+    vi.spyOn(container.firstElementChild as HTMLElement, "getBoundingClientRect").mockReturnValue({
+      ...baseRect,
+      top: 2, bottom: 34, y: 2,
+    } as DOMRect);
+
+    fireEvent.mouseEnter(screen.getByRole("button", { name: "触发" }));
+    act(() => { vi.advanceTimersByTime(300); });
+
+    const tip = screen.getByRole("tooltip");
+    // top - 5 - tipHeight(0) = -3 < 8 放不下 → 翻到下方：top = bottom + 5
+    expect(tip.style.top).toBe("39px");
+    expect(tip.style.transform).toBe("translateX(-50%)");
+  });
+
+  it("居中轴越出视口时被钥制（贴边留 8px）", () => {
+    vi.useFakeTimers();
+    const { container } = render(<Harness side="top" />);
+    mockTriggerRect(container.firstElementChild as HTMLElement);
+    const baseRect = container.firstElementChild!.getBoundingClientRect() as DOMRect;
+    vi.spyOn(container.firstElementChild as HTMLElement, "getBoundingClientRect").mockReturnValue({
+      ...baseRect,
+      left: 0, right: 40, x: 0,
+    } as DOMRect);
+    // jsdom 无布局，模拟 tip 宽度 200：中心点 20 会被钥到 8 + 100 = 108
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(200);
+
+    fireEvent.mouseEnter(screen.getByRole("button", { name: "触发" }));
+    act(() => { vi.advanceTimersByTime(300); });
+
+    const tip = screen.getByRole("tooltip");
+    expect(tip.style.left).toBe("108px");
+  });
+
   it("wrapperClassName 追加到包裹 span（绝对定位触发元素场景）", () => {
     const { container } = render(
       <Tooltip content="显隐" wrapperClassName="absolute right-2 top-1/2">

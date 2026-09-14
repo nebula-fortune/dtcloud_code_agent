@@ -11,27 +11,27 @@ interface UpdateBannerProps {
   onDismiss: () => void;
 }
 
-/** 自更新提示横幅：发现新版本时显示在底部状态栏上方。 */
+/** 自更新提示条：发现新版本时显示在底部状态栏上方（文档流内 push，非悬浮——
+ *  不遮挡底部面板的终端输入行/diff tab 栏）。 */
 export function UpdateBanner({ updateInfo, downloadProgress, dismissed, onApply, onDismiss }: UpdateBannerProps) {
   const { t } = useTranslation();
   if (!updateInfo?.available || dismissed) return null;
 
   return (
     <div
-      className="fixed bottom-8 left-1/2 z-50 flex min-w-[360px] -translate-x-1/2 items-center gap-3 rounded-md border px-4 py-2.5"
+      className="flex shrink-0 items-center gap-3 border-t px-4 py-2"
       style={{
         background: "var(--color-surface-2)",
         borderColor: "var(--color-primary)",
-        boxShadow: "var(--shadow-md)",
       }}
     >
       <span className="text-sm">
         {t("app.updateFound", { version: updateInfo.version })}
       </span>
       {downloadProgress ? (
-        <div className="flex items-center gap-2 min-w-[140px]">
+        <div className="flex items-center gap-2 min-w-[140px] flex-1">
           <div
-            className="flex-1 h-1.5 bg-surface-3 rounded overflow-hidden"
+            className="max-w-[240px] flex-1 h-1.5 bg-surface-3 rounded overflow-hidden"
             role="progressbar"
             aria-valuenow={Math.round(downloadProgress.ratio * 100)}
             aria-valuemin={0}
@@ -57,7 +57,7 @@ export function UpdateBanner({ updateInfo, downloadProgress, dismissed, onApply,
       <Tooltip content={t("app.updateLater")} side="top">
         <button
           onClick={onDismiss}
-          className="text-muted hover:text-content text-xs"
+          className="ml-auto text-muted hover:text-content text-xs"
           aria-label={t("app.updateLater")}
         >
           <Icon name="close" size={14} />

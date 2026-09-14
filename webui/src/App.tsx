@@ -2,6 +2,7 @@ import { useEffect, useRef, Suspense, lazy } from "react";
 import { useTranslation } from "react-i18next";
 import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
 import { useTheme } from "@dtcloud/shared-ui/hooks/useTheme";
+import { useInert } from "@dtcloud/shared-ui/hooks/useInert";
 import { ShellLayout } from "@dtcloud/shared-ui/shell/ShellLayout";
 import { useKeyboardShortcuts } from "@dtcloud/shared-ui/shell/shortcuts";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
@@ -54,18 +55,10 @@ function AppShell() {
   // 焦点陷阱与焦点归还由 SidebarSection 的 useFocusTrap 负责。
   const isMobile = useMediaQuery("(max-width: 768px)");
   const mobileDrawerOpen = sidebarFull && isMobile;
+  // 抽屉打开期间背景主区 inert（不可聚焦/读屏跳过），
+  // 焦点陷阱与焦点归还由 SidebarSection 的 useFocusTrap 负责。
   const mainRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = mainRef.current;
-    if (!el) return;
-    if (mobileDrawerOpen) {
-      el.setAttribute("inert", "");
-      el.setAttribute("aria-hidden", "true");
-    } else {
-      el.removeAttribute("inert");
-      el.removeAttribute("aria-hidden");
-    }
-  }, [mobileDrawerOpen]);
+  useInert(mainRef, mobileDrawerOpen);
 
   // Esc 优先级由 shell reducer 保证：模态打开 → 只关模态（绝不动侧栏）；否则 full → compact。
   // 快捷键对话框打开时其 focus trap 也会收到 Esc 并调 closeModal（幂等 no-op）。

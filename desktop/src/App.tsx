@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import { useKeyboardShortcuts } from "@dtcloud/shared-ui/shell/shortcuts";
+import { useInert } from "@dtcloud/shared-ui/hooks/useInert";
 import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { ToastProvider } from "./components/common/Toast";
@@ -73,6 +74,14 @@ function AppContent() {
     resizeBottomPanel,
     toggleChat,
   } = useWorkspaceLayout();
+  // 紧凑布局下侧栏是 overlay 抽屉：打开期间背景（编辑器/终端/聊天栏）inert，
+  // Tab 不落入被遮盖区域，读屏跳过；与 webui 窄屏抽屉同范式（useInert）。
+  // ActivityBar/背板/侧栏本身保持可交互（关抽屉的途径不能被锁死）。
+  const editorMainRef = useRef<HTMLElement>(null);
+  const chatAsideRef = useRef<HTMLElement>(null);
+  const sidebarOverlayOpen = compactLayout && activeSidebar !== null;
+  useInert(editorMainRef, sidebarOverlayOpen);
+  useInert(chatAsideRef, sidebarOverlayOpen && chatVisible);
 
   // BrowserPanel → ChatPanel 的消息传递走 ref，避免 setTimeout 时序假设
   const chatSendRef = useRef<((msg: string) => void) | null>(null);
@@ -224,7 +233,7 @@ function AppContent() {
             </>
           )}
 
-          <main className="flex min-w-[360px] flex-1 flex-col">
+          <main ref={editorMainRef} className="flex min-w-[360px] flex-1 flex-col">
             <ErrorBoundary name="CodeEditor">
               {tabs.length === 0 ? (
                 <EditorEmptyState
@@ -286,6 +295,7 @@ function AppContent() {
 
               {/* AI 聊天面板 */}
               <aside
+                ref={chatAsideRef}
                 className="bg-surface border-l border-border shrink-0 min-w-0"
                 style={{ width: compactLayout ? Math.min(chatWidth, 340) : chatWidth }}
                 data-testid="chat-panel"
