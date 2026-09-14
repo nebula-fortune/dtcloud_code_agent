@@ -23,7 +23,7 @@ export function SettingsRow({ label, htmlFor, hint, children }: SettingsRowProps
         ) : (
           <div className="text-sm text-content-1">{label}</div>
         )}
-        {hint && <p className="mt-0.5 text-xs text-content-4">{hint}</p>}
+        {hint && <p className="mt-0.5 text-xs text-content-3">{hint}</p>}
       </div>
       <div className="flex shrink-0 items-center">{children}</div>
     </div>

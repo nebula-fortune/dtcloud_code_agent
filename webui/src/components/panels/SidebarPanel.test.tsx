@@ -91,9 +91,10 @@ describe("sidebar panels with shared PanelPrimitives", () => {
   });
 
   it("PANELS_WITH_HEADER 登记了自带 PanelHeader 的面板（壳层双横条去重依据）", () => {
-    // git/rules/memories 使用 shared PanelHeader；新增此类面板若漏登记，
-    // 壳层会画出双标题栏。在此钉住集合内容，道漏时测试提醒。
-    expect([...PANELS_WITH_HEADER].sort()).toEqual(["git", "memories", "rules"]);
+    // explorer/git/rules/memories/skills/mcp/tools 均使用 shared PanelHeader；
+    // 新增此类面板若漏登记，壳层会画出双标题栏。在此钉住集合内容，
+    // 道漏时测试提醒。
+    expect([...PANELS_WITH_HEADER].sort()).toEqual(["explorer", "git", "mcp", "memories", "rules", "skills", "tools"]);
   });
 
   it("浮动关闭钮容器 pointer-events-none 时按钮必须恢复 pointer-events（否则桌面上点不到）", () => {

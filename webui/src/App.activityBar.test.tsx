@@ -30,7 +30,7 @@ vi.mock("./lib/api", () => ({ fetchMode: mocks.fetchMode, setMode: mocks.setMode
 vi.mock("./components/layout/TitleBar", () => ({ TitleBar: () => <header>title</header> }));
 vi.mock("./components/layout/StatusBar", () => ({ StatusBar: () => <footer>status</footer> }));
 vi.mock("./components/chat/SessionList", () => ({ SessionList: () => <div>sessions</div> }));
-vi.mock("./components/panels/SidebarPanel", () => ({ SidebarPanel: () => <div>panel</div>, PANELS_WITH_HEADER: new Set(["git", "rules", "memories"]) }));
+vi.mock("./components/panels/SidebarPanel", () => ({ SidebarPanel: () => <div>panel</div>, PANELS_WITH_HEADER: new Set(["explorer", "git", "rules", "memories", "skills", "mcp", "tools"]) }));
 vi.mock("./components/chat/ChatPanel", () => ({ ChatPanel: () => <div>chat</div> }));
 
 describe("App sidebar remount", () => {

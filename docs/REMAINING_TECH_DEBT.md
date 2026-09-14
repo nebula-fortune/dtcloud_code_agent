@@ -386,10 +386,13 @@ webui cmd.help 文案进 canonical i18n 后 280.1/276。根因是
 基线重定 webui 281/465、desktop 195。
 
 **新遗留（待后续 PR）**：
-- **quick 门禁补 `check:bundle`**：一行改动进 quality-gate.sh quick 档，
-  但会改变所有贡献者的门禁行为，需维护者拍板后单独 PR。
+- ~~**quick 门禁补 `check:bundle`**~~ — ✅ 已修（7f3ccbc：quick 档加 build +
+  check:bundle，双脚本同步）。
 - **更新下载无取消**：tauri updater 插件的 `downloadAndInstall` 无中断
   API（进度回调只读、promise 无法安全放弃），硬编取消会造成半安装状态；
-  等上游支持后再补 UI（UpdateBanner 下载中加取消按钮）。
-- **会话重命名**：SessionSummary 无 title 字段，需存储 schema 演进，
-  与下一轮壳层微重构（双横条去重、PanelTabBar Tooltip 注入）合并评估。
+  等上游支持后再补 UI（UpdateBanner 下载中加取消按钮）。关闭应用即可
+  安全终止下载，无半安装风险。
+- ~~**会话重命名需存储 schema 演进**~~ — 纠错：`sessions.title` 列与
+  `set_session_title()` 存储层早已就绪（AI 自动起名同路径），无需 schema
+  演进；已实现 POST /api/session 重命名端点 + 会话行内编辑（见
+  fix/ui-audit-batch6-followups）。

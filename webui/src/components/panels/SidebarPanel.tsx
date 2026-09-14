@@ -31,7 +31,7 @@ interface Props {
 /** 自带 PanelHeader 横条的面板：壳层不再画自己的标题栏（避免双横条），
  *  由 SidebarSection 把关闭钮浮动到 PanelHeader 行。新增面板若带
  *  PanelHeader，记得加进这里。 */
-export const PANELS_WITH_HEADER: ReadonlySet<SP> = new Set(["git", "rules", "memories"] as const);
+export const PANELS_WITH_HEADER: ReadonlySet<SP> = new Set(["explorer", "git", "rules", "memories", "skills", "mcp", "tools"] as const);
 
 /** 侧栏面板 dispatcher：按 panel id 渲染对应面板组件（每面板一个文件，全部懒加载）。 */
 export function SidebarPanel({ panel, onInsertContext }: Props) {

@@ -79,6 +79,7 @@ function AppShell() {
   return (
     <ErrorBoundary>
       <ShellLayout
+        contentInert={shell.modal !== null}
         titleBar={
           <TitleBar
             mode={mode}

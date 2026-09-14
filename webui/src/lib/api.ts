@@ -74,6 +74,16 @@ export async function deleteSession(sessionId: string): Promise<{ ok: boolean; d
   return (await res.json()) as { ok: boolean; deleted: boolean };
 }
 
+/** 重命名会话（存储层 sessions.title，ai_named=1 阻止后续 AI 改写）。 */
+export async function renameSession(sessionId: string, title: string): Promise<void> {
+  const res = await fetch("/api/session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", [SESSION_HEADER]: sessionId },
+    body: JSON.stringify({ title }),
+  });
+  if (!res.ok) throw new Error(`session/rename HTTP ${res.status}`);
+}
+
 /**
  * Fetch persisted session summaries merged with live runtime status.
  *

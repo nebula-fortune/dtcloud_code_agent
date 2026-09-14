@@ -507,6 +507,80 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 
+    /// POST /api/session 重命名：持久化标题更新，空标题 400，未知会话 404。
+    #[tokio::test]
+    async fn rename_session_route_updates_title_and_validates() {
+        let sid = format!(
+            "serve-rename-{}",
+            dtcloud_code_core::session_store::new_session_id()
+        );
+        dtcloud_code_core::session_store::append_message(
+            &sid,
+            &dtcloud_code_core::message::Message::user("待重命名"),
+        )
+        .unwrap();
+
+        let app = build_app(make_state());
+        // 正常重命名
+        let resp = app
+            .clone()
+            .oneshot({
+                let mut req = authed(
+                    "POST",
+                    "/api/session",
+                    Body::from(r#"{"title":"我的调试会话"}"#),
+                );
+                req.headers_mut()
+                    .insert("content-type", "application/json".parse().unwrap());
+                req.headers_mut().insert("x-session-id", sid.parse().unwrap());
+                req
+            })
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let json = body_json(resp.into_body()).await;
+        assert_eq!(json["ok"], true);
+        assert_eq!(json["title"], "我的调试会话");
+
+        // 空标题 400
+        let resp = app
+            .clone()
+            .oneshot({
+                let mut req = authed(
+                    "POST",
+                    "/api/session",
+                    Body::from(r#"{"title":"   "}"#),
+                );
+                req.headers_mut()
+                    .insert("content-type", "application/json".parse().unwrap());
+                req.headers_mut().insert("x-session-id", sid.parse().unwrap());
+                req
+            })
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+        // 未知会话 404
+        let resp = app
+            .oneshot({
+                let mut req = authed(
+                    "POST",
+                    "/api/session",
+                    Body::from(r#"{"title":"x"}"#),
+                );
+                req.headers_mut()
+                    .insert("content-type", "application/json".parse().unwrap());
+                req.headers_mut()
+                    .insert("x-session-id", "no-such-session".parse().unwrap());
+                req
+            })
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+        dtcloud_code_core::session_store::delete_session(&sid).unwrap();
+    }
+
     #[tokio::test]
     async fn chat_empty_message_returns_error_json() {
         let app = build_app(make_state());

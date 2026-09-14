@@ -1,9 +1,9 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { useToast } from "@dtcloud/shared-ui/components/Toast";
-import { fetchSessions, deleteSession } from "../../lib/api";
+import { fetchSessions, deleteSession, renameSession } from "../../lib/api";
 import type { SessionSummary } from "../../types";
 
 interface Props {
@@ -39,6 +39,10 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  // 行内重命名编辑态：正在编辑的会话 id + 草稿
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const renameInputRef = useRef<HTMLInputElement>(null);
   const relativeTime = (value: string) => {
     if (!value) return t("sessions.justCreated");
     const timestamp = Date.parse(`${value.replace(" ", "T")}Z`);
@@ -106,6 +110,30 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
     if (ok) void handleDelete(sessionId);
   }, [confirm, handleDelete, t]);
 
+  const startRename = useCallback((sessionId: string, currentTitle: string) => {
+    setRenamingId(sessionId);
+    setRenameDraft(currentTitle);
+    // 草稿就绪后聚焦全选（rAF 等编辑输入框挂载）
+    requestAnimationFrame(() => {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    });
+  }, []);
+
+  const commitRename = useCallback(async () => {
+    const id = renamingId;
+    if (!id) return;
+    const title = renameDraft.trim();
+    setRenamingId(null);
+    if (!title) return;
+    try {
+      await renameSession(id, title);
+      await reload();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t("sessions.renameFailed"), "error");
+    }
+  }, [reload, renameDraft, renamingId, t, toast]);
+
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center gap-2 px-3 py-2 border-b border-border">
@@ -133,6 +161,32 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
         {sessions.map((session) => {
           const isActive = session.id === currentSessionId;
           const isDeleting = deletingId === session.id;
+          const isRenaming = renamingId === session.id;
+          // 重命名编辑态：标题行换成输入框（Enter 提交/Esc 取消/失焦提交）
+          if (isRenaming) {
+            return (
+              <div key={session.id} className="session-row bg-surface-2 px-2 py-2">
+                <input
+                  ref={renameInputRef}
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void commitRename();
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      setRenamingId(null);
+                    }
+                  }}
+                  onBlur={() => void commitRename()}
+                  aria-label={t("sessions.renameAria")}
+                  maxLength={80}
+                  className="h-7 w-full rounded border border-primary bg-base px-2 text-xs text-content outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+                />
+              </div>
+            );
+          }
           return (
             // Tooltip 包裹 span 是 inline-flex，[&>span]:w-full 撑满行宽，
             // 保住 session-row 的整行点击/高亮区域。
@@ -164,17 +218,29 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
                   </span>
                 </button>
               </Tooltip>
-              <Tooltip content={t("sessions.deleteAction")} side="left">
-                <button
-                  type="button"
-                  onClick={() => void requestDelete(session.id, session.taskSummary || t("sessions.newSession"))}
-                  disabled={isDeleting}
-                  aria-label={t("sessions.deleteAction")}
-                  className="absolute right-2 top-1.5 z-10 hidden h-6 w-6 place-items-center rounded text-content-3 hover:bg-surface-3 hover:text-danger group-hover/session:grid"
-                >
-                  <Icon name="trash" size={13} />
-                </button>
-              </Tooltip>
+              <div className="absolute right-2 top-1.5 z-10 hidden gap-0.5 group-hover/session:flex">
+                <Tooltip content={t("sessions.renameAction")} side="left">
+                  <button
+                    type="button"
+                    onClick={() => startRename(session.id, session.taskSummary || "")}
+                    aria-label={t("sessions.renameAction")}
+                    className="grid h-6 w-6 place-items-center rounded text-content-3 hover:bg-surface-3 hover:text-content"
+                  >
+                    <Icon name="edit" size={13} />
+                  </button>
+                </Tooltip>
+                <Tooltip content={t("sessions.deleteAction")} side="left">
+                  <button
+                    type="button"
+                    onClick={() => void requestDelete(session.id, session.taskSummary || t("sessions.newSession"))}
+                    disabled={isDeleting}
+                    aria-label={t("sessions.deleteAction")}
+                    className="grid h-6 w-6 place-items-center rounded text-content-3 hover:bg-surface-3 hover:text-danger"
+                  >
+                    <Icon name="trash" size={13} />
+                  </button>
+                </Tooltip>
+              </div>
             </div>
           );
         })}
