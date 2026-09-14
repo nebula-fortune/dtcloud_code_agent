@@ -66,7 +66,7 @@ export function SettingsLayout({ sections, mode = "flat", titleKey }: SettingsLa
               className={`relative flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm transition-colors ${
                 isActive
                   ? "bg-surface-3 font-medium text-content-1"
-                  : "text-content-3 hover:bg-surface-2 hover:text-content-1"
+                  : "text-content-2 hover:bg-surface-2 hover:text-content-1"
               }`}
             >
               {isActive && (
@@ -87,7 +87,7 @@ export function SettingsLayout({ sections, mode = "flat", titleKey }: SettingsLa
             <header className="mb-5">
               <h2 className="text-lg font-semibold text-content-1">{t(active.labelKey)}</h2>
               {active.descriptionKey && (
-                <p className="mt-1 text-xs text-content-4">{t(active.descriptionKey)}</p>
+                <p className="mt-1 text-xs text-content-3">{t(active.descriptionKey)}</p>
               )}
             </header>
           )}

@@ -118,7 +118,10 @@
     "deleteAction": "删除会话",
     "deleteConfirm": "删除这个会话？",
     "deleteFailed": "删除失败，请重试",
-    "deleteBusy": "会话正在回答中，请先停止或稍后再删"
+    "deleteBusy": "会话正在回答中，请先停止或稍后再删",
+    "renameAction": "重命名会话",
+    "renameFailed": "重命名失败，请重试",
+    "renameAria": "会话名称"
   },
   "errorBoundary": {
     "title": "出错了",

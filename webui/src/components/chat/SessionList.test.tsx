@@ -1,11 +1,11 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { deleteSession, fetchSessions } from "../../lib/api";
+import { deleteSession, fetchSessions, renameSession } from "../../lib/api";
 import { useConfirm } from "@dtcloud/shared-ui/hooks/useConfirm";
 import { ConfirmDialog } from "@dtcloud/shared-ui/components/ConfirmDialog";
 import { SessionList } from "./SessionList";
 
-vi.mock("../../lib/api", () => ({ fetchSessions: vi.fn(), deleteSession: vi.fn() }));
+vi.mock("../../lib/api", () => ({ fetchSessions: vi.fn(), deleteSession: vi.fn(), renameSession: vi.fn() }));
 
 /** 复到 App 层接线：confirm 走真 useConfirm，ConfirmDialog 在测试里手动挂载
  *  （生产环境由 AppModals 的懒加载壳渲染）。 */
@@ -100,5 +100,39 @@ describe("SessionList", () => {
       expect(deleteSession).toHaveBeenCalledWith("session-1");
       expect(onCurrentSessionDeleted).toHaveBeenCalled();
     });
+  });
+
+  it("重命名：行内编辑提交后调 renameSession 并刷新列表", async () => {
+    vi.mocked(renameSession).mockResolvedValue(undefined);
+    renderList();
+
+    fireEvent.mouseEnter(await screen.findByText("统一会话恢复体验"));
+    fireEvent.click(screen.getByRole("button", { name: "重命名会话" }));
+
+    const input = await screen.findByRole("textbox", { name: "会话名称" });
+    expect(input).toHaveValue("统一会话恢复体验");
+    fireEvent.change(input, { target: { value: "调试登录页" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(renameSession).toHaveBeenCalledWith("session-1", "调试登录页");
+    });
+    // 提交后列表刷新（fetchSessions 再次被调）
+    await waitFor(() => {
+      expect(vi.mocked(fetchSessions).mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  it("重命名：Esc 取消不调 API", async () => {
+    vi.mocked(renameSession).mockClear();
+    renderList();
+
+    fireEvent.mouseEnter(await screen.findByText("统一会话恢复体验"));
+    fireEvent.click(screen.getByRole("button", { name: "重命名会话" }));
+    const input = await screen.findByRole("textbox", { name: "会话名称" });
+    fireEvent.keyDown(input, { key: "Escape" });
+
+    expect(screen.queryByRole("textbox", { name: "会话名称" })).not.toBeInTheDocument();
+    expect(renameSession).not.toHaveBeenCalled();
   });
 });

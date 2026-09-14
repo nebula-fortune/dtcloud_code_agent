@@ -307,6 +307,56 @@ async fn delete_session_handler(
     ))
 }
 
+#[derive(serde::Deserialize)]
+struct RenameSessionRequest {
+    title: String,
+}
+
+/// 重命名会话。POST /api/session（X-Session-Id 头指定目标，body {"title"}）。
+///
+/// 复用存储层现成的 `set_session_title`（sessions.title 列已存在，AI 自动
+/// 起名同走此路径；ai_named=1 会阻止后续 AI 改写用户手改的名字）。
+/// 标题钳制到 80 字符；会话不存在返回 404。
+async fn rename_session_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+    axum::Json(body): axum::Json<RenameSessionRequest>,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let session_id = require_session_id(&headers)?;
+    let title = body.title.trim().chars().take(80).collect::<String>();
+    if title.is_empty() {
+        return Err((
+            axum::http::StatusCode::BAD_REQUEST,
+            axum::Json(serde_json::json!({ "error": "title must not be empty" })),
+        ));
+    }
+    // 存在性预检（与 delete 同范式）：池或持久层任一存在即继续
+    let persisted = tokio::task::spawn_blocking({
+        let id = session_id.clone();
+        move || dtcloud_code_core::session_store::session_exists(&id)
+    })
+    .await
+    .map_err(|error| internal_api_error("会话查询任务异常", error))?
+    .map_err(|error| internal_api_error("无法查询会话存储", error))?;
+    if !persisted && !state.manager.contains(&session_id).await {
+        return Err((
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({ "error": format!("unknown session: {session_id}") })),
+        ));
+    }
+    let rename_id = session_id.clone();
+    let rename_title = title.clone();
+    tokio::task::spawn_blocking(move || {
+        dtcloud_code_core::session_store::set_session_title(&rename_id, &rename_title)
+    })
+    .await
+    .map_err(|error| internal_api_error("会话重命名任务异常", error))?
+    .map_err(|error| internal_api_error("无法重命名会话", error))?;
+    Ok(axum::Json(
+        serde_json::json!({ "ok": true, "title": title }),
+    ))
+}
+
 /// Run the web server.
 pub async fn serve(
     addr: &str,
@@ -430,7 +480,10 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/chat/clear", post(clear_history_handler))
         .route("/api/session/new", post(new_session_handler))
         .route("/api/session/branch", post(branch_session_handler))
-        .route("/api/session", delete(delete_session_handler))
+        .route(
+            "/api/session",
+            delete(delete_session_handler).post(rename_session_handler),
+        )
         .route("/api/chat/history", get(history_handler))
         .route("/api/chat/pending", get(pending_turn_handler))
         .route(

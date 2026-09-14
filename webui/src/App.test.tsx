@@ -40,7 +40,7 @@ vi.mock("./components/layout/TitleBar", () => ({
 vi.mock("./components/layout/ActivityBar", () => ({ ActivityBar: () => <nav>activity</nav> }));
 vi.mock("./components/layout/StatusBar", () => ({ StatusBar: () => <footer>status</footer> }));
 vi.mock("./components/chat/SessionList", () => ({ SessionList: () => <div>sessions</div> }));
-vi.mock("./components/panels/SidebarPanel", () => ({ SidebarPanel: () => <div>panel</div>, PANELS_WITH_HEADER: new Set(["git", "rules", "memories"]) }));
+vi.mock("./components/panels/SidebarPanel", () => ({ SidebarPanel: () => <div>panel</div>, PANELS_WITH_HEADER: new Set(["explorer", "git", "rules", "memories", "skills", "mcp", "tools"]) }));
 vi.mock("./components/chat/ChatPanel", () => ({
   ChatPanel: (props: { onOpenChangeView?: (view: "git" | "diff" | "review", files: string[]) => void }) => {
     mocks.chatProps = props;

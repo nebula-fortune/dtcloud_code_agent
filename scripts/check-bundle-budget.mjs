@@ -23,7 +23,9 @@ const budgets = [
     // MemoriesPanel + HTTP transport 薄壳）+ 桌面 more-sheet 迁 shared Popover：
     // 全部走 lazy chunk（RulesPanel/MemoriesPanel/DesktopMoreSheet/useConfirm/
     // panelApi），总量 443.3 → 455.6 KiB。新基线 460 KiB。
-    maxTotal: 465 * KB,
+    // 2026-09-14 follow-up：SessionList 懒加载出 entry，总量 466.5 → 466.8
+    // （lazy chunk 增多）。新基线 468 KiB。
+    maxTotal: 468 * KB,
     chunks: [
       // 2026-08 UI 架构重组（聊天栈与 i18n 上收 @dtcloud/shared-ui）后 entry
       // 静态依赖增加 ~18 KiB：245.4 → 262.9 KiB。新基线 270 KiB 留少量余量。
@@ -37,7 +39,9 @@ const budgets = [
       // panelApi），总量 443.3 → 455.6 KiB。新基线 460 KiB。
       // 2026-09-14 !96/!97 审计轮：cmd.help 命令帮助文案与会话删除文案进入
       // canonical i18n（entry 静态依赖，不可懒加载）；ConfirmDialog 已懒加载
-      // 出 entry。entry 275.2 → 280.1 KiB。新基线 281 KiB，总量 465 KiB。
+      // 出 entry。entry 275.2 → 280.1 KiB。新基线 281 KiB。
+      // 同日 follow-up：SessionList（删除/重命名交互链）懒加载出 entry，
+      // 280.1 → 277.2；总量 466.5 → 466.8（lazy chunk 增多）。总量基线 468 KiB。
       { label: "entry", match: /^index-.*\.js$/, max: 281 * KB },
       { label: "chat", match: /^ChatPanel-.*\.js$/, max: 45 * KB },
       { label: "markdown", match: /^markdown-runtime-.*\.js$/, max: 80 * KB },

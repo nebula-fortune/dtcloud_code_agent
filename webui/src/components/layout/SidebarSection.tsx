@@ -1,11 +1,18 @@
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useFocusTrap } from "@dtcloud/shared-ui/hooks/useFocusTrap";
+import { lazy, Suspense } from "react";
+import { LoadingSkeleton } from "@dtcloud/shared-ui/components/LoadingSkeleton";
 import type { ConfirmOptions } from "@dtcloud/shared-ui/hooks/useConfirm";
-import { SessionList } from "../chat/SessionList";
 import { SidebarPanel, PANELS_WITH_HEADER } from "../panels/SidebarPanel";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import type { SidebarPanel as SidebarPanelType } from "../../types";
+
+// SessionList 自带删除/重命名交互（Menu/ConfirmDialog 依赖链）懒加载出 entry：
+// sessions 面板打开时才拉取，与其他侧栏面板同范式。
+const SessionList = lazy(() =>
+  import("../chat/SessionList").then((m) => ({ default: m.SessionList }))
+);
 
 interface Props {
   panel: SidebarPanelType;
@@ -76,14 +83,16 @@ export function SidebarSection({
       )}
       <div className="flex-1 overflow-y-auto">
         {panel === "sessions" ? (
-          <SessionList
-            currentSessionId={sessionId ?? ""}
-            onSelect={onSelectSession}
-            onNewSession={onNewSession}
-            refreshKey={sessionRefreshKey}
-            onCurrentSessionDeleted={onCurrentSessionDeleted}
-            confirm={confirm}
-          />
+          <Suspense fallback={<LoadingSkeleton className="p-3 text-xs" message={t("sidebarPanel.loading")} />}>
+            <SessionList
+              currentSessionId={sessionId ?? ""}
+              onSelect={onSelectSession}
+              onNewSession={onNewSession}
+              refreshKey={sessionRefreshKey}
+              onCurrentSessionDeleted={onCurrentSessionDeleted}
+              confirm={confirm}
+            />
+          </Suspense>
         ) : (
           <SidebarPanel
             panel={panel}
