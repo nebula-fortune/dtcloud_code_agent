@@ -1,19 +1,38 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { deleteSession, fetchSessions } from "../../lib/api";
+import { useConfirm } from "@dtcloud/shared-ui/hooks/useConfirm";
+import { ConfirmDialog } from "@dtcloud/shared-ui/components/ConfirmDialog";
 import { SessionList } from "./SessionList";
 
 vi.mock("../../lib/api", () => ({ fetchSessions: vi.fn(), deleteSession: vi.fn() }));
 
+/** 复到 App 层接线：confirm 走真 useConfirm，ConfirmDialog 在测试里手动挂载
+ *  （生产环境由 AppModals 的懒加载壳渲染）。 */
+function ConfirmHarness({ children }: { children: (confirm: ReturnType<typeof useConfirm>["confirm"]) => React.ReactNode }) {
+  const { confirm, state, handleResult } = useConfirm();
+  return (
+    <>
+      {children(confirm)}
+      <ConfirmDialog state={state} onResult={handleResult} />
+    </>
+  );
+}
+
 function renderList(props: Partial<Parameters<typeof SessionList>[0]> = {}) {
   return render(
-    <SessionList
-      currentSessionId="session-1"
-      onSelect={vi.fn()}
-      onNewSession={vi.fn()}
-      onCurrentSessionDeleted={vi.fn()}
-      {...props}
-    />,
+    <ConfirmHarness>
+      {(confirm) => (
+        <SessionList
+          currentSessionId="session-1"
+          onSelect={vi.fn()}
+          onNewSession={vi.fn()}
+          onCurrentSessionDeleted={vi.fn()}
+          confirm={confirm}
+          {...props}
+        />
+      )}
+    </ConfirmHarness>,
   );
 }
 

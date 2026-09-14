@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useFocusTrap } from "@dtcloud/shared-ui/hooks/useFocusTrap";
+import type { ConfirmOptions } from "@dtcloud/shared-ui/hooks/useConfirm";
 import { SessionList } from "../chat/SessionList";
 import { SidebarPanel } from "../panels/SidebarPanel";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -16,6 +17,8 @@ interface Props {
   onClose: () => void;
   /** 当前会话被删除后的兑底（通常是新建会话）。 */
   onCurrentSessionDeleted: () => void;
+  /** App 层确认对话框注入（最终渲染在 AppModals 的懒加载壳里）。 */
+  confirm: (options: ConfirmOptions) => Promise<boolean>;
 }
 
 /** 侧栏容器：标题栏 + 会话列表/面板内容。sessions 面板走 SessionList，其余走 SidebarPanel dispatcher。 */
@@ -28,6 +31,7 @@ export function SidebarSection({
   onInsertContext,
   onClose,
   onCurrentSessionDeleted,
+  confirm,
 }: Props) {
   const { t } = useTranslation();
   const asideRef = useRef<HTMLElement | null>(null);
@@ -62,6 +66,7 @@ export function SidebarSection({
             onNewSession={onNewSession}
             refreshKey={sessionRefreshKey}
             onCurrentSessionDeleted={onCurrentSessionDeleted}
+            confirm={confirm}
           />
         ) : (
           <SidebarPanel

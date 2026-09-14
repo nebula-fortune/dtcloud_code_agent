@@ -19,7 +19,11 @@ import { useWorkspaceLayout } from "./hooks/useWorkspaceLayout";
 import { useEditorTabs } from "./hooks/useEditorTabs";
 import { useBottomPanelKeepAlive } from "./hooks/useBottomPanelKeepAlive";
 import { useAppUpdate } from "./hooks/useAppUpdate";
-import { ChatPanel, type ChangeView } from "./components/chat/ChatPanel";
+// 桌面端聊天面板：懒加载对齐 webui（ChatPanel + markdown 渲染栈是重头，
+// 首屏聊天区骨架屏过渡）。desktop 的 chat 面板始终可见，但首开也在
+// entry 下载后的并行 chunk 拉取里，体感损耗极小。
+const ChatPanel = lazy(() => import("./components/chat/ChatPanel").then(m => ({ default: m.ChatPanel })));
+import type { ChangeView } from "./components/chat/ChatPanel";
 import { EditorEmptyState } from "./components/editor/EditorEmptyState";
 import type { AppCommand } from "./components/panels/CommandPalette";
 import type { CodeEditorHandle } from "./components/editor/CodeEditor";
@@ -35,11 +39,11 @@ const CodeEditor = lazy(loadCodeEditor);
 const CommandPalette = lazy(() => import("./components/panels/CommandPalette").then(m => ({ default: m.CommandPalette })));
 const ShortcutsDialog = lazy(() => import("./components/common/ShortcutsDialog").then(m => ({ default: m.ShortcutsDialog })));
 const UnsavedChangesDialog = lazy(() => import("./components/common/UnsavedChangesDialog").then(m => ({ default: m.UnsavedChangesDialog })));
-// 设置中心：居中模态大窗（窄侧栏放不下设置表单）。
-// 静态引入——lazy chunk 在 dev HMR 下会反复出现模块图陈旧
-// （"Importing binding name 'SettingsModelSection' is not found"），
-// 该组件体积小，静态打包代价可忽略。
-import { DesktopSettingsModal } from "./components/settings/DesktopSettingsModal";
+// 设置中心：居中模态大窗（窄侧栏放不下设置表单）。与 palette 同款
+// lazy + 首开后常驻（settingsMounted）：模态关闭退场动画不被卸载打断。
+// （此前为规避 dev HMR 模块图陈旧改为静态引入，代价是 entry +30 KiB 且
+// bundle 预算被拱破；HMR 问题改为并退场：关闭时仅置 open=false，不卸载。）
+const DesktopSettingsModal = lazy(() => import("./components/settings/DesktopSettingsModal").then(m => ({ default: m.DesktopSettingsModal })));
 
 import { tauriGetProjectPath } from "./lib/tauri";
 import type { AppMode, BottomPanelTab } from "./types";
@@ -118,6 +122,11 @@ function AppContent() {
   }, [paletteOpen]);
   // 设置中心走模态大窗，不进侧栏（侧栏 280px 放不下设置表单）
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // 设置懒加载：首次打开后常驻（退场动画 + 二开免 chunk 拉取）
+  const [settingsMounted, setSettingsMounted] = useState(false);
+  useEffect(() => {
+    if (settingsOpen) setSettingsMounted(true);
+  }, [settingsOpen]);
   // 终端/审查首次激活后常驻（keep-alive）：切 tab、关面板都不卸载
   const keepAliveVisited = useBottomPanelKeepAlive(activeBottomPanel);
   const { updateInfo, downloadProgress, dismissed: updateDismissed, dismiss: dismissUpdate, applyUpdate } = useAppUpdate();
@@ -301,13 +310,15 @@ function AppContent() {
                 data-testid="chat-panel"
               >
                 <ErrorBoundary name="ChatPanel">
-                  <ChatPanel
-                    onSendReady={handleSendReady}
-                    onOpenChangeView={handleOpenChangeView}
-                    mode={mode}
-                    onModeChange={setMode}
-                    onClose={toggleChat}
-                  />
+                  <Suspense fallback={<LoadingSkeleton />}>
+                    <ChatPanel
+                      onSendReady={handleSendReady}
+                      onOpenChangeView={handleOpenChangeView}
+                      mode={mode}
+                      onModeChange={setMode}
+                      onClose={toggleChat}
+                    />
+                  </Suspense>
                 </ErrorBoundary>
               </aside>
             </>
@@ -349,8 +360,10 @@ function AppContent() {
             <ShortcutsDialog onClose={closeModal} />
           </Suspense>
         )}
-        {settingsOpen && (
-          <DesktopSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+        {settingsMounted && (
+          <Suspense fallback={null}>
+            <DesktopSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+          </Suspense>
         )}
       </div>
     </ErrorBoundary>

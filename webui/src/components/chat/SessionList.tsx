@@ -1,8 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
-import { ConfirmDialog } from "@dtcloud/shared-ui/components/ConfirmDialog";
-import { useConfirm } from "@dtcloud/shared-ui/hooks/useConfirm";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { useToast } from "@dtcloud/shared-ui/components/Toast";
 import { fetchSessions, deleteSession } from "../../lib/api";
@@ -17,6 +15,8 @@ interface Props {
   refreshKey?: number;
   /** 当前会话被删除后的兜底：由父级新建/切换会话。 */
   onCurrentSessionDeleted: () => void;
+  /** App 层注入的确认对话框（useConfirm.confirm），渲染在 AppModals 懒加载壳里。 */
+  confirm: (options: import("@dtcloud/shared-ui/hooks/useConfirm").ConfirmOptions) => Promise<boolean>;
 }
 
 /**
@@ -32,10 +32,9 @@ interface Props {
  * `ChatPanel` (via the `key={sessionId}` in `App.tsx`) so the in-memory
  * useChat state resets cleanly to the new session's history.
  */
-export function SessionList({ currentSessionId, onSelect, onNewSession, refreshKey = 0, onCurrentSessionDeleted }: Props) {
+export function SessionList({ currentSessionId, onSelect, onNewSession, refreshKey = 0, onCurrentSessionDeleted, confirm }: Props) {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const { confirm, state: confirmState, handleResult } = useConfirm();
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -180,7 +179,6 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
           );
         })}
       </div>
-      <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
 import { useTheme } from "@dtcloud/shared-ui/hooks/useTheme";
 import { useInert } from "@dtcloud/shared-ui/hooks/useInert";
+import { useConfirm } from "@dtcloud/shared-ui/hooks/useConfirm";
 import { ShellLayout } from "@dtcloud/shared-ui/shell/ShellLayout";
 import { useKeyboardShortcuts } from "@dtcloud/shared-ui/shell/shortcuts";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
@@ -44,6 +45,9 @@ function AppShell() {
   const { mode, modeBusy, handleModeChange } = useAppMode(sessionId);
   const { height: bottomHeight, resize: resizeBottom } = useBottomPanelHeight();
   const shellActions = useAppShellActions({ actions, startNew, setSession });
+  // App 层唯一确认对话框（会话删除等）：confirm 下发到面板，
+  // 渲染集中在 AppModals 的懒加载壳里（ConfirmDialog 不进 entry chunk）。
+  const { confirm, state: confirmState, handleResult } = useConfirm();
 
   useEffect(() => {
     recordPerformanceMetric("app.ready_ms", performance.now(), { surface: "webui" });
@@ -120,6 +124,7 @@ function AppShell() {
               onInsertContext={shellActions.insertFileContext}
               onClose={actions.collapseSidebar}
               onCurrentSessionDeleted={() => void shellActions.handleNewSession()}
+              confirm={confirm}
             />
           ) : null
         }
@@ -160,6 +165,8 @@ function AppShell() {
             onToggleTheme={toggleTheme}
             onToggleSidebar={actions.cycleSidebar}
             onShowShortcuts={() => actions.openModal("shortcuts")}
+            confirmState={confirmState}
+            onConfirmResult={handleResult}
           />
         }
       />
