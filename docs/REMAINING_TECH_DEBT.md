@@ -392,6 +392,11 @@ webui cmd.help 文案进 canonical i18n 后 280.1/276。根因是
   API（进度回调只读、promise 无法安全放弃），硬编取消会造成半安装状态；
   等上游支持后再补 UI（UpdateBanner 下载中加取消按钮）。关闭应用即可
   安全终止下载，无半安装风险。
+- **e2e linux 视觉基线过时**：快照基线有 win32/linux 两套（维护者本地
+  产出），CI 不跑 playwright（两个 ci.yml 均无 e2e 步骤）。!96 起侧栏
+  改动使 linux 基线落后（!99 已重录 win32 侧，实测仅 landscape 一张真
+  diff）；下次在 Linux 环境跑 `npx playwright test --update-snapshots`
+  重录并逐张确认 diff 为侧栏/会话行改动即可。
 - ~~**会话重命名需存储 schema 演进**~~ — 纠错：`sessions.title` 列与
   `set_session_title()` 存储层早已就绪（AI 自动起名同路径），无需 schema
   演进；已实现 POST /api/session 重命名端点 + 会话行内编辑（见
