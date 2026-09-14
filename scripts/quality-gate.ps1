@@ -42,6 +42,11 @@ Invoke-Step npm @("run", "lint")
 Invoke-Step npm @("run", "typecheck", "--workspaces", "--if-present")
 
 if ($Mode -eq "quick") {
+    # bundle 预算必须进 quick：!90 起设置中心静态导入把 entry 拱破基线
+    # 数周无人发现（quick 不含 check:bundle，PR 全走 quick）。构建产物
+    # 已由 npm run build 生成时此步只做尺寸断言，秒级。
+    Invoke-Step npm @("run", "build")
+    Invoke-Step npm @("run", "check:bundle")
     Invoke-Step cargo @("test", "--workspace", "--lib")
     Invoke-Step npm @("test")
     exit 0

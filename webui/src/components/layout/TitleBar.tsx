@@ -1,6 +1,8 @@
 import { useTranslation } from "react-i18next";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
+import { formatShortcut } from "@dtcloud/shared-ui/shell/shortcuts";
+import { displayShortcut } from "../../lib/shortcuts";
 import type { AppMode } from "../../types";
 
 interface TitleBarProps {
@@ -20,7 +22,7 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
   return (
     <header className="workspace-titlebar flex h-12 shrink-0 select-none items-center gap-3 border-b border-border-1 bg-surface px-3">
       {/* Sidebar toggle (mirrors Ctrl+B) — gives mouse users a visible entry point. */}
-      <Tooltip content={`${t("titleBar.toggleSidebar")} (Ctrl+B)`} side="bottom">
+      <Tooltip content={`${t("titleBar.toggleSidebar")} (${formatShortcut("mod+b")})`} side="bottom">
         <button
           onClick={onToggleSidebar}
           aria-label={t("titleBar.toggleSidebarState")}
@@ -89,12 +91,12 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
       >
         <Icon name="search" size={15} />
         <span className="truncate">{t("commands.openHint")}</span>
-        <kbd className="ml-auto rounded border border-border-1 bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-content-4">Ctrl K</kbd>
+        <kbd className="ml-auto rounded border border-border-1 bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-content-4">{displayShortcut("openPalette")}</kbd>
       </button>
 
       {/* Theme toggle */}
       <span className="ml-auto inline-flex">
-        <Tooltip content={`${t("titleBar.toggleTheme")} (Ctrl+T)`} side="bottom">
+        <Tooltip content={`${t("titleBar.toggleTheme")} (${formatShortcut("mod+t")})`} side="bottom">
           <button
             onClick={onThemeToggle}
             className="grid h-8 w-8 place-items-center rounded-md text-content-3 transition-colors hover:bg-surface-3 hover:text-content-1"

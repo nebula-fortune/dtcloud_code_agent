@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
+import { formatShortcut } from "@dtcloud/shared-ui/shell/shortcuts";
 import type { SidebarPanel } from "../../types";
 import { navGroups } from "../../lib/navItems";
 
@@ -33,7 +34,7 @@ export function ActivityBar({ activePanel, onPanelClick }: ActivityBarProps) {
               // Ctrl+B 全局切换侧边栏（收起后再开会回到 explorer），标注在 explorer 入口上
               <Tooltip
                 key={panel.id}
-                content={panel.id === "explorer" ? `${panel.label} (Ctrl+B)` : panel.label}
+                content={panel.id === "explorer" ? `${panel.label} (${formatShortcut("mod+b")})` : panel.label}
                 side="right"
               >
                 <button

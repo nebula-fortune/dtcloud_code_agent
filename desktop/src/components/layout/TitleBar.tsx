@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { useTheme } from "@dtcloud/shared-ui/hooks/useTheme";
+import { formatShortcut } from "@dtcloud/shared-ui/shell/shortcuts";
 import {
   windowMinimize,
   windowToggleMaximize,
@@ -116,7 +117,7 @@ export function TitleBar({ mode, onModeChange, compact = false, onOpenCommandPal
         >
           <Icon name="search" size={15} />
           <span className="truncate">{t("app.commandHint")}</span>
-          <kbd className="ml-auto rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-xs">Ctrl P</kbd>
+          <kbd className="ml-auto rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-xs">{formatShortcut("mod+p")}</kbd>
         </button>
       )}
 
