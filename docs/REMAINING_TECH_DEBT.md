@@ -347,3 +347,36 @@ ShellLayout 支持右栏。
 **新遗留**：TerminalPanel 自写 tab 条未迁 PanelTabBar（xterm 场景特殊，
 低优先）；webui 面板区存在"壳标题栏 + PanelHeader"双横条（去重需动
 SidebarSection chrome）。
+
+**2026-09-14 续（UI/交互审计批次6，PR fix/ui-audit-batch6）**：
+
+审计清单 14 项全部处理，13 项落地（详见 reports/ui-interaction-audit-
+2026-09-14.html）：
+- 输入区 @/# 文件引用搜索 150ms 防抖 + 搜索中 combobox 语义（role=status、
+  aria-activedescendant 仅指向真实存在选项）；
+- Tooltip 视口边缘翻转（首选侧放不下翻对侧，居中轴越界钥制）——
+  §9 首条遗留已清；
+- 新增 shared `useInert`：webui 窄屏抽屉背景 inert 上收复用，desktop
+  紧凑布局侧栏 overlay 打开时背景（编辑器/聊天栏）同步 inert；
+- desktop 更新横幅由 fixed 悬浮改文档流 push 条（不再遮挡底部面板）；
+- **会话删除闭环**：serve 新增 `DELETE /api/session`（先 abort 进行中
+  turn 再 SessionManager::delete；busy 409；不存在幂等 200），webui
+  会话列表悬停删除 + ConfirmDialog 危险确认，删当前会话自动兑底新建；
+- forced-colors（Windows 高对比）适配两端 styles.css；
+- mac 快捷键文案按平台显示 ⌘/Ctrl（formatShortcut）。
+
+**本轮新发现：bundle 预算被静默拱破**——!90 起 desktop 设置中心改静态
+导入（叠加 ChatPanel 一直静态导入）把 entry 拱到 268.3 KiB（基线 230）；
+webui cmd.help 文案进 canonical i18n 后 280.1/276。根因是
+`quality:quick` 门禁不含 `check:bundle`，超标无人拦截。已修复：设置/
+聊天/ConfirmDialog 回归 lazy（desktop entry 184.8 KiB、webui 280.1 KiB），
+基线重定 webui 281/465、desktop 195。
+
+**新遗留（待后续 PR）**：
+- **quick 门禁补 `check:bundle`**：一行改动进 quality-gate.sh quick 档，
+  但会改变所有贡献者的门禁行为，需维护者拍板后单独 PR。
+- **更新下载无取消**：tauri updater 插件的 `downloadAndInstall` 无中断
+  API（进度回调只读、promise 无法安全放弃），硬编取消会造成半安装状态；
+  等上游支持后再补 UI（UpdateBanner 下载中加取消按钮）。
+- **会话重命名**：SessionSummary 无 title 字段，需存储 schema 演进，
+  与下一轮壳层微重构（双横条去重、PanelTabBar Tooltip 注入）合并评估。
