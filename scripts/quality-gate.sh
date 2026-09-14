@@ -19,6 +19,11 @@ npm run typecheck --workspaces --if-present
 npm run check:i18n
 
 if [[ "$MODE" == "quick" ]]; then
+    # bundle 预算必须进 quick：!90 起设置中心静态导入把 entry 拱破基线
+    # 数周无人发现（quick 不含 check:bundle，PR 全走 quick）。构建产物
+    # 已由 npm run build 生成时此步只做尺寸断言，秒级。
+    npm run build
+    npm run check:bundle
     cargo test --workspace --lib
     npm test
     exit 0

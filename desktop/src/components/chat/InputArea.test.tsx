@@ -72,8 +72,8 @@ describe("InputArea queue interaction", () => {
 
     fireEvent.change(input, { target: { value: "#App" } });
     await waitFor(() => {
-      expect(screen.getByRole("listbox", { name: "chat.input.referenceListAria" })).toBeInTheDocument();
-    });
+      expect(screen.getByRole("option", { name: /src\/App\.tsx/ })).toBeInTheDocument();
+    }, { timeout: 2000 });
 
     fireEvent.click(screen.getByRole("option", { name: /src\/App\.tsx/ }));
 

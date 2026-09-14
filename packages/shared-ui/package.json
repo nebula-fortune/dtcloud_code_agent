@@ -48,6 +48,7 @@
     "./hooks/useMessageWindow": "./src/hooks/useMessageWindow.ts",
     "./hooks/useElapsedTimer": "./src/hooks/useElapsedTimer.ts",
     "./hooks/useFocusTrap": "./src/hooks/useFocusTrap.ts",
+    "./hooks/useInert": "./src/hooks/useInert.ts",
     "./hooks/useChatCore": "./src/hooks/useChatCore.ts",
     "./hooks/useConfirm": "./src/hooks/useConfirm.ts",
     "./hooks/useLatestRequest": "./src/hooks/useLatestRequest.ts",

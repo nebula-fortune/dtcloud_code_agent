@@ -50,6 +50,12 @@ export interface InputAreaProps {
 /// provider.
 const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
 
+/// Debounce for the `@`/`#` file-reference search: every keystroke rebuilds
+/// `activeReference`, which resets the timer below — the request only goes
+/// out after typing pauses for this long. Matches the desktop
+/// CommandPalette's 200ms minus a bit, since chat typing cadence is faster.
+const FILE_SEARCH_DEBOUNCE_MS = 150;
+
 /// One dropped file, ready to be inserted into the prompt. The text
 /// representation is the `data:` URL produced by `readAsDataURL` — the
 /// format the agent's `read_image` tool already understands.
@@ -83,6 +89,7 @@ export function InputArea({
   const [selectedCommand, setSelectedCommand] = useState(0);
   const [cursor, setCursor] = useState(0);
   const [fileCandidates, setFileCandidates] = useState<string[]>([]);
+  const [fileSearching, setFileSearching] = useState(false);
   const [selectedFile, setSelectedFile] = useState(0);
   const [recentFiles, setRecentFiles] = useState<string[]>(loadRecentFileReferences);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -91,8 +98,9 @@ export function InputArea({
   const activeReference = useMemo(() => activeFileReference(text, cursor), [cursor, text]);
   const referencedFiles = useMemo(() => fileReferencesIn(text), [text]);
   const language = i18n.language === "en-US" ? "en-US" : "zh-CN";
-  /** 文件引用建议列表是否可见（渲染条件与 combobox aria-expanded 共用）。 */
-  const fileSuggestionsVisible = activeReference !== null && fileCandidates.length > 0;
+  /** 文件引用建议列表是否可见（渲染条件与 combobox aria-expanded 共用）。搜索中
+   *（无候选但请求在途）也保持展开，让读屏用户感知到正在搜索。 */
+  const fileSuggestionsVisible = activeReference !== null && (fileSearching || fileCandidates.length > 0);
 
   // 用翻译后的描述做匹配，中英输入都能命中命令。
   const filteredCommands = useMemo(() => {
@@ -108,27 +116,43 @@ export function InputArea({
     setSelectedCommand(0);
   }, [activeReference, filteredCommands.length, text]);
 
+  // 文件引用搜索：150ms 防抖（对齐 desktop CommandPalette 范式）——每个按键重置
+  // 计时器，仅当停顿≥150ms 才发请求；AbortController 取消过期请求。空 query
+  //（刚输入 @/#）不搜后端、同步回退最近引用，不进入搜索态。activeReference
+  // 对象随每个按键重建，正是防抖的触发源，直接整对象进依赖。
   useEffect(() => {
     if (!activeReference) {
       setFileCandidates([]);
+      setFileSearching(false);
       return;
     }
     setSelectedFile(0);
     if (!activeReference.query) {
       setFileCandidates(recentFiles);
+      setFileSearching(false);
       return;
     }
     const controller = new AbortController();
-    searchFiles(activeReference.query, controller.signal)
-      .then((paths) => {
-        if (!controller.signal.aborted) {
-          setFileCandidates(rankFilePaths(paths, activeReference.query));
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setFileCandidates([]);
-      });
-    return () => controller.abort();
+    setFileSearching(true);
+    const timer = window.setTimeout(() => {
+      searchFiles(activeReference.query, controller.signal)
+        .then((paths) => {
+          if (!controller.signal.aborted) {
+            setFileCandidates(rankFilePaths(paths, activeReference.query));
+            setFileSearching(false);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setFileCandidates([]);
+            setFileSearching(false);
+          }
+        });
+    }, FILE_SEARCH_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [activeReference, recentFiles, searchFiles]);
 
   useEffect(() => {
@@ -223,6 +247,7 @@ export function InputArea({
       }
       if (e.key === "Escape") {
         setFileCandidates([]);
+        setFileSearching(false);
         return;
       }
     }
@@ -350,6 +375,11 @@ export function InputArea({
               <span className="truncate" title={path}>{path}</span>
             </button>
           ))}
+          {fileSearching && (
+            <div className="px-3 py-1.5 text-xs text-content-3" role="status">
+              {t("chat.input.fileSearching")}
+            </div>
+          )}
         </div>
       )}
       {attachmentError && (
@@ -440,7 +470,7 @@ export function InputArea({
           aria-activedescendant={
             showCommands
               ? `chat-command-option-${selectedCommand}`
-              : fileSuggestionsVisible
+              : fileSuggestionsVisible && fileCandidates.length > 0
                 ? `chat-file-option-${selectedFile}`
                 : undefined
           }

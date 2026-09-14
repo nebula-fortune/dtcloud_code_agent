@@ -38,7 +38,7 @@ function shortcutHint(defId: string): string {
 // 命令面板命令列表。save 的 Ctrl+S 由 CodeEditor 内 Monaco 绑定处理（全局监听不拦），
 // 这里仅作展示；terminal 的 Ctrl+J 与 APP_SHORTCUTS 同源。
 export const PALETTE_COMMANDS: readonly PaletteCommand[] = [
-  { id: "save", labelKey: "commandPalette.save", icon: "save", shortcut: "Ctrl+S" },
+  { id: "save", labelKey: "commandPalette.save", icon: "save", shortcut: formatShortcut("mod+s") },
   { id: "search", labelKey: "commandPalette.globalSearch", icon: "search", shortcut: "" },
   { id: "terminal", labelKey: "commandPalette.openTerminal", icon: "terminal", shortcut: shortcutHint("toggleTerminal") },
   { id: "git", labelKey: "commandPalette.gitPanel", icon: "git", shortcut: "" },

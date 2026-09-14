@@ -30,22 +30,39 @@ function parseKeys(keys: string): ParsedKeys {
 }
 
 /**
- * "mod+shift+p" → "Ctrl+Shift+P"。与两端历史 UI 口径一致：mod 固定显示 Ctrl
- * （mac 上也沿用 Ctrl 文案）；escape 显示为 "Esc"；单字符主键大写，
- * 其余多字符主键（如 "enter"）保持原样。
+ * mac（触屏板键盘平台）上 mod 匹配 metaKey，展示为 ⌘；其余平台匹配
+ * ctrlKey，展示为 Ctrl。浏览器环境懒求值一次；SSR/jsdom 无平台信息时
+ * 回退 Ctrl 口径（与历史行为一致）。
+ */
+function isApplePlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
+}
+const IS_APPLE = /* @__PURE__ */ typeof window !== "undefined" ? isApplePlatform() : false;
+
+/**
+ * "mod+shift+p" → "Ctrl+Shift+P"（mac 上 "⌘⇧P"）。escape 显示为 "Esc"；
+ * 单字符主键大写，其余多字符主键（如 "enter"）保持原样。
+ * mod 在 mac 上显示 ⌘，shift 显示 ⇊，alt 显示 ⌥，与平台惯例一致。
  */
 export function formatShortcut(keys: string): string {
   return keys
     .split("+")
     .map((part) => {
       const token = part.trim().toLowerCase();
-      if (token === "mod") return "Ctrl";
-      if (token === "shift") return "Shift";
-      if (token === "alt") return "Alt";
-      if (token === "escape") return "Esc";
+      if (IS_APPLE) {
+        if (token === "mod") return "⌘";
+        if (token === "shift") return "⇊";
+        if (token === "alt") return "⌥";
+      } else {
+        if (token === "mod") return "Ctrl";
+        if (token === "shift") return "Shift";
+        if (token === "alt") return "Alt";
+      }
+      if (token === "escape") return IS_APPLE ? "⎋" : "Esc";
       return token.length === 1 ? token.toUpperCase() : token;
     })
-    .join("+");
+    .join(IS_APPLE ? "" : "+");
 }
 
 /** 匹配按键事件与 "mod+shift+p" 形式的快捷键声明；大小写不敏感。 */

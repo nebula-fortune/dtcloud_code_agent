@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import type { BottomPanelTab } from "../../types";
 import { PanelTabBar } from "@dtcloud/shared-ui/components/panels/PanelTabBar";
 import type { IconName } from "@dtcloud/shared-ui/components/Icons";
+import { formatShortcut } from "@dtcloud/shared-ui/shell/shortcuts";
 
 const TABS: ReadonlyArray<{ id: BottomPanelTab; labelKey: string; icon: IconName }> = [
   { id: "terminal", labelKey: "panel.bottom.terminal", icon: "terminal" },
@@ -31,7 +32,7 @@ export function BottomPanelBar({ activeTab, onSelect, onClose }: BottomPanelBarP
         id,
         label: t(labelKey),
         icon,
-        hint: id === "terminal" ? "Ctrl+J" : undefined,
+        hint: id === "terminal" ? formatShortcut("mod+j") : undefined,
       }))}
       activeTab={activeTab}
       // VSCode 惯例：点击已激活的 tab 收起面板；键盘导航经过已激活 tab 不收起

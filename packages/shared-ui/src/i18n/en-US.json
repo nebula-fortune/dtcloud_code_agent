@@ -93,6 +93,7 @@
       "stopAria": "Stop generation",
       "commands": "Available slash commands",
       "fileSearchError": "File search failed",
+      "fileSearching": "Searching files…",
       "imageTooLarge": "Image is {{size}} MiB; the maximum is {{max}} MiB.",
       "imageType": "Only PNG, JPEG, GIF, and WebP images are supported.",
       "imageRead": "Could not read the image. Please select it again.",

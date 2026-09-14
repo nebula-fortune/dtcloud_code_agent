@@ -189,3 +189,25 @@ button {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* Windows 高对比（forced-colors）：恢复系统色板，聚焦环用系统 Highlight，
+   确保 token 色与 color-mix 描边在高对比模式下仍可辨。 */
+@media (forced-colors: active) {
+  *, *::before, *::after { border-color: CanvasText !important; }
+  *:focus-visible { outline: 2px solid Highlight !important; outline-offset: 1px !important; }
+  [aria-pressed="true"], [aria-selected="true"], [aria-current] { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; }
+  button:disabled, [disabled] { opacity: 1 !important; color: GrayText !important; }
+}
+
+/* 双横条去重（技术债 §9）：git/rules/memories 自带 PanelHeader 的面板，
+   桌面端壳层不画自己的标题栏，关闭钮浮动到 PanelHeader 行右上角；
+   action 区（新建/刷新按钮）让位 32px 避免叠按。移动端抽屉保留完整
+   壳标题栏（关闭途径必须可见），无需让位。 */
+.web-sidebar .panel-header-action {
+  margin-right: 32px;
+}
+@media (max-width: 768px) {
+  .web-sidebar .panel-header-action {
+    margin-right: 0;
+  }
+}

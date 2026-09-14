@@ -1,8 +1,16 @@
-import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Icon, type IconName } from "../Icons";
 import { useAnchoredOverlay, type AnchorSide } from "./anchoredOverlay";
 import { usePrefersReducedMotion } from "./OverlayFrame";
+
+/** typeahead 缓冲的空闲重置窗口 */
+const TYPEAHEAD_RESET_MS = 1000;
+
+interface TypeaheadState {
+  buffer: string;
+  typedAt: number;
+}
 
 export interface MenuItem {
   id: string;
@@ -62,6 +70,9 @@ export function Menu({
 }: MenuProps) {
   const reduced = usePrefersReducedMotion();
   const menuRef = useRef<HTMLDivElement>(null);
+  // typeahead 状态：buffer 累积连续字符，空闲超过 TYPEAHEAD_RESET_MS 清空。
+  // ref 而非 state：打字只影响焦点，不应触发重渲染。
+  const typeaheadRef = useRef<TypeaheadState>({ buffer: "", typedAt: 0 });
   const { position, entered } = useAnchoredOverlay({
     open,
     onClose,
@@ -78,20 +89,55 @@ export function Menu({
 
   if (!open) return null;
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-    const menuItems = Array.from(menuRef.current?.querySelectorAll<HTMLElement>(ITEM_SELECTOR) ?? []);
-    if (menuItems.length === 0) return;
-    const currentIndex = menuItems.indexOf(document.activeElement as HTMLElement);
-    const nextIndex = event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? menuItems.length - 1
-        : event.key === "ArrowDown"
-          ? (currentIndex + 1) % menuItems.length
-          : (currentIndex - 1 + menuItems.length) % menuItems.length;
-    event.preventDefault();
-    menuItems[nextIndex]?.focus();
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+      const menuItems = Array.from(menuRef.current?.querySelectorAll<HTMLElement>(ITEM_SELECTOR) ?? []);
+      if (menuItems.length === 0) return;
+      const currentIndex = menuItems.indexOf(document.activeElement as HTMLElement);
+      const nextIndex = event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? menuItems.length - 1
+          : event.key === "ArrowDown"
+            ? (currentIndex + 1) % menuItems.length
+            : (currentIndex - 1 + menuItems.length) % menuItems.length;
+      event.preventDefault();
+      menuItems[nextIndex]?.focus();
+      return;
+    }
+    // typeahead（WAI-ARIA APG 语义）：可见字符跳到下一个以该前缀开头的
+    // 可用项；从当前项之后环形查找。重复按同一字符 = 单字符循环（按“r r r”
+    // 在 r 开头的项间跳，而不是匹配“rr”）；不同字符延伸前缀（“rem”→Remove）。
+    // 1s 空闲后缓冲清空；无可匹配项时保留焦点不动。
+    if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const menuItems = Array.from(menuRef.current?.querySelectorAll<HTMLElement>(ITEM_SELECTOR) ?? []);
+      if (menuItems.length === 0) return;
+      const now = Date.now();
+      const char = event.key.toLowerCase();
+      const stale = now - typeaheadRef.current.typedAt > TYPEAHEAD_RESET_MS;
+      // 重复同一字符：退回单字符（循环语义）；新字符：延伸前缀
+      const repeating = !stale && typeaheadRef.current.buffer === char.repeat(typeaheadRef.current.buffer.length);
+      const buffer = stale
+        ? char
+        : repeating
+          ? char
+          : typeaheadRef.current.buffer + char;
+      typeaheadRef.current = { buffer, typedAt: now };
+      const currentIndex = menuItems.indexOf(document.activeElement as HTMLElement);
+      // 单字符从当前项之后环形扫描（循环语义）；多字符前缀先检查当前项
+      //（当前项仍匹配则不动，与 VS Code/APG 一致），不匹配再环形找。
+      const start = buffer.length > 1 ? 0 : 1;
+      for (let step = start; step <= menuItems.length; step += 1) {
+        const candidate = menuItems[(currentIndex + step) % menuItems.length];
+        if ((candidate?.textContent ?? "").trim().toLowerCase().startsWith(buffer)) {
+          if (step > 0) {
+            event.preventDefault();
+            candidate?.focus();
+          }
+          break;
+        }
+      }
+    }
   };
 
   return createPortal(

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useRef } from "react";
 import { Menu, type MenuItem } from "./Menu";
@@ -180,5 +180,64 @@ describe("Menu", () => {
     expect(screen.getByRole("menuitem", { name: "乙" })).toHaveFocus();
     fireEvent.keyDown(screen.getByRole("menuitem", { name: "乙" }), { key: "ArrowUp" });
     expect(first).toHaveFocus();
+  });
+
+  it("typeahead：首字符跳到匹配项，同前缀项间循环，多字符前缀递进匹配", () => {
+    renderPointMenu({
+      items: [
+        { id: "open", label: "打开" },
+        { id: "delete", label: "删除" },
+        { id: "deleteCopy", label: "删除副本" },
+      ],
+    });
+    // 焦点初始在首项（打开），输入“删”跳到下一个以“删”开头的项（删除）
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "打开" }), { key: "删" });
+    expect(screen.getByRole("menuitem", { name: "删除" })).toHaveFocus();
+    // 再按“删”：从删除之后环形扫描，跳到删除副本（同前缀项间循环）
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "删除" }), { key: "删" });
+    expect(screen.getByRole("menuitem", { name: "删除副本" })).toHaveFocus();
+    // 再按“删”：环形回到删除
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "删除副本" }), { key: "删" });
+    expect(screen.getByRole("menuitem", { name: "删除" })).toHaveFocus();
+
+    // 英文项验证多字符前缀：r → Rename，re → 仍在 Rename，rem → Remove
+    cleanup();
+    render(
+      <Menu
+        open
+        onClose={() => {}}
+        onSelect={() => {}}
+        anchorPoint={{ x: 0, y: 0 }}
+        items={[
+          { id: "open", label: "Open" },
+          { id: "rename", label: "Rename" },
+          { id: "remove", label: "Remove" },
+        ]}
+      />,
+    );
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Open" }), { key: "r" });
+    expect(screen.getByRole("menuitem", { name: "Rename" })).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Rename" }), { key: "e" });
+    expect(screen.getByRole("menuitem", { name: "Rename" })).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Rename" }), { key: "m" });
+    expect(screen.getByRole("menuitem", { name: "Remove" })).toHaveFocus();
+  });
+
+  it("typeahead 空闲超 1s 后缓冲重置", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1000);
+    renderPointMenu({
+      items: [
+        { id: "open", label: "Open" },
+        { id: "rename", label: "Rename" },
+      ],
+    });
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Open" }), { key: "r" });
+    expect(screen.getByRole("menuitem", { name: "Rename" })).toHaveFocus();
+    // 快进 1.1s：缓冲应清空，再按 r 仍匹配 Rename（重新开始而非前缀 “rr”）
+    vi.advanceTimersByTime(1100);
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Rename" }), { key: "r" });
+    expect(screen.getByRole("menuitem", { name: "Rename" })).toHaveFocus();
+    vi.useRealTimers();
   });
 });

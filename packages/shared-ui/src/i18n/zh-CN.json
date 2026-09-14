@@ -93,6 +93,7 @@
       "stopAria": "停止生成",
       "commands": "可用斜杠命令",
       "fileSearchError": "文件搜索失败",
+      "fileSearching": "正在搜索文件…",
       "imageTooLarge": "图片过大（{{size}} MiB），最大支持 {{max}} MiB。",
       "imageType": "仅支持 PNG、JPEG、GIF 或 WebP 图片。",
       "imageRead": "图片读取失败，请重新选择。",

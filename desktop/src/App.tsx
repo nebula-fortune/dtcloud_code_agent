@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import { useKeyboardShortcuts } from "@dtcloud/shared-ui/shell/shortcuts";
+import { useInert } from "@dtcloud/shared-ui/hooks/useInert";
 import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { ToastProvider } from "./components/common/Toast";
@@ -18,7 +19,11 @@ import { useWorkspaceLayout } from "./hooks/useWorkspaceLayout";
 import { useEditorTabs } from "./hooks/useEditorTabs";
 import { useBottomPanelKeepAlive } from "./hooks/useBottomPanelKeepAlive";
 import { useAppUpdate } from "./hooks/useAppUpdate";
-import { ChatPanel, type ChangeView } from "./components/chat/ChatPanel";
+// 桌面端聊天面板：懒加载对齐 webui（ChatPanel + markdown 渲染栈是重头，
+// 首屏聊天区骨架屏过渡）。desktop 的 chat 面板始终可见，但首开也在
+// entry 下载后的并行 chunk 拉取里，体感损耗极小。
+const ChatPanel = lazy(() => import("./components/chat/ChatPanel").then(m => ({ default: m.ChatPanel })));
+import type { ChangeView } from "./components/chat/ChatPanel";
 import { EditorEmptyState } from "./components/editor/EditorEmptyState";
 import type { AppCommand } from "./components/panels/CommandPalette";
 import type { CodeEditorHandle } from "./components/editor/CodeEditor";
@@ -34,11 +39,11 @@ const CodeEditor = lazy(loadCodeEditor);
 const CommandPalette = lazy(() => import("./components/panels/CommandPalette").then(m => ({ default: m.CommandPalette })));
 const ShortcutsDialog = lazy(() => import("./components/common/ShortcutsDialog").then(m => ({ default: m.ShortcutsDialog })));
 const UnsavedChangesDialog = lazy(() => import("./components/common/UnsavedChangesDialog").then(m => ({ default: m.UnsavedChangesDialog })));
-// 设置中心：居中模态大窗（窄侧栏放不下设置表单）。
-// 静态引入——lazy chunk 在 dev HMR 下会反复出现模块图陈旧
-// （"Importing binding name 'SettingsModelSection' is not found"），
-// 该组件体积小，静态打包代价可忽略。
-import { DesktopSettingsModal } from "./components/settings/DesktopSettingsModal";
+// 设置中心：居中模态大窗（窄侧栏放不下设置表单）。与 palette 同款
+// lazy + 首开后常驻（settingsMounted）：模态关闭退场动画不被卸载打断。
+// （此前为规避 dev HMR 模块图陈旧改为静态引入，代价是 entry +30 KiB 且
+// bundle 预算被拱破；HMR 问题改为并退场：关闭时仅置 open=false，不卸载。）
+const DesktopSettingsModal = lazy(() => import("./components/settings/DesktopSettingsModal").then(m => ({ default: m.DesktopSettingsModal })));
 
 import { tauriGetProjectPath } from "./lib/tauri";
 import type { AppMode, BottomPanelTab } from "./types";
@@ -73,6 +78,14 @@ function AppContent() {
     resizeBottomPanel,
     toggleChat,
   } = useWorkspaceLayout();
+  // 紧凑布局下侧栏是 overlay 抽屉：打开期间背景（编辑器/终端/聊天栏）inert，
+  // Tab 不落入被遮盖区域，读屏跳过；与 webui 窄屏抽屉同范式（useInert）。
+  // ActivityBar/背板/侧栏本身保持可交互（关抽屉的途径不能被锁死）。
+  const editorMainRef = useRef<HTMLElement>(null);
+  const chatAsideRef = useRef<HTMLElement>(null);
+  const sidebarOverlayOpen = compactLayout && activeSidebar !== null;
+  useInert(editorMainRef, sidebarOverlayOpen);
+  useInert(chatAsideRef, sidebarOverlayOpen && chatVisible);
 
   // BrowserPanel → ChatPanel 的消息传递走 ref，避免 setTimeout 时序假设
   const chatSendRef = useRef<((msg: string) => void) | null>(null);
@@ -109,6 +122,11 @@ function AppContent() {
   }, [paletteOpen]);
   // 设置中心走模态大窗，不进侧栏（侧栏 280px 放不下设置表单）
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // 设置懒加载：首次打开后常驻（退场动画 + 二开免 chunk 拉取）
+  const [settingsMounted, setSettingsMounted] = useState(false);
+  useEffect(() => {
+    if (settingsOpen) setSettingsMounted(true);
+  }, [settingsOpen]);
   // 终端/审查首次激活后常驻（keep-alive）：切 tab、关面板都不卸载
   const keepAliveVisited = useBottomPanelKeepAlive(activeBottomPanel);
   const { updateInfo, downloadProgress, dismissed: updateDismissed, dismiss: dismissUpdate, applyUpdate } = useAppUpdate();
@@ -224,7 +242,7 @@ function AppContent() {
             </>
           )}
 
-          <main className="flex min-w-[360px] flex-1 flex-col">
+          <main ref={editorMainRef} className="flex min-w-[360px] flex-1 flex-col">
             <ErrorBoundary name="CodeEditor">
               {tabs.length === 0 ? (
                 <EditorEmptyState
@@ -286,18 +304,21 @@ function AppContent() {
 
               {/* AI 聊天面板 */}
               <aside
+                ref={chatAsideRef}
                 className="bg-surface border-l border-border shrink-0 min-w-0"
                 style={{ width: compactLayout ? Math.min(chatWidth, 340) : chatWidth }}
                 data-testid="chat-panel"
               >
                 <ErrorBoundary name="ChatPanel">
-                  <ChatPanel
-                    onSendReady={handleSendReady}
-                    onOpenChangeView={handleOpenChangeView}
-                    mode={mode}
-                    onModeChange={setMode}
-                    onClose={toggleChat}
-                  />
+                  <Suspense fallback={<LoadingSkeleton />}>
+                    <ChatPanel
+                      onSendReady={handleSendReady}
+                      onOpenChangeView={handleOpenChangeView}
+                      mode={mode}
+                      onModeChange={setMode}
+                      onClose={toggleChat}
+                    />
+                  </Suspense>
                 </ErrorBoundary>
               </aside>
             </>
@@ -339,8 +360,10 @@ function AppContent() {
             <ShortcutsDialog onClose={closeModal} />
           </Suspense>
         )}
-        {settingsOpen && (
-          <DesktopSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+        {settingsMounted && (
+          <Suspense fallback={null}>
+            <DesktopSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+          </Suspense>
         )}
       </div>
     </ErrorBoundary>

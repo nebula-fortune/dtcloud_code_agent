@@ -58,6 +58,23 @@ export async function branchSession(sessionId: string, throughSeq: number): Prom
 }
 
 /**
+ * 删除会话（运行时池 + 持久化历史）。
+ * 返回 deleted=false 表示会话本就不存在（幂等成功）；409 表示有
+ * turn 进行中删不掉，调用方可提示后重试。
+ */
+export async function deleteSession(sessionId: string): Promise<{ ok: boolean; deleted: boolean }> {
+  const res = await fetch("/api/session", {
+    method: "DELETE",
+    headers: { [SESSION_HEADER]: sessionId },
+  });
+  if (res.status === 409) {
+    throw new Error(i18n.t("sessions.deleteBusy"));
+  }
+  if (!res.ok) throw new Error(`session/delete HTTP ${res.status}`);
+  return (await res.json()) as { ok: boolean; deleted: boolean };
+}
+
+/**
  * Fetch persisted session summaries merged with live runtime status.
  *
  * The webui sidebar calls this to populate the "Sessions" picker —

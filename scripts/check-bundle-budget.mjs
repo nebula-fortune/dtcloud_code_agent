@@ -7,7 +7,7 @@ const budgets = [
     name: "webui",
     directory: "webui/dist/assets",
     // entry 目前是最大 chunk（见下方 entry 预算注释），maxChunk 需 ≥ entry 预算。
-    maxChunk: 276 * KB,
+    maxChunk: 281 * KB,
     // Marked + DOMPurify live in the lazy chat surface; keep the entry chunk
     // capped separately while accounting for the audited parser payload.
     // 2026-08 UI 架构重组（见 entry 注释）同时推高总量 380 → 381.1 KiB，
@@ -23,7 +23,7 @@ const budgets = [
     // MemoriesPanel + HTTP transport 薄壳）+ 桌面 more-sheet 迁 shared Popover：
     // 全部走 lazy chunk（RulesPanel/MemoriesPanel/DesktopMoreSheet/useConfirm/
     // panelApi），总量 443.3 → 455.6 KiB。新基线 460 KiB。
-    maxTotal: 460 * KB,
+    maxTotal: 465 * KB,
     chunks: [
       // 2026-08 UI 架构重组（聊天栈与 i18n 上收 @dtcloud/shared-ui）后 entry
       // 静态依赖增加 ~18 KiB：245.4 → 262.9 KiB。新基线 270 KiB 留少量余量。
@@ -31,7 +31,14 @@ const budgets = [
       // 269 → 272.9 KiB（BottomPanel 已懒加载出 entry）。新基线 275 KiB。
       // 2026-09-13 rules/memories 面板文案入 canonical i18n（同上随入口静态
       // 加载，面板本体已 lazy）：274.5 → 275.2 KiB。新基线 276 KiB。
-      { label: "entry", match: /^index-.*\.js$/, max: 276 * KB },
+      // 2026-09-13 rules/memories 真实面板接入 webui（共享 RulesPanel/
+      // MemoriesPanel + HTTP transport 薄壳；桌面 more-sheet 迁 shared Popover；
+      // 全部走 lazy chunk（RulesPanel/MemoriesPanel/DesktopMoreSheet/useConfirm/
+      // panelApi），总量 443.3 → 455.6 KiB。新基线 460 KiB。
+      // 2026-09-14 !96/!97 审计轮：cmd.help 命令帮助文案与会话删除文案进入
+      // canonical i18n（entry 静态依赖，不可懒加载）；ConfirmDialog 已懒加载
+      // 出 entry。entry 275.2 → 280.1 KiB。新基线 281 KiB，总量 465 KiB。
+      { label: "entry", match: /^index-.*\.js$/, max: 281 * KB },
       { label: "chat", match: /^ChatPanel-.*\.js$/, max: 45 * KB },
       { label: "markdown", match: /^markdown-runtime-.*\.js$/, max: 80 * KB },
     ],
@@ -45,7 +52,13 @@ const budgets = [
       // 同上：架构重组后 desktop entry 195.0 → 215.7 KiB，新基线 225 KiB。
       // 2026-09 底部面板区改造（keep-alive 容器 + 共享 PanelTabBar 接入 App）：
       // 220.2 → 227.5 KiB。新基线 230 KiB。
-      { label: "entry", match: /^index-.*\.js$/, max: 230 * KB },
+      // 同上：架构重组后 desktop entry 195.0 → 215.7 KiB，新基线 225 KiB。
+      // 2026-09 底部面板区域改壳（keep-alive 容器 + 共享 PanelTabBar 接入 App）：
+      // 220.2 → 227.5 KiB。新基线 230 KiB。
+      // 2026-09-14 修复：!90 设置中心静态导入 + ChatPanel 静态导入拱破预算
+      // （268.3 KiB，quick 门禁不含 check:bundle 未拦截）。改回 lazy +
+      // 首开后常驻后 entry 184.8 KiB。新基线 195 KiB留余量。
+      { label: "entry", match: /^index-.*\.js$/, max: 195 * KB },
       { label: "vendor", match: /^vendor-.*\.js$/, max: 150 * KB },
       { label: "markdown", match: /^markdown-runtime-.*\.js$/, max: 80 * KB },
       { label: "terminal", match: /^xterm-.*\.js$/, max: 300 * KB },
