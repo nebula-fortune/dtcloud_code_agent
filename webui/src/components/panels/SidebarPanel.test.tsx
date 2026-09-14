@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, act } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SidebarPanel, PANELS_WITH_HEADER } from "./SidebarPanel";
+import { SidebarSection } from "../layout/SidebarSection";
 import { FileExplorerPanel } from "./FileExplorerPanel";
 
 const mocks = vi.hoisted(() => ({
@@ -93,5 +94,25 @@ describe("sidebar panels with shared PanelPrimitives", () => {
     // git/rules/memories 使用 shared PanelHeader；新增此类面板若漏登记，
     // 壳层会画出双标题栏。在此钉住集合内容，道漏时测试提醒。
     expect([...PANELS_WITH_HEADER].sort()).toEqual(["git", "memories", "rules"]);
+  });
+
+  it("浮动关闭钮容器 pointer-events-none 时按钮必须恢复 pointer-events（否则桌面上点不到）", () => {
+    render(
+      <SidebarSection
+        panel="rules"
+        sessionId={null}
+        sessionRefreshKey={0}
+        onSelectSession={() => {}}
+        onNewSession={() => {}}
+        onInsertContext={() => {}}
+        onClose={() => {}}
+        onCurrentSessionDeleted={() => {}}
+        confirm={async () => false}
+      />,
+    );
+    const close = screen.getByRole("button", { name: /关闭|close/i });
+    // 容器穿透 + 按钮恢复，两层 class 都要钉住
+    expect(close.parentElement?.className).toContain("pointer-events-auto");
+    expect(close.parentElement?.parentElement?.className).toContain("pointer-events-none");
   });
 });

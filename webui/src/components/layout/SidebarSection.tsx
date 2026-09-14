@@ -60,8 +60,12 @@ export function SidebarSection({
       aria-label={t("app.sidebar")}
     >
       {panelHasOwnHeader ? (
-        // 面板自带标题行：关闭钮绝对定位浮到右上角（叠在 PanelHeader 的 action 区旁）
-        <div className="pointer-events-none absolute right-2 top-2 z-10">{closeButton}</div>
+        // 面板自带标题行：关闭钮绝对定位浮到右上角（叠在 PanelHeader 的 action 区旁）。
+        // 容器 pointer-events-none 让出点击穿透，按钮自身必须恢复 pointer-events，
+        // 否则桌面上点不到（jsdom 不模拟 pointer-events，测试需显式断言 class）。
+        <div className="pointer-events-none absolute right-2 top-2 z-10">
+          <div className="pointer-events-auto">{closeButton}</div>
+        </div>
       ) : (
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-border-1 bg-surface-2 px-3">
           <span className="text-xs font-semibold text-content-2">
