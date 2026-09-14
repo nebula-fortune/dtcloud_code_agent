@@ -119,6 +119,7 @@ function AppShell() {
               onNewSession={() => void shellActions.handleNewSession()}
               onInsertContext={shellActions.insertFileContext}
               onClose={actions.collapseSidebar}
+              onCurrentSessionDeleted={() => void shellActions.handleNewSession()}
             />
           ) : null
         }

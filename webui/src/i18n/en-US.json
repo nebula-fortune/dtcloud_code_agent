@@ -114,7 +114,11 @@
     "current": "Current · {{status}}",
     "defaultModel": "Default model",
     "recovery": "Recovery point {{turn}} · {{point}}",
-    "noMessage": "No messages sent"
+    "noMessage": "No messages sent",
+    "deleteAction": "Delete session",
+    "deleteConfirm": "Delete this session?",
+    "deleteFailed": "Failed to delete, please retry",
+    "deleteBusy": "Session is answering; stop it or retry later"
   },
   "errorBoundary": {
     "title": "Something went wrong",

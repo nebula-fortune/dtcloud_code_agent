@@ -253,6 +253,60 @@ async fn branch_session_handler(
     })))
 }
 
+/// 删除会话。DELETE /api/session（X-Session-Id 头指定目标）。
+///
+/// 先中止运行中的 turn（与 /api/chat/cancel 同范式），再走
+/// `SessionManager::delete`（池内驱逐 + 持久化删除，turn 进行中会拒绝）。
+/// busy（409）时客户端可重试；会话不存在直接幂等成功。
+async fn delete_session_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let session_id = require_session_id(&headers)?;
+    // 存在性预检：持久层与运行时池都不在则幂等 200（与 list 语义一致，
+    // 避免重复删除报错）；存在则先取消进行中的 turn。
+    let persisted = tokio::task::spawn_blocking({
+        let id = session_id.clone();
+        move || dtcloud_code_core::session_store::session_exists(&id)
+    })
+    .await
+    .map_err(|error| internal_api_error("会话查询任务异常", error))?
+    .map_err(|error| internal_api_error("无法查询会话存储", error))?;
+    let in_pool = state.manager.contains(&session_id).await;
+    if !persisted && !in_pool {
+        state.modes.lock().await.remove(&session_id);
+        return Ok(axum::Json(
+            serde_json::json!({ "ok": true, "deleted": false }),
+        ));
+    }
+    if persisted && !in_pool {
+        // 池里没有：直接删持久化数据（无需驱逐）；顺带满理 modes 残留。
+        let id = session_id.clone();
+        tokio::task::spawn_blocking(move || dtcloud_code_core::session_store::delete_session(&id))
+            .await
+            .map_err(|error| internal_api_error("会话删除任务异常", error))?
+            .map_err(|error| internal_api_error("无法删除会话存储", error))?;
+        state.modes.lock().await.remove(&session_id);
+        return Ok(axum::Json(
+            serde_json::json!({ "ok": true, "deleted": true }),
+        ));
+    }
+    // 在运行时池中：先中止进行中的 turn（abort 后锁立即可用），再 delete。
+    crate::webui::abort_turn(&session_id);
+    if !state.manager.delete(&session_id).await {
+        return Err((
+            axum::http::StatusCode::CONFLICT,
+            axum::Json(serde_json::json!({
+                "error": "session busy: turn in progress, retry after cancel"
+            })),
+        ));
+    }
+    state.modes.lock().await.remove(&session_id);
+    Ok(axum::Json(
+        serde_json::json!({ "ok": true, "deleted": true }),
+    ))
+}
+
 /// Run the web server.
 pub async fn serve(
     addr: &str,
@@ -362,7 +416,7 @@ pub async fn serve(
 /// cookie OR an unconsumed `?token=<bootstrap>` query parameter, so the
 /// very first SPA load still works without a separate login dance.
 pub fn build_app(state: AppState) -> axum::Router {
-    use axum::routing::{get, post};
+    use axum::routing::{delete, get, post};
 
     // API router — every route is gated by the session middleware. We
     // mount the middleware on the router (not on each individual route)
@@ -376,6 +430,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route("/api/chat/clear", post(clear_history_handler))
         .route("/api/session/new", post(new_session_handler))
         .route("/api/session/branch", post(branch_session_handler))
+        .route("/api/session", delete(delete_session_handler))
         .route("/api/chat/history", get(history_handler))
         .route("/api/chat/pending", get(pending_turn_handler))
         .route(

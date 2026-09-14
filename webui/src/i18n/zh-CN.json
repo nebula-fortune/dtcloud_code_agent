@@ -114,7 +114,11 @@
     "current": "当前·{{status}}",
     "defaultModel": "默认模型",
     "recovery": "恢复点 {{turn}} · {{point}}",
-    "noMessage": "尚未发送消息"
+    "noMessage": "尚未发送消息",
+    "deleteAction": "删除会话",
+    "deleteConfirm": "删除这个会话？",
+    "deleteFailed": "删除失败，请重试",
+    "deleteBusy": "会话正在回答中，请先停止或稍后再删"
   },
   "errorBoundary": {
     "title": "出错了",

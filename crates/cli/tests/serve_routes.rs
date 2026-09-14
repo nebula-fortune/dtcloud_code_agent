@@ -424,6 +424,89 @@ mod tests {
         dtcloud_code_core::session_store::delete_session(&target).unwrap();
     }
 
+    /// DELETE /api/session：池内会话（create_new 创建）可删除，幂等重删 200。
+    #[tokio::test]
+    async fn delete_session_route_removes_pooled_session_and_is_idempotent() {
+        let state = make_state();
+        let app = build_app(make_state());
+        let session_id = create_session(&app).await;
+
+        let resp = app
+            .clone()
+            .oneshot({
+                let mut req = authed("DELETE", "/api/session", Body::empty());
+                req.headers_mut()
+                    .insert("x-session-id", session_id.parse().unwrap());
+                req
+            })
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let json = body_json(resp.into_body()).await;
+        assert_eq!(json["ok"], true);
+        assert_eq!(json["deleted"], true);
+
+        // 运行时池已移除
+        assert!(!state.manager.contains(&session_id).await);
+
+        // 幂等重删：200 + deleted=false
+        let resp = app
+            .oneshot({
+                let mut req = authed("DELETE", "/api/session", Body::empty());
+                req.headers_mut()
+                    .insert("x-session-id", session_id.parse().unwrap());
+                req
+            })
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let json = body_json(resp.into_body()).await;
+        assert_eq!(json["deleted"], false);
+    }
+
+    /// DELETE /api/session：仅持久化存在（服务重启后）的会话也可删除。
+    #[tokio::test]
+    async fn delete_session_route_removes_persisted_only_session() {
+        let sid = format!(
+            "serve-del-{}",
+            dtcloud_code_core::session_store::new_session_id()
+        );
+        dtcloud_code_core::session_store::append_message(
+            &sid,
+            &dtcloud_code_core::message::Message::user("待删除"),
+        )
+        .unwrap();
+
+        let app = build_app(make_state());
+        let resp = app
+            .oneshot({
+                let mut req = authed("DELETE", "/api/session", Body::empty());
+                req.headers_mut()
+                    .insert("x-session-id", sid.parse().unwrap());
+                req
+            })
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let json = body_json(resp.into_body()).await;
+        assert_eq!(json["deleted"], true);
+        assert!(
+            !dtcloud_code_core::session_store::session_exists(&sid).unwrap(),
+            "持久化会话必须已被删除"
+        );
+    }
+
+    /// DELETE /api/session 缺 header 同样 400。
+    #[tokio::test]
+    async fn delete_session_route_requires_session_header() {
+        let app = build_app(make_state());
+        let resp = app
+            .oneshot(authed("DELETE", "/api/session", Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    }
+
     #[tokio::test]
     async fn chat_empty_message_returns_error_json() {
         let app = build_app(make_state());

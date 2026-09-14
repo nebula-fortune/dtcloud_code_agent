@@ -14,6 +14,8 @@ interface Props {
   onNewSession: () => void;
   onInsertContext: (path: string) => void;
   onClose: () => void;
+  /** 当前会话被删除后的兑底（通常是新建会话）。 */
+  onCurrentSessionDeleted: () => void;
 }
 
 /** 侧栏容器：标题栏 + 会话列表/面板内容。sessions 面板走 SessionList，其余走 SidebarPanel dispatcher。 */
@@ -25,6 +27,7 @@ export function SidebarSection({
   onNewSession,
   onInsertContext,
   onClose,
+  onCurrentSessionDeleted,
 }: Props) {
   const { t } = useTranslation();
   const asideRef = useRef<HTMLElement | null>(null);
@@ -58,6 +61,7 @@ export function SidebarSection({
             onSelect={onSelectSession}
             onNewSession={onNewSession}
             refreshKey={sessionRefreshKey}
+            onCurrentSessionDeleted={onCurrentSessionDeleted}
           />
         ) : (
           <SidebarPanel

@@ -189,3 +189,12 @@ button {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* Windows 高对比（forced-colors）：恢复系统色板，聚焦环用系统 Highlight，
+   确保 token 色与 color-mix 描边在高对比模式下仍可辨。 */
+@media (forced-colors: active) {
+  *, *::before, *::after { border-color: CanvasText !important; }
+  *:focus-visible { outline: 2px solid Highlight !important; outline-offset: 1px !important; }
+  [aria-pressed="true"], [aria-selected="true"], [aria-current] { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; }
+  button:disabled, [disabled] { opacity: 1 !important; color: GrayText !important; }
+}

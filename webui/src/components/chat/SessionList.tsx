@@ -1,7 +1,11 @@
 import { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
-import { fetchSessions } from "../../lib/api";
+import { ConfirmDialog } from "@dtcloud/shared-ui/components/ConfirmDialog";
+import { useConfirm } from "@dtcloud/shared-ui/hooks/useConfirm";
+import { Icon } from "@dtcloud/shared-ui/components/Icons";
+import { useToast } from "@dtcloud/shared-ui/components/Toast";
+import { fetchSessions, deleteSession } from "../../lib/api";
 import type { SessionSummary } from "../../types";
 
 interface Props {
@@ -11,6 +15,8 @@ interface Props {
   /** Caller pushes a counter when a new session is created so the list
    *  refetches without us wiring events into the parent. */
   refreshKey?: number;
+  /** 当前会话被删除后的兜底：由父级新建/切换会话。 */
+  onCurrentSessionDeleted: () => void;
 }
 
 /**
@@ -26,11 +32,14 @@ interface Props {
  * `ChatPanel` (via the `key={sessionId}` in `App.tsx`) so the in-memory
  * useChat state resets cleanly to the new session's history.
  */
-export function SessionList({ currentSessionId, onSelect, onNewSession, refreshKey = 0 }: Props) {
+export function SessionList({ currentSessionId, onSelect, onNewSession, refreshKey = 0, onCurrentSessionDeleted }: Props) {
   const { t } = useTranslation();
+  const { toast } = useToast();
+  const { confirm, state: confirmState, handleResult } = useConfirm();
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const relativeTime = (value: string) => {
     if (!value) return t("sessions.justCreated");
     const timestamp = Date.parse(`${value.replace(" ", "T")}Z`);
@@ -74,6 +83,30 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
     };
   }, [reload, refreshKey]);
 
+  const handleDelete = useCallback(async (sessionId: string) => {
+    setDeletingId(sessionId);
+    try {
+      await deleteSession(sessionId);
+      // 删的是当前会话：让父级做兜底切换（通常是新建会话）
+      if (sessionId === currentSessionId) onCurrentSessionDeleted();
+      await reload();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t("sessions.deleteFailed"), "error");
+    } finally {
+      setDeletingId(null);
+    }
+  }, [currentSessionId, onCurrentSessionDeleted, reload, t, toast]);
+
+  const requestDelete = useCallback(async (sessionId: string, summary: string) => {
+    const ok = await confirm({
+      message: t("sessions.deleteConfirm"),
+      description: summary,
+      confirmText: t("sessions.deleteAction"),
+      danger: true,
+    });
+    if (ok) void handleDelete(sessionId);
+  }, [confirm, handleDelete, t]);
+
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center gap-2 px-3 py-2 border-b border-border">
@@ -100,15 +133,16 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
         )}
         {sessions.map((session) => {
           const isActive = session.id === currentSessionId;
+          const isDeleting = deletingId === session.id;
           return (
             // Tooltip 包裹 span 是 inline-flex，[&>span]:w-full 撑满行宽，
             // 保住 session-row 的整行点击/高亮区域。
-            <div key={session.id} className="[&>span]:w-full">
+            <div key={session.id} className="group/session relative [&>span]:w-full">
               <Tooltip content={t("sessions.recoveryTitle", { point: session.recoveryPoint || t("sessions.noUserMessage") })}>
                 <button
                   onClick={() => onSelect(session.id)}
                   aria-current={isActive ? "true" : undefined}
-                  className={`session-row ${
+                  className={`session-row ${isDeleting ? "opacity-50" : ""} ${
                     isActive
                       ? "bg-primary/20 text-content"
                       : "text-muted hover:bg-surface-2 hover:text-content"
@@ -131,10 +165,22 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
                   </span>
                 </button>
               </Tooltip>
+              <Tooltip content={t("sessions.deleteAction")} side="left">
+                <button
+                  type="button"
+                  onClick={() => void requestDelete(session.id, session.taskSummary || t("sessions.newSession"))}
+                  disabled={isDeleting}
+                  aria-label={t("sessions.deleteAction")}
+                  className="absolute right-2 top-1.5 z-10 hidden h-6 w-6 place-items-center rounded text-content-3 hover:bg-surface-3 hover:text-danger group-hover/session:grid"
+                >
+                  <Icon name="trash" size={13} />
+                </button>
+              </Tooltip>
             </div>
           );
         })}
       </div>
+      <ConfirmDialog state={confirmState} onResult={handleResult} />
     </div>
   );
 }
