@@ -481,8 +481,13 @@ pub struct Agent {
     /// None=本 turn 未采集（capability_log 未配置），不填入 sample。
     pub(crate) user_overrode_model: bool,
     /// 阶段 34：上一 turn 的 prompt（用于判断本 turn 是否 Retry——prompt 高度相似）。
-    /// `Agent::run_turn_core` 开头对比 last_prompt 判断 user_followup，结束后更新。
+    /// `run_turn_core` 开头对比 last_prompt 判断 user_followup，结束后更新。
     pub(crate) last_prompt: Option<String>,
+    /// MCP 按需披露目录。Some 时 MCP 工具不进 registry，改为目录折叠：
+    /// 请求装配追加 `enabled_schemas()`，dispatch 查找回落 `lookup()`。
+    /// None = MCP 工具全量注册进 registry（旧行为）。由装配层通过
+    /// `with_mcp_disclosure` 注入。
+    pub(crate) mcp_disclosure: Option<std::sync::Arc<crate::mcp_disclosure::McpDisclosure>>,
 }
 
 impl Agent {
@@ -532,6 +537,25 @@ impl Agent {
     ) -> Self {
         self.capability_log = Some(log);
         self
+    }
+
+    /// 注入 MCP 按需披露目录。Some 时 MCP 工具的 schema 不随 registry
+    /// 全量注入，而是模型经 `mcp_tools` search/enable 后由请求装配追加；
+    /// dispatch 对未启用的 MCP 工具返回引导错误。
+    pub fn with_mcp_disclosure(
+        mut self,
+        disclosure: std::sync::Arc<crate::mcp_disclosure::McpDisclosure>,
+    ) -> Self {
+        self.mcp_disclosure = Some(disclosure);
+        self
+    }
+
+    /// 读取 MCP 披露目录句柄（装配测试断言用）。
+    #[must_use]
+    pub fn mcp_disclosure_arc(
+        &self,
+    ) -> Option<std::sync::Arc<crate::mcp_disclosure::McpDisclosure>> {
+        self.mcp_disclosure.clone()
     }
 
     /// 阶段 28：读取 provider 的降级计数快照。

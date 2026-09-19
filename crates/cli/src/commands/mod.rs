@@ -146,6 +146,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
     let registry = setup.registry;
     let provider_entry = setup.provider_entry;
     let quota_log = setup.quota_log;
+    let mcp_disclosure = setup.mcp_disclosure;
 
     // Build agent config with session persistence and project instructions.
     let session_id = dtcloud_code_core::session_store::new_session_id();
@@ -203,6 +204,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             subagent_capability: true,
             webhooks: true,
             quota_log: Some(std::sync::Arc::clone(&quota_log)),
+            mcp_disclosure,
             ..AgentAssembly::new(&config)
         },
     );

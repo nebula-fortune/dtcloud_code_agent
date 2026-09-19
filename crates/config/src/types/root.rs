@@ -86,6 +86,10 @@ pub struct Config {
     #[serde(default)]
     pub mcp_servers: Vec<McpServerEntry>,
 
+    /// MCP 按需披露配置（`[mcp]` 段，见 [`McpConfig`]）。
+    #[serde(default)]
+    pub mcp: McpConfig,
+
     /// Hooks 配置段(对标参仓 AtomCode `hook/config_loader::HooksConfig` 軚量子集).
     /// 档A 軚量只接 `hooks` 列表;参仓另有 `webhooks`/`async_webhooks` 段(关联
     /// webhook/async_batcher 重型执行器)留档B 后续重型。

@@ -198,9 +198,22 @@ impl Agent {
     }
 
     fn tool_is_parallel_safe(&self, name: &str) -> bool {
-        self.tool_registry
+        if self
+            .tool_registry
             .get(name)
             .is_some_and(|tool| tool.parallel_safe())
+        {
+            return true;
+        }
+        // MCP 按需披露：已启用工具回落查目录。adapter 未 opt-in
+        // parallel_safe 时保持串行——远端副作用不可知，默认保守。
+        self.mcp_disclosure
+            .as_ref()
+            .and_then(|d| d.lookup(name))
+            .is_some_and(|lookup| match lookup {
+                crate::mcp_disclosure::McpLookup::Enabled(tool) => tool.parallel_safe(),
+                crate::mcp_disclosure::McpLookup::Undisclosed(_) => false,
+            })
     }
 
     pub(crate) async fn dispatch_tool_call(
@@ -504,10 +517,23 @@ impl Agent {
 
     /// Execute a single tool call.
     pub(crate) async fn execute_tool(&self, tc: &crate::message::ToolCall) -> Result<String> {
-        let tool = self
-            .tool_registry
-            .get(&tc.name)
-            .ok_or_else(|| CoreError::ToolNotFound(tc.name.clone()))?;
+        // Registry 优先；MCP 按需披露目录回落。目录中存在但未启用的工具
+        // 返回可执行的引导（先 mcp_tools enable），而非笼统 ToolNotFound
+        // ——模型通常是从用户消息里看到工具名直接幻觉调用的。
+        let tool: std::sync::Arc<dyn crate::tool::Tool> = match self.tool_registry.get(&tc.name) {
+            Some(tool) => std::sync::Arc::clone(tool),
+            None => match self
+                .mcp_disclosure
+                .as_ref()
+                .and_then(|d| d.lookup(&tc.name))
+            {
+                Some(crate::mcp_disclosure::McpLookup::Enabled(tool)) => tool,
+                Some(crate::mcp_disclosure::McpLookup::Undisclosed(_)) => {
+                    return Err(crate::mcp_disclosure::undisclosed_tool_error(&tc.name));
+                }
+                None => return Err(CoreError::ToolNotFound(tc.name.clone())),
+            },
+        };
 
         // Stale-rejection: if the registry version changed since the model
         // received its tool schemas, this call targets a tool set that may
@@ -680,11 +706,20 @@ impl Agent {
         call_id: &str,
     ) -> String {
         // Step 1: tool-specific projection (to_model_output).
-        let projected = self
-            .tool_registry
-            .get(tool_name)
-            .map(|t| t.to_model_output(args, raw_output))
-            .unwrap_or_else(|| raw_output.to_string());
+        // Registry 优先，MCP 披露目录中已启用的工具回落取同一投影。
+        let projected = match self.tool_registry.get(tool_name) {
+            Some(tool) => tool.to_model_output(args, raw_output),
+            None => match self
+                .mcp_disclosure
+                .as_ref()
+                .and_then(|d| d.lookup(tool_name))
+            {
+                Some(crate::mcp_disclosure::McpLookup::Enabled(tool)) => {
+                    tool.to_model_output(args, raw_output)
+                }
+                _ => raw_output.to_string(),
+            },
+        };
 
         // Step 2: managed-output threshold check.
         let threshold = self.output_config.retention_threshold_bytes;

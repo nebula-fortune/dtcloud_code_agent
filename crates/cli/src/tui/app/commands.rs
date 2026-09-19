@@ -434,6 +434,7 @@ impl TuiRuntime {
                 quota_log: Arc::clone(&self.quota_log),
                 capability_candidates: Vec::new(),
                 capability_log: None,
+                mcp_disclosure: None,
             });
             let manager = Arc::new(
                 dtcloud_code_core::session_manager::SessionManager::with_max_sessions(factory, 32),

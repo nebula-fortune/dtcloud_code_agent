@@ -508,6 +508,11 @@ fn merge_into(base: &mut Config, overlay: Config) {
     if !overlay.mcp_servers.is_empty() {
         base.mcp_servers = overlay.mcp_servers;
     }
+    // [mcp] 按需披露：overlay 显式配置（任一字段偏离默认）时整体覆盖，
+    // 与 skill_compat 的"偏离默认才覆盖"惯例一致。
+    if overlay.mcp != crate::types::McpConfig::default() {
+        base.mcp = overlay.mcp;
+    }
     // skill_compat: merge if overlay differs from defaults (all true).
     if !overlay.skill_compat.opencode
         || !overlay.skill_compat.claude

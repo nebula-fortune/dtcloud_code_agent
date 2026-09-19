@@ -196,6 +196,9 @@ pub struct AgentAssembly<'a> {
     pub capabilities: bool,
     /// 挂 git workflow（chat/TUI 入口）。
     pub git_workflow: bool,
+    /// MCP 按需披露目录（`[mcp].on_demand` 折叠生效时由 provider_setup 提供）。
+    /// None = MCP 工具全量注册的旧行为。
+    pub mcp_disclosure: Option<std::sync::Arc<dtcloud_code_core::mcp_disclosure::McpDisclosure>>,
 }
 
 impl<'a> AgentAssembly<'a> {
@@ -218,6 +221,7 @@ impl<'a> AgentAssembly<'a> {
             capability_log: None,
             capabilities: false,
             git_workflow: false,
+            mcp_disclosure: None,
         }
     }
 }
@@ -279,6 +283,10 @@ pub fn assemble_agent(
         agent = agent.with_git_workflow(std::sync::Arc::new(
             dtcloud_code_core::git_workflow::GitWorkflow::open(&cwd),
         ));
+    }
+    // MCP 按需披露目录：agent 侧的请求装配 / dispatch 回落都从它取数。
+    if let Some(disclosure) = assembly.mcp_disclosure {
+        agent = agent.with_mcp_disclosure(disclosure);
     }
     agent
 }

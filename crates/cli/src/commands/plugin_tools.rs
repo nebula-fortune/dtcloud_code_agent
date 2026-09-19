@@ -22,6 +22,9 @@ const MCP_STARTUP_CONCURRENCY: usize = 4;
 pub struct ConnectedTools {
     pub tools: Vec<Arc<dyn Tool>>,
     clients: Vec<Arc<McpClient>>,
+    /// 每个工具的来源 server 名（与 `tools` 等长同位）——构造 MCP 按需
+    /// 披露目录条目用（目录分组展示与引导错误都要原始 server 名）。
+    tool_servers: Vec<String>,
 }
 
 impl ConnectedTools {
@@ -29,7 +32,41 @@ impl ConnectedTools {
         Self {
             tools: Vec::new(),
             clients: Vec::new(),
+            tool_servers: Vec::new(),
         }
+    }
+
+    /// 把工具移出为按需披露目录（`tools` 清空；stdio 子进程等连接资源
+    /// 由目录条目持有的 adapter → `Arc<McpClient>` 继续保活）。
+    /// 工具表为空时返回 None——调用方据此保持全量注册路径不动。
+    pub fn take_disclosure(
+        &mut self,
+    ) -> Option<Arc<dtcloud_code_core::mcp_disclosure::McpDisclosure>> {
+        if self.tools.is_empty() {
+            return None;
+        }
+        let tools = std::mem::take(&mut self.tools);
+        let servers = std::mem::take(&mut self.tool_servers);
+        Some(dtcloud_code_core::mcp_disclosure::McpDisclosure::new(
+            tools
+                .into_iter()
+                .zip(servers)
+                .map(|(tool, server)| {
+                    dtcloud_code_core::mcp_disclosure::McpToolEntry::new(&server, tool)
+                })
+                .collect(),
+        ))
+    }
+}
+
+/// `[mcp]` 按需披露决策：auto（默认）仅在 MCP 工具总数超过
+/// `disclosure_threshold` 时折叠；always 有工具就折叠；off/非法取值保持
+/// 旧的全量注册行为（性能开关，回落不报错）。
+pub fn should_disclose(config: &Config, mcp_tool_count: usize) -> bool {
+    match config.mcp.on_demand_mode() {
+        "always" => mcp_tool_count > 0,
+        "off" => false,
+        _ => mcp_tool_count > config.mcp.disclosure_threshold,
     }
 }
 
@@ -68,6 +105,10 @@ pub async fn connect_inner(servers: Vec<McpServerEntry>) -> ConnectedTools {
                     client.name(),
                     tools.len()
                 );
+                let server_name = client.name().to_string();
+                connected
+                    .tool_servers
+                    .extend(std::iter::repeat_n(server_name.clone(), tools.len()));
                 connected.clients.push(client);
                 connected.tools.extend(tools);
             }
@@ -85,7 +126,18 @@ pub async fn connect_inner(servers: Vec<McpServerEntry>) -> ConnectedTools {
     // any signal. Surface the conflict here with a warning naming BOTH raw
     // server sections (the post-normalization name is the same for both,
     // so we need the originals to tell them apart in the warning).
-    connected.tools = dedupe_tools(connected.tools);
+    // Dedupe 走 (server, tool) 配对，保证 tool_servers 与 tools 同位——
+    // 按需披露目录条目需要原始 server 名。
+    let paired = dedupe_pairs(
+        connected
+            .tool_servers
+            .drain(..)
+            .zip(connected.tools.drain(..)),
+    );
+    for (server, tool) in paired {
+        connected.tool_servers.push(server);
+        connected.tools.push(tool);
+    }
 
     connected
 }
@@ -141,19 +193,20 @@ async fn connect_server(
     Ok((client, tools))
 }
 
-/// Deduplicate `McpToolAdapter` instances by their final namespaced name
-/// (after the same `spaces → underscores` normalization the adapter uses).
-/// First occurrence wins; subsequent collisions are logged with a warning
-/// naming both raw server names so the user can rename one side. Pure
-/// function over the tool list — no transport side effects.
-pub fn dedupe_tools(tools: Vec<Arc<dyn Tool>>) -> Vec<Arc<dyn Tool>> {
-    let mut seen: HashMap<String, (String, Arc<dyn Tool>)> = HashMap::new();
-    let mut out: Vec<Arc<dyn Tool>> = Vec::with_capacity(tools.len());
-    for tool in tools {
+/// `dedupe` 的配对版：`(原始 server 名, 工具)` 流按归一化后的完整名
+/// 去重，首个保留。connect 内部用它，保证 tool_servers 与 tools 同位过滤。
+/// 冲突时 warning 同时点名两侧原始 server 名（归一化后名字相同，必须靠
+/// 原始名区分），方便用户改名。
+fn dedupe_pairs<I>(pairs: I) -> Vec<(String, Arc<dyn Tool>)>
+where
+    I: IntoIterator<Item = (String, Arc<dyn Tool>)>,
+{
+    let mut seen: HashMap<String, String> = HashMap::new();
+    let mut out: Vec<(String, Arc<dyn Tool>)> = Vec::new();
+    for (raw_server, tool) in pairs {
         let normalized = normalize_tool_name(tool.name());
-        let raw_server = raw_server_name(tool.name()).to_string();
         match seen.get(&normalized) {
-            Some((prev_server, _)) => {
+            Some(prev_server) => {
                 tracing::warn!(
                     full_name = %tool.name(),
                     losing_server = %raw_server,
@@ -163,8 +216,8 @@ pub fn dedupe_tools(tools: Vec<Arc<dyn Tool>>) -> Vec<Arc<dyn Tool>> {
                 );
             }
             None => {
-                seen.insert(normalized, (raw_server, tool.clone()));
-                out.push(tool);
+                seen.insert(normalized, raw_server.clone());
+                out.push((raw_server, tool));
             }
         }
     }
@@ -177,16 +230,6 @@ pub fn dedupe_tools(tools: Vec<Arc<dyn Tool>>) -> Vec<Arc<dyn Tool>> {
 /// always points at the real cause.
 fn normalize_tool_name(full_name: &str) -> String {
     full_name.replace(' ', "_")
-}
-
-/// Pull the raw (pre-normalization) server segment out of an
-/// `mcp__<server>__<tool>` name. Used only for diagnostics — the key for
-/// dedup is the normalized form. Returns the segment unchanged (with spaces
-/// if any); consumers should not re-normalize.
-fn raw_server_name(full_name: &str) -> &str {
-    let stripped = full_name.strip_prefix("mcp__").unwrap_or(full_name);
-    let end = stripped.rfind("__").unwrap_or(stripped.len());
-    &stripped[..end]
 }
 
 /// Tool name segment after the last `__` separator.
@@ -318,20 +361,83 @@ mod tests {
         // silently overwrite the first inside `Registry::register`. The fix
         // applies the same normalization BEFORE deduping, so only one wins
         // and the user gets a warning identifying both source sections.
-        let tools = vec![
-            fake("mcp__foo bar__echo"),
-            fake("mcp__foo_bar__echo"),
-            fake("mcp__foo_bar__other"),
+        // (server 名用伪值——connect_inner 的真实来源是 client.name()，
+        // 这里只测归一化键。)
+        let pairs = vec![
+            ("foo bar".to_string(), fake("mcp__foo bar__echo")),
+            ("foo_bar".to_string(), fake("mcp__foo_bar__echo")),
+            ("foo_bar".to_string(), fake("mcp__foo_bar__other")),
         ];
 
-        let deduped = dedupe_tools(tools);
+        let deduped = dedupe_pairs(pairs);
 
-        let names: Vec<&str> = deduped.iter().map(|t| t.name()).collect();
+        let names: Vec<&str> = deduped.iter().map(|(_, t)| t.name()).collect();
         assert_eq!(
             names,
             vec!["mcp__foo bar__echo", "mcp__foo_bar__other"],
             "first collision wins; non-colliding entries survive"
         );
+        // server 同位保留（take_disclosure 目录分组的原始名来源）
+        assert_eq!(deduped[0].0, "foo bar");
+        assert_eq!(deduped[1].0, "foo_bar");
+    }
+
+    // ── MCP 按需披露决策与目录构造 ──
+
+    #[test]
+    fn should_disclose_respects_mode_and_threshold() {
+        let mut config = Config::default();
+        config.mcp.on_demand = "auto".to_string();
+        config.mcp.disclosure_threshold = 15;
+        assert!(!should_disclose(&config, 0), "no tools, nothing to fold");
+        assert!(!should_disclose(&config, 15), "at threshold stays inline");
+        assert!(should_disclose(&config, 16), "over threshold folds");
+
+        config.mcp.on_demand = "always".to_string();
+        assert!(should_disclose(&config, 1));
+        assert!(!should_disclose(&config, 0), "always still needs a tool");
+
+        config.mcp.on_demand = "off".to_string();
+        assert!(!should_disclose(&config, 100));
+
+        // 非法取值回落 auto 语义
+        config.mcp.on_demand = "bogus".to_string();
+        assert!(!should_disclose(&config, 3));
+        assert!(should_disclose(&config, 16));
+    }
+
+    #[test]
+    fn take_disclosure_pairs_tools_with_servers() {
+        use dtcloud_code_core::mcp_disclosure::McpLookup;
+
+        let mut connected = ConnectedTools::new();
+        connected.tools.push(fake("mcp__foo__echo"));
+        connected.tools.push(fake("mcp__bar__ping"));
+        connected.tool_servers.push("foo".to_string());
+        connected.tool_servers.push("bar".to_string());
+
+        let disclosure = connected
+            .take_disclosure()
+            .expect("non-empty tool list must yield a catalog");
+        assert_eq!(disclosure.len(), 2);
+        assert!(connected.tools.is_empty(), "tools drained into the catalog");
+
+        disclosure.enable(&["mcp__foo__echo".to_string()]);
+        assert!(matches!(
+            disclosure.lookup("mcp__foo__echo"),
+            Some(McpLookup::Enabled(_))
+        ));
+        // 未启用条目回落 Undisclosed 而不是 None
+        assert!(matches!(
+            disclosure.lookup("mcp__bar__ping"),
+            Some(McpLookup::Undisclosed(_))
+        ));
+    }
+
+    #[test]
+    fn take_disclosure_empty_returns_none() {
+        let mut connected = ConnectedTools::new();
+        assert!(connected.take_disclosure().is_none());
     }
 
     #[test]
@@ -341,7 +447,6 @@ mod tests {
         // on real collisions but the actual overwrite will still happen.
         let raw = "mcp__foo bar__echo";
         assert_eq!(normalize_tool_name(raw), "mcp__foo_bar__echo");
-        assert_eq!(raw_server_name(raw), "foo bar");
         assert_eq!(raw_tool_name(raw), "echo");
     }
 

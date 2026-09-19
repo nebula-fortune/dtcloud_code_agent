@@ -66,6 +66,7 @@ mod tests {
             quota_log,
             capability_candidates: Vec::new(),
             capability_log: None,
+            mcp_disclosure: None,
         });
         let manager = Arc::new(SessionManager::with_max_sessions(factory, 32));
         AppState {
