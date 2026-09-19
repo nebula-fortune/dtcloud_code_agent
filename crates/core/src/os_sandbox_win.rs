@@ -44,13 +44,13 @@ use windows_sys::Win32::System::Threading::{
     WaitForSingleObject, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW,
 };
 
-type RawHandle = *mut core::ffi::c_void;
+pub(crate) type RawHandle = *mut core::ffi::c_void;
 
 /// 自有句柄：Drop 关闭。裸指针本身非 Send——跨线程移动经 [`SendHandle`]。
-struct OwnedHandle(RawHandle);
+pub(crate) struct OwnedHandle(pub(crate) RawHandle);
 
 impl OwnedHandle {
-    fn raw(&self) -> RawHandle {
+    pub(crate) fn raw(&self) -> RawHandle {
         self.0
     }
     fn is_invalid(&self) -> bool {

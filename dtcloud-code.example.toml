@@ -78,10 +78,9 @@ os               = "off"        # OS-level sandbox for bash child processes.
                                # Windows (phase 2): restricted token (privileges stripped) +
                                # Low integrity label — existing files are write-protected
                                # system-wide ("No Write Up"); writable roots are labeled Low.
-                               # KNOWN LIMIT: Git Bash's msys runtime cannot start under Low IL
-                               # (global named-objects creation denied), so the bash tool
-                               # reports a clear error and you should keep os = "off" on
-                               # Windows until msys-named-object allowance lands.
+                               # Git Bash compat: the msys-* named-object subtree under
+                               # \BaseNamedObjects is auto-relaxed (labeled Low) before
+                               # sandboxed bash runs, so Git Bash works out of the box.
                                #   "off"             - no OS enforcement (default; in-process
                                #                       path ACL above still applies)
                                #   "read_only"       - children cannot write anywhere

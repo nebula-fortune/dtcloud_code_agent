@@ -108,7 +108,7 @@ dtcode 在 2026-08-02 那轮修复里做了两层隔离：
 
 同一轮还加了跨平台的 **rm 兜底**：`[sandbox].trash_rm = true`（默认开）把"整条命令就是一个 rm 调用"的场景改写为移入系统回收站/废纸篓，删错了可以从系统的回收站里找回来；复合命令（带 `&&`、管道这些）不强行拆分，落回原有权限流程。
 
-设计取舍也说清楚：默认 `os = "off"`。不是不敢开，是 cargo、pip 这些工具链要写 `~/.cargo`、`~/.cache`，直接全盘 workspace_write 会误伤——想要 stricter 的用户把目录加进 `allow_write` 再开。Windows 二期（restricted token + Low 完整性标签）已落地机制层：去特权令牌 + 子进程降 Low IL，既有文件全盘受"No Write Up"保护、授权根递归打 Low 标签开放——但 Git Bash 的 msys 运行时要在全局命名对象目录建对象，Low IL 下起不来，因此 Windows 上 bash 工具目前以明确报错守卫（指引保持 `os = "off"`），msys 命名对象放行是下一个迭代。网络出口隔离（本地代理 + 域名白名单）排在三期。
+设计取舍也说清楚：默认 `os = "off"`。不是不敢开，是 cargo、pip 这些工具链要写 `~/.cargo`、`~/.cache`，直接全盘 workspace_write 会误伤——想要 stricter 的用户把目录加进 `allow_write` 再开。Windows 二期（restricted token + Low 完整性标签）已落地机制层：去特权令牌 + 子进程降 Low IL，既有文件全盘受"No Write Up"保护、授权根递归打 Low 标签开放——Git Bash 兼容性曾是最硬的骨头：msys 运行时要在全局命名对象目录建对象，Low IL 下直接 fatal——解法是放行层（枚举 `\BaseNamedObjects\msys-*` 子树，对目录走"owner 隐式 WRITE_DAC → 补授标签权 → 重开打标"的改写路径，子对象直接打 Low 标签），只放行 msys 子树、绝不动根目录。至此 Windows 上 `os = "workspace_write"` 可用：受限 bash 能跑、能改工作区、动不了工作区外的既有文件和 `.git`。网络出口隔离（本地代理 + 域名白名单）排在三期。
 
 ## 工程态度：安全不是可选项，是默认项
 

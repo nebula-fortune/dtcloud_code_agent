@@ -20,7 +20,8 @@ fn read_only_policy() -> OsSandboxPolicy {
 }
 
 #[tokio::test]
-async fn windows_sandbox_bash_reports_msys_limitation_clearly() {
+async fn windows_sandboxed_bash_runs_after_msys_relaxation() {
+    // msys 命名对象放行后，受限 bash 应真正可用：能执行、能收集输出
     let tools = dtcloud_code_tool_builtin::all_builtins_with_sandbox(
         None,
         true,
@@ -28,19 +29,14 @@ async fn windows_sandbox_bash_reports_msys_limitation_clearly() {
         false,
     );
     let bash = tools.iter().find(|t| t.name() == "Bash").unwrap();
-    let err = bash
-        .execute(serde_json::json!({ "command": "echo hi" }))
+    let out = bash
+        .execute(serde_json::json!({ "command": "echo msys-relaxed-alive" }))
         .await
-        .expect_err("msys-incompatible environment must surface an error");
-    let msg = err.to_string();
-    assert!(
-        msg.contains("msys") && msg.contains("[sandbox].os"),
-        "error should explain the limitation and the escape hatch: {msg}"
-    );
+        .expect("sandboxed bash must work after msys relaxation");
+    assert!(out.contains("msys-relaxed-alive"), "out: {out}");
 }
 
 #[tokio::test]
-#[ignore = "msys 命名对象放行支持落地后启用：断言受限 bash 可执行且收集输出"]
 async fn sandboxed_bash_still_executes_and_collects_output() {
     let tools = dtcloud_code_tool_builtin::all_builtins_with_sandbox(
         None,
@@ -57,7 +53,6 @@ async fn sandboxed_bash_still_executes_and_collects_output() {
 }
 
 #[tokio::test]
-#[ignore = "同上：read_only 下 bash 追加既有 Medium 文件必须被拒"]
 async fn read_only_bash_cannot_append_to_existing_medium_file() {
     let fresh = tempfile::tempdir().unwrap();
     let medium = fresh.path().join("existing.txt");
@@ -77,4 +72,59 @@ async fn read_only_bash_cannot_append_to_existing_medium_file() {
         .unwrap();
     assert!(out.contains("[exit code:"), "append must be denied: {out}");
     assert_eq!(std::fs::read_to_string(&medium).unwrap(), "keep\n");
+}
+
+#[tokio::test]
+async fn workspace_write_sandboxed_bash_modifies_labeled_workspace_only() {
+    let ws = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(ws.path().join("src")).unwrap();
+    std::fs::write(ws.path().join("src/a.txt"), "old\n").unwrap();
+    std::fs::create_dir_all(ws.path().join(".git")).unwrap();
+    std::fs::write(ws.path().join(".git/config"), "gitcfg\n").unwrap();
+
+    let policy = OsSandboxPolicy {
+        mode: OsSandboxMode::WorkspaceWrite,
+        workspace_root: ws.path().to_path_buf(),
+        extra_writable: vec![],
+    };
+    let tools = dtcloud_code_tool_builtin::all_builtins_with_sandbox(
+        None,
+        true,
+        Some(Arc::new(policy)),
+        false,
+    );
+    let bash = tools.iter().find(|t| t.name() == "Bash").unwrap();
+
+    // 标注根内：改既有 + 新建都行（真 bash）
+    let out = bash
+        .execute(serde_json::json!({
+            "command": format!(
+                "echo new >> '{}/src/a.txt' && echo made > '{}/src/b.txt'",
+                ws.path().display(),
+                ws.path().display()
+            )
+        }))
+        .await
+        .unwrap();
+    assert!(
+        !out.contains("[exit code:"),
+        "labeled writes must succeed: {out}"
+    );
+    assert!(ws.path().join("src/b.txt").exists());
+
+    // .git（保护基名，未打标）：追加既有文件必须被拒
+    let out = bash
+        .execute(serde_json::json!({
+            "command": format!("echo bad >> '{}/.git/config'", ws.path().display())
+        }))
+        .await
+        .unwrap();
+    assert!(
+        out.contains("[exit code:"),
+        ".git write must be denied: {out}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(".git/config")).unwrap(),
+        "gitcfg\n"
+    );
 }

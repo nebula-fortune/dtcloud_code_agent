@@ -317,13 +317,18 @@ fn windows_env_pairs(safe_env: bool) -> Vec<(String, String)> {
 }
 
 /// Windows 受限模式下 Git Bash 可用性探测（OnceLock 缓存）：
-/// 以受限 token 跑 `bash -c exit`，msys 命名对象被拒会 fatal（非零退出 +
-/// NtCreateDirectoryObject 字样）。探测本身 ~百毫秒，只跑一次。
+/// 先放行 msys 命名对象（Low 标签），再以受限 token 跑 `bash -c exit`——
+/// 放行失败或 bash 仍 fatal（异常环境）时返回 false，工具给出明确指引。
 #[cfg(windows)]
 fn windows_bash_sandbox_usable() -> bool {
     use std::sync::OnceLock;
     static USABLE: OnceLock<bool> = OnceLock::new();
     *USABLE.get_or_init(|| {
+        // 先放行 msys 命名对象（BaseNamedObjects\msys-* 子树打 Low 标签），
+        // 再探测受限 bash 真实可用性
+        if !dtcloud_code_core::os_sandbox_msys::ensure_msys_relaxed() {
+            return false;
+        }
         let policy = dtcloud_code_core::os_sandbox::OsSandboxPolicy {
             mode: dtcloud_code_core::os_sandbox::OsSandboxMode::ReadOnly,
             workspace_root: std::env::current_dir().unwrap_or_default(),
@@ -483,10 +488,9 @@ impl Tool for Bash {
 
         // Windows OS 沙箱（restricted token + Low IL）：无 pre_exec 挂点，
         // 整个 spawn 走 os_sandbox_win 的 CreateProcessAsUserW 封装。
-        // 已知限制（v1）：Git Bash 的 msys 运行时需要在全局命名对象目录
-        // （\BaseNamedObjects\msys-*）创建目录对象，Low IL 进程无权 → bash
-        // 启动即 fatal。spawn 前探测（进程内缓存）并给出明确指引，避免
-        // "开了沙箱 bash 全挂"的静默劣化；msys 命名对象放行是下一迭代。
+        // Git Bash 兼容：msys 运行时依赖 \BaseNamedObjects\msys-* 命名对象，
+        // 守卫内先放行该子树（打 Low 标签）再探测受限 bash 真实可用性；
+        // 放行失败/异常环境仍给出明确指引，避免静默劣化。
         #[cfg(windows)]
         if let Some(policy) = &self.os_sandbox {
             use std::os::windows::process::ExitStatusExt;

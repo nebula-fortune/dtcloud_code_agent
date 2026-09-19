@@ -43,6 +43,8 @@ pub mod model_routing;
 pub mod network;
 pub mod os_sandbox;
 #[cfg(windows)]
+pub mod os_sandbox_msys;
+#[cfg(windows)]
 pub mod os_sandbox_win;
 pub mod plan;
 pub mod plugin_install;
