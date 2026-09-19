@@ -532,7 +532,8 @@ mod tests {
                 );
                 req.headers_mut()
                     .insert("content-type", "application/json".parse().unwrap());
-                req.headers_mut().insert("x-session-id", sid.parse().unwrap());
+                req.headers_mut()
+                    .insert("x-session-id", sid.parse().unwrap());
                 req
             })
             .await
@@ -546,14 +547,11 @@ mod tests {
         let resp = app
             .clone()
             .oneshot({
-                let mut req = authed(
-                    "POST",
-                    "/api/session",
-                    Body::from(r#"{"title":"   "}"#),
-                );
+                let mut req = authed("POST", "/api/session", Body::from(r#"{"title":"   "}"#));
                 req.headers_mut()
                     .insert("content-type", "application/json".parse().unwrap());
-                req.headers_mut().insert("x-session-id", sid.parse().unwrap());
+                req.headers_mut()
+                    .insert("x-session-id", sid.parse().unwrap());
                 req
             })
             .await
@@ -563,11 +561,7 @@ mod tests {
         // 未知会话 404
         let resp = app
             .oneshot({
-                let mut req = authed(
-                    "POST",
-                    "/api/session",
-                    Body::from(r#"{"title":"x"}"#),
-                );
+                let mut req = authed("POST", "/api/session", Body::from(r#"{"title":"x"}"#));
                 req.headers_mut()
                     .insert("content-type", "application/json".parse().unwrap());
                 req.headers_mut()

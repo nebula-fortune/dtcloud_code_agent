@@ -145,7 +145,25 @@ pub async fn setup_provider_and_registry(
     // to the Bash tool instance so its commands route over SSH. Other tools
     // still operate locally (the intentional档A scope).
     let mut registry = dtcloud_code_core::tool::Registry::new();
-    for tool in dtcloud_code_tool_builtin::all_builtins(remote, config.permissions.bash_safe_env) {
+    // OS 沙箱（`[sandbox].os`，一期 Linux）：非法取值 fail-closed 回落关闭并
+    // 记 warning；非 Linux 平台 from_config 恒返回 None。
+    if !config.sandbox.os.trim().is_empty()
+        && dtcloud_code_core::os_sandbox::OsSandboxMode::parse(&config.sandbox.os).is_none()
+    {
+        tracing::warn!(
+            value = %config.sandbox.os,
+            "[sandbox].os 取值非法，OS 沙箱已回落关闭（可选：off/read_only/workspace_write）"
+        );
+    }
+    let os_sandbox_policy =
+        dtcloud_code_core::os_sandbox::OsSandboxPolicy::from_config(&config.sandbox)
+            .map(std::sync::Arc::new);
+    for tool in dtcloud_code_tool_builtin::all_builtins_with_sandbox(
+        remote,
+        config.permissions.bash_safe_env,
+        os_sandbox_policy,
+        config.sandbox.trash_rm,
+    ) {
         registry.register(tool);
     }
     for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
