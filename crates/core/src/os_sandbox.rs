@@ -66,7 +66,7 @@ impl OsSandboxPolicy {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = config;
-            return None;
+            None
         }
         #[cfg(target_os = "linux")]
         {
