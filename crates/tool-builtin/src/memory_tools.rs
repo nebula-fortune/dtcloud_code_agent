@@ -171,23 +171,20 @@ impl Tool for Forget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    /// Global mutex serializing memory tests so HOME override + memory.db
-    /// mutations don't race across parallel test threads.
-    static HOME_LOCK: Mutex<()> = Mutex::new(());
 
     /// RAII helper: snapshot $HOME, swap to a unique temp dir for the duration
-    /// of the test, and restore on drop.
+    /// of the test, and restore on drop. 锁用 crate 级 `TEST_HOME_LOCK`：
+    /// read_file 的 artifact 用例也依赖 HOME 推导数据目录，必须与本模块
+    /// 的 HOME 覆写互斥（详见 lib.rs 上该锁的注释）。
     struct ScopedHome {
         prev: Option<String>,
-        _guard: std::sync::MutexGuard<'static, ()>,
+        _guard: tokio::sync::MutexGuard<'static, ()>,
         path: std::path::PathBuf,
     }
 
     impl ScopedHome {
-        fn new(label: &str) -> Self {
-            let guard = HOME_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        async fn new(label: &str) -> Self {
+            let guard = crate::TEST_HOME_LOCK.lock().await;
             let mut p = std::env::temp_dir();
             p.push(format!(
                 "dtcloud-mem-{}-{}-{}-{}",
@@ -234,7 +231,7 @@ mod tests {
 
     #[tokio::test]
     async fn remember_then_recall_round_trip() {
-        let _h = ScopedHome::new("round");
+        let _h = ScopedHome::new("round").await;
         Remember
             .execute(serde_json::json!({
                 "key": "fav_color",
@@ -251,7 +248,7 @@ mod tests {
 
     #[tokio::test]
     async fn recall_missing_key_returns_message() {
-        let _h = ScopedHome::new("missing");
+        let _h = ScopedHome::new("missing").await;
         let got = Recall
             .execute(serde_json::json!({ "key": "definitely-absent-zzz" }))
             .await
@@ -261,7 +258,7 @@ mod tests {
 
     #[tokio::test]
     async fn forget_existing_key_succeeds() {
-        let _h = ScopedHome::new("forget");
+        let _h = ScopedHome::new("forget").await;
         Remember
             .execute(serde_json::json!({ "key": "tmp", "value": "v" }))
             .await
@@ -275,7 +272,7 @@ mod tests {
 
     #[tokio::test]
     async fn forget_missing_key_is_graceful() {
-        let _h = ScopedHome::new("forget-miss");
+        let _h = ScopedHome::new("forget-miss").await;
         let out = Forget
             .execute(serde_json::json!({ "key": "no-such-key-zzz" }))
             .await

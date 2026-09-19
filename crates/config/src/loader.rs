@@ -760,6 +760,10 @@ api_key_env = "TEST_KEY"
 "#,
         )
         .unwrap();
+        // 隔离真实用户配置层：load() 会合并 ~/.dtcloud-code/config.toml，
+        // 开发机上有 provider 时 providers.len() 断言会被污染（3 != 2）。
+        let _guard =
+            UserConfigPathGuard::redirect_to(unique_tmp_dir("read-proj-user").join("config.toml"));
         let cfg = load(Some(&path), None).unwrap();
         assert_eq!(cfg.default_model, "test-model");
         // 用户 provider 原样保留，免费通道追加在末尾（注入不劫持已有配置）。
@@ -786,6 +790,9 @@ model = "m1"
 "#,
         )
         .unwrap();
+        // 同 load_reads_project_config：隔离真实用户配置层。
+        let _guard =
+            UserConfigPathGuard::redirect_to(unique_tmp_dir("override-user").join("config.toml"));
         let cfg = load(Some(&path), Some("flag-model")).unwrap();
         assert_eq!(cfg.default_model, "flag-model");
     }

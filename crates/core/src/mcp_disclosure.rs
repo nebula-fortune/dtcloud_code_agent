@@ -700,7 +700,11 @@ mod tests {
         let long_desc = "x".repeat(300);
         let line = render_entry("mcp__srv__tool", &long_desc, false);
         // 名字 + 归一空格 + 100 字符 + 省略号，绝无 300 字符原文。
-        assert!(line.chars().count() < 130, "got {} chars", line.chars().count());
+        assert!(
+            line.chars().count() < 130,
+            "got {} chars",
+            line.chars().count()
+        );
         assert!(line.ends_with('…'), "must mark truncation, got: {line}");
         // 短描述不截断、不加省略号
         let short = render_entry("mcp__srv__tool", "short desc", false);

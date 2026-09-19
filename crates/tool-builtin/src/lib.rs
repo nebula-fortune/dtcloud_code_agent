@@ -60,6 +60,14 @@ pub fn all_builtins(remote: Option<Arc<RemoteTarget>>, safe_env: bool) -> Vec<Ar
     all_builtins_with_sandbox(remote, safe_env, None, false)
 }
 
+/// 测试专用：串行化所有改写 `$HOME` 的用例（memory_tools 的 ScopedHome）
+/// 与依赖 HOME 推导数据目录的用例（read_file 的 artifact 目录）。并行时
+/// 前者把 HOME 指到一个临时「文件」，后者对 `…/.dtcloud-code/outputs`
+/// 做 create_dir_all 即 ENOTDIR（全量门禁下偶发复现）。tokio Mutex：
+/// 持锁跨 `.await` 的用例会触发 clippy await_holding_lock（std 版）。
+#[cfg(test)]
+pub(crate) static TEST_HOME_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// 完整入口：在 `all_builtins` 基础上注入 OS 沙箱策略（`[sandbox].os`，
 /// None = 关闭）与 rm→回收站改写开关（`[sandbox].trash_rm`）。
 #[must_use]
