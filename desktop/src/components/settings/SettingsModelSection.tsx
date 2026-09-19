@@ -58,6 +58,8 @@ export function SettingsModelSection() {
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
   const [showKey, setShowKey] = useState(false);
+  // 配置加载失败时表单没有可信初值可编辑，宁可整段换成错误态 + 重试。
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     loadModelConfig();
@@ -73,12 +75,14 @@ export function SettingsModelSection() {
       const config = normalizeModelConfig(await tauriGetModelConfig());
       setModelConfig(config);
       loadedRef.current = config;
+      setLoadError(null);
       if (config.providers.length > 0) {
         const idx = config.providers.findIndex((p) => p.name === config.defaultModel);
         setSelectedProviderIdx(idx >= 0 ? idx : 0);
       }
     } catch (e) {
       console.warn("[SettingsModelSection] load config failed", e);
+      setLoadError(formatError(e, t("error.loadFailed")));
     }
   };
 
@@ -213,6 +217,22 @@ export function SettingsModelSection() {
 
   const isActiveProvider = (p: ProviderConfig) => modelConfig.activeModel === `${p.name}/${p.model}`;
   const isDefaultProvider = (p: ProviderConfig) => modelConfig.defaultModel === p.name;
+
+  if (loadError) {
+    return (
+      <div className="flex flex-col items-center gap-3 py-12 text-center">
+        <p className="text-sm text-danger">{t("settings.modelLoadFailed")}</p>
+        <p className="max-w-md break-all text-xs text-muted">{loadError}</p>
+        <button
+          type="button"
+          onClick={() => void loadModelConfig()}
+          className="rounded border border-border bg-surface-2 px-3 py-1.5 text-xs text-content-2 transition-colors hover:border-primary hover:text-primary"
+        >
+          {t("settings.modelLoadRetry")}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-5">

@@ -52,7 +52,7 @@ export function formatShortcut(keys: string): string {
       const token = part.trim().toLowerCase();
       if (IS_APPLE) {
         if (token === "mod") return "⌘";
-        if (token === "shift") return "⇊";
+        if (token === "shift") return "⇧";
         if (token === "alt") return "⌥";
       } else {
         if (token === "mod") return "Ctrl";

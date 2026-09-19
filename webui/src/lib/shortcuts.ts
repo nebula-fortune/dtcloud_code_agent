@@ -14,10 +14,12 @@ export type AppShortcutId =
  */
 export const APP_SHORTCUTS: ReadonlyArray<ShortcutDefinition & { id: AppShortcutId }> = [
   { id: "toggleSidebar", keys: "mod+b", labelKey: "commands.toggleSidebar" },
-  { id: "newSession", keys: "mod+n", labelKey: "commands.newSession" },
+  // Ctrl+N / Ctrl+T 是浏览器保留键（新窗口/新标签页），页面 keydown 收不到
+  // 事件——必须加 Alt 才真正可拦截（desktop 是 Tauri webview，无此限制）。
+  { id: "newSession", keys: "mod+alt+n", labelKey: "commands.newSession" },
   { id: "togglePalette", keys: "mod+p", labelKey: "commands.title" },
   { id: "openPalette", keys: "mod+k", labelKey: "commands.title" },
-  { id: "toggleTheme", keys: "mod+t", labelKey: "commands.toggleTheme" },
+  { id: "toggleTheme", keys: "mod+alt+t", labelKey: "commands.toggleTheme" },
   { id: "escape", keys: "escape", labelKey: "shortcuts.closeOrCollapse" },
 ];
 

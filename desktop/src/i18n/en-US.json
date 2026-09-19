@@ -131,6 +131,8 @@
     "wordWrap": "Word wrap",
     "minimap": "Minimap",
     "aiModel": "AI Model",
+    "modelLoadFailed": "Could not load model configuration",
+    "modelLoadRetry": "Retry",
     "addProvider": "Add {{name}}",
     "addCustom": "+Custom",
     "addProviderButton": "+ Add",

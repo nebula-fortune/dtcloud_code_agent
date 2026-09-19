@@ -39,6 +39,9 @@ export function ToolsPanel() {
       <div className="p-3">
         {loading && <p className="text-xs text-content-4">{t("sidebarPanel.loading")}</p>}
         {error && <p className="text-xs text-danger">{t("sidebarPanel.loadFailed")}<button className="ml-1 underline" onClick={load}>{t("sidebarPanel.retry")}</button></p>}
+        {!loading && !error && tools.length === 0 && (
+          <p className="text-xs text-content-4">{t("sidebarPanel.noTools")}</p>
+        )}
         <div className="space-y-0.5">
           {tools.map((tool) => (
             <div key={tool} className="text-xs font-mono text-content-3 py-0.5">{tool}</div>

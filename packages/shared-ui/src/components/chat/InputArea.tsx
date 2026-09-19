@@ -427,7 +427,8 @@ export function InputArea({
           ref={fileInputRef}
           type="file"
           accept="image/png,image/jpeg,image/gif,image/webp"
-          aria-label={t("chat.input.addImage")}
+          // 读屏入口是旁边的可见按钮；隐藏 input 不再暴露同名 label（避免读两遍）。
+          aria-hidden="true"
           className="sr-only"
           tabIndex={-1}
           onChange={(event) => {

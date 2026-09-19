@@ -30,7 +30,8 @@ test("supports command navigation, queued requests, and persistent themes", asyn
   await input.press("Enter");
   await expect(page.getByText("已排队 1 条", { exact: false })).toBeVisible();
 
-  await page.keyboard.press("Control+t");
+  // 主题切换是 mod+alt+t：裸 Ctrl+T 是浏览器保留键，页面拦不到（批次7 改）。
+  await page.keyboard.press("Control+Alt+t");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
@@ -58,7 +59,8 @@ test("switches and persists the interface language", async ({ page }) => {
 test("has no detectable WCAG A or AA violations", async ({ page }) => {
   for (const theme of ["dark", "light"] as const) {
     if (theme === "light") {
-      await page.keyboard.press("Control+t");
+      // 主题切换是 mod+alt+t：裸 Ctrl+T 是浏览器保留键（批次7 改）。
+      await page.keyboard.press("Control+Alt+t");
       await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
       // 主题切换带 transition-colors：不等过渡结束，axe 会在动画中途
       // 采样到过渡色（对比度误报，慢机器上偶发）。等一拍让颜色落定。
@@ -149,7 +151,8 @@ test("matches the dark and light workspace baselines", async ({ page }) => {
     maxDiffPixelRatio: 0.01,
   });
 
-  await page.keyboard.press("Control+t");
+  // 主题切换是 mod+alt+t：裸 Ctrl+T 是浏览器保留键（批次7 改）。
+  await page.keyboard.press("Control+Alt+t");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(page).toHaveScreenshot("webui-workspace-light.png", {
     animations: "disabled",

@@ -158,6 +158,13 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
             {error ? <><span className="text-danger">{error}</span><button className="ml-2 text-content-2 underline" onClick={reload}>{t("sidebarPanel.retry")}</button></> : t("sessions.empty")}
           </div>
         )}
+        {/* 已有数据后轮询失败：不打断列表，仅顶部一条轻量过期提示。 */}
+        {error && sessions.length > 0 && (
+          <div className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-xs text-content-3">
+            <span className="min-w-0 flex-1 truncate">{t("sessions.stale")}</span>
+            <button className="shrink-0 text-content-2 underline" onClick={reload}>{t("sidebarPanel.retry")}</button>
+          </div>
+        )}
         {sessions.map((session) => {
           const isActive = session.id === currentSessionId;
           const isDeleting = deletingId === session.id;
@@ -218,7 +225,9 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
                   </span>
                 </button>
               </Tooltip>
-              <div className="absolute right-2 top-1.5 z-10 hidden gap-0.5 group-hover/session:flex">
+              {/* opacity（而非 hidden）保证按钮始终可聚焦：display:none 会让
+                  Tab 永远跳过这里；focus-within 让键盘聚焦行内按钮时自显。 */}
+              <div className="absolute right-2 top-1.5 z-10 flex gap-0.5 opacity-0 transition-opacity group-hover/session:opacity-100 group-focus-within/session:opacity-100 [@media(hover:none)]:opacity-100">
                 <Tooltip content={t("sessions.renameAction")} side="left">
                   <button
                     type="button"

@@ -381,7 +381,8 @@ pub async fn require_session_or_bootstrap(
     }
     (
         StatusCode::UNAUTHORIZED,
-        "Unauthorized — present a valid session cookie or bootstrap ?token=",
+        [(header::CONTENT_TYPE, "text/html")],
+        AUTH_REQUIRED_HTML,
     )
         .into_response()
 }
@@ -420,8 +421,8 @@ pub async fn webui_root(
     // No valid token — 401.
     (
         StatusCode::UNAUTHORIZED,
-        "Unauthorized — pass ?token=<bootstrap> on first hit, then use the \
-         session cookie",
+        [(header::CONTENT_TYPE, "text/html")],
+        AUTH_REQUIRED_HTML,
     )
         .into_response()
 }
@@ -434,7 +435,12 @@ pub async fn webui_root(
 /// middleware above; this fallback is left for completeness.
 pub async fn webui_assets(headers: HeaderMap, uri: Uri) -> Response {
     if extract_session(&headers).is_none() {
-        return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            [(header::CONTENT_TYPE, "text/html")],
+            AUTH_REQUIRED_HTML,
+        )
+            .into_response();
     }
     serve_html_or_assets(uri.path()).await
 }
@@ -463,6 +469,36 @@ const SPA_MISSING_HTML: &str = r#"<!DOCTYPE html>
 <body>
 <h1>WebUI 未构建</h1>
 <p>WebUI 前端 SPA 未嵌入二进制。请在 <code>webui/</code> 目录运行 <code>npm run build</code> 后重新编译 CLI。</p>
+</body>
+</html>"#;
+
+/// 资产路由 401 的静态提示页（SPA 无法自救：连 index.html 都拿不到，
+/// 只能由服务端把"怎么办"说清楚）。与 SPA_MISSING_HTML 同一安全口径：
+/// 纯静态、无脚本、无内联事件，不受 CSP 影响。
+const AUTH_REQUIRED_HTML: &str = r#"<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>需要重新认证</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #0e1116; color: #d7dce3;
+         display: flex; min-height: 100vh; margin: 0; align-items: center;
+         justify-content: center; }
+  main { max-width: 34rem; padding: 2rem; }
+  h1 { font-size: 1.25rem; margin: 0 0 .75rem; }
+  p, li { font-size: .9rem; line-height: 1.7; color: #aab3bf; }
+  code { background: #1c222b; padding: .1rem .35rem; border-radius: 4px; color: #d7dce3; }
+</style>
+</head>
+<body>
+<main>
+<h1>访问链接已失效</h1>
+<p>这个页面的认证已过期（服务重启过，或一次性链接已被使用）。</p>
+<p>请在运行 DTCode 的终端重新执行下面的命令，用新打印的链接打开：</p>
+<p><code>dtcode webui</code></p>
+<p>如果你是从别处粘贴的这个地址，请向启动服务的人索取最新链接。</p>
+</main>
 </body>
 </html>"#;
 

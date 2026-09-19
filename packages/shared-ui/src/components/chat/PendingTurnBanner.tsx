@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { PendingTurnInfo } from "../../types/chat";
 import { Icon } from "../Icons";
+import { useToast } from "../Toast";
 
 /**
  * 未完成 turn 的恢复提示条：会话载入时若检测到 pending 标记（进程
@@ -15,6 +16,7 @@ export function PendingTurnBanner({
   onResume: () => Promise<void>;
 }) {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const [resuming, setResuming] = useState(false);
 
   const handleResume = async () => {
@@ -22,6 +24,9 @@ export function PendingTurnBanner({
     setResuming(true);
     try {
       await onResume();
+    } catch (e) {
+      // 恢复失败不能静默：用户点了按钮没反应也无从重试。
+      toast(e instanceof Error ? e.message : t("chat.pendingTurn.resumeFailed"), "error");
     } finally {
       setResuming(false);
     }

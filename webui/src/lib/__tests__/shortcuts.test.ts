@@ -3,22 +3,23 @@ import { APP_SHORTCUTS, displayShortcut } from "../shortcuts";
 
 describe("shortcuts registry", () => {
   it("declares the global app shortcuts", () => {
+    // mod+alt 组合是有意为之：裸 mod+n / mod+t 是浏览器保留键，页面拦不到。
     expect(APP_SHORTCUTS.map((d) => [d.id, d.keys])).toEqual([
       ["toggleSidebar", "mod+b"],
-      ["newSession", "mod+n"],
+      ["newSession", "mod+alt+n"],
       ["togglePalette", "mod+p"],
       ["openPalette", "mod+k"],
-      ["toggleTheme", "mod+t"],
+      ["toggleTheme", "mod+alt+t"],
       ["escape", "escape"],
     ]);
   });
 
   it("formats keys for display the same way the palette/dialog show them", () => {
-    expect(displayShortcut("newSession")).toBe("Ctrl+N");
+    expect(displayShortcut("newSession")).toBe("Ctrl+Alt+N");
     expect(displayShortcut("toggleSidebar")).toBe("Ctrl+B");
     expect(displayShortcut("togglePalette")).toBe("Ctrl+P");
     expect(displayShortcut("openPalette")).toBe("Ctrl+K");
-    expect(displayShortcut("toggleTheme")).toBe("Ctrl+T");
+    expect(displayShortcut("toggleTheme")).toBe("Ctrl+Alt+T");
     expect(displayShortcut("escape")).toBe("Esc");
   });
 

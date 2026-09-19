@@ -93,6 +93,7 @@
     "mcpHelp": "显示当前配置中已启用的 MCP 服务。",
     "noPlugins": "当前没有已配置插件",
     "availableTools": "可用工具 ({{count}})",
+    "noTools": "当前会话没有可用工具",
     "unknownPanel": "未知面板：{{panel}}"
   },
   "sessions": {
@@ -105,6 +106,7 @@
     "idle": "可继续",
     "saved": "已保存",
     "loadFailed": "会话列表加载失败",
+    "stale": "连接异常，列表可能不是最新",
     "title": "会话 ({{count}})",
     "new": "+ 新建",
     "empty": "暂无活跃会话",

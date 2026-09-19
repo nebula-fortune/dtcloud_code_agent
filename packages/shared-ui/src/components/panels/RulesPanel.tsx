@@ -46,6 +46,8 @@ export function RulesPanel({ transport }: RulesPanelProps) {
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
+  // 首载期间用 loading 区分"还没有数据"与"确实没有规则"，避免空态文案闪现。
+  const [loading, setLoading] = useState(true);
   const { confirm, state: confirmState, handleResult } = useConfirm();
 
   const isDirty = selected !== null && editContent !== originalContent;
@@ -66,6 +68,8 @@ export function RulesPanel({ transport }: RulesPanelProps) {
       }
     } catch (e) {
       toast(errorMessage(e, t("error.loadFailed")), "error");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -190,7 +194,9 @@ export function RulesPanel({ transport }: RulesPanelProps) {
           </div>
         ))}
 
-        {rules.length === 0 && !showCreate && <PanelEmptyState>{t("rules.empty")}</PanelEmptyState>}
+        {rules.length === 0 && !showCreate && (
+          <PanelEmptyState>{loading ? t("common.loading") : t("rules.empty")}</PanelEmptyState>
+        )}
 
         {/* 选中规则的编辑卡：与列表同栏，dirty 就地提示 */}
         {selectedRule && (

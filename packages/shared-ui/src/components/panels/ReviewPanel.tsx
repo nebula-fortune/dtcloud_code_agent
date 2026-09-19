@@ -128,7 +128,9 @@ export function ReviewPanel({ transport, paths = [] }: ReviewPanelProps) {
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4">
+      {/* role=log（隐含 aria-live=polite）：审查结果流式追加时读屏可感知，
+          与聊天消息区同款语义；错误另有 role=alert。 */}
+      <div className="flex-1 overflow-y-auto p-4" role="log">
         {paths.length > 0 && (
           <div className="mb-3 text-xs text-muted">
             {t("review.scope", { count: paths.length })}
