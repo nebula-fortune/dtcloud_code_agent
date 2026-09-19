@@ -304,6 +304,49 @@ fn apply_safe_env_tokio(cmd: &mut tokio::process::Command, safe_env: bool) {
     }
 }
 
+// ───────────────── Windows OS 沙箱执行路径（二期） ─────────────────
+
+/// Windows 受限执行的 env 对：safe_env 时白名单子集，否则继承父环境。
+#[cfg(windows)]
+fn windows_env_pairs(safe_env: bool) -> Vec<(String, String)> {
+    if safe_env {
+        safe_env_subset()
+    } else {
+        std::env::vars().collect()
+    }
+}
+
+/// Windows 受限模式下 Git Bash 可用性探测（OnceLock 缓存）：
+/// 以受限 token 跑 `bash -c exit`，msys 命名对象被拒会 fatal（非零退出 +
+/// NtCreateDirectoryObject 字样）。探测本身 ~百毫秒，只跑一次。
+#[cfg(windows)]
+fn windows_bash_sandbox_usable() -> bool {
+    use std::sync::OnceLock;
+    static USABLE: OnceLock<bool> = OnceLock::new();
+    *USABLE.get_or_init(|| {
+        let policy = dtcloud_code_core::os_sandbox::OsSandboxPolicy {
+            mode: dtcloud_code_core::os_sandbox::OsSandboxMode::ReadOnly,
+            workspace_root: std::env::current_dir().unwrap_or_default(),
+            extra_writable: vec![],
+        };
+        let cmdline = windows_bash_command_line("exit 0");
+        let env_pairs = windows_env_pairs(true);
+        match dtcloud_code_core::os_sandbox_win::run_capture(&policy, &cmdline, None, &env_pairs) {
+            Ok(out) => out.code == Some(0),
+            Err(_) => false,
+        }
+    })
+}
+
+/// 把 `bash -c <command>` 组装成 CreateProcessAsUser 的命令行（MSVC 参数
+/// 引用规则：外层双引号、内层 `"` 转义为 `\"`、反斜杠翻倍仅影响贴引号处；
+/// 此处采取保守做法：全部反斜杠翻倍后再转义引号，bash 的 CRT 解析兼容）。
+#[cfg(windows)]
+fn windows_bash_command_line(command: &str) -> String {
+    let escaped = command.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("bash -c \"{escaped}\"")
+}
+
 #[async_trait]
 impl Tool for Bash {
     fn name(&self) -> &'static str {
@@ -438,6 +481,71 @@ impl Tool for Bash {
             return self.spawn_background(&command, workdir).await;
         }
 
+        // Windows OS 沙箱（restricted token + Low IL）：无 pre_exec 挂点，
+        // 整个 spawn 走 os_sandbox_win 的 CreateProcessAsUserW 封装。
+        // 已知限制（v1）：Git Bash 的 msys 运行时需要在全局命名对象目录
+        // （\BaseNamedObjects\msys-*）创建目录对象，Low IL 进程无权 → bash
+        // 启动即 fatal。spawn 前探测（进程内缓存）并给出明确指引，避免
+        // "开了沙箱 bash 全挂"的静默劣化；msys 命名对象放行是下一迭代。
+        #[cfg(windows)]
+        if let Some(policy) = &self.os_sandbox {
+            use std::os::windows::process::ExitStatusExt;
+            if !windows_bash_sandbox_usable() {
+                return Err(dtcloud_code_core::error::CoreError::ToolError(
+                    "Windows OS 沙箱与 Git Bash 的 msys 运行时不兼容（Low IL 无法创建 msys 全局命名对象）。
+                     请将 [sandbox].os 设为 \"off\"（或等待 msys 命名对象放行支持），
+                     或在 Linux 上使用完整沙箱。".to_string(),
+                ));
+            }
+            let env_pairs = windows_env_pairs(self.safe_env);
+            let cmdline = windows_bash_command_line(&command);
+            let cwd = workdir.clone();
+            let policy = policy.clone();
+            // run_capture 是阻塞 FFI（含等待子进程），放阻塞线程 + 沿用
+            // 前台超时（超时无法精准击杀受限子进程——见模块注释的已知限制）
+            let spawned = tokio::task::spawn_blocking(move || {
+                dtcloud_code_core::os_sandbox_win::run_capture(
+                    &policy,
+                    &cmdline,
+                    cwd.as_deref(),
+                    &env_pairs,
+                )
+            });
+            let output =
+                tokio::time::timeout(std::time::Duration::from_secs(timeout_seconds), spawned)
+                    .await
+                    .map_err(|_| {
+                        dtcloud_code_core::error::CoreError::ToolError(
+                            "command timed out".to_string(),
+                        )
+                    })?
+                    .map_err(|e| {
+                        dtcloud_code_core::error::CoreError::ToolError(format!(
+                            "sandboxed spawn failed: {e}"
+                        ))
+                    })?
+                    .map_err(|e| {
+                        dtcloud_code_core::error::CoreError::ToolError(format!(
+                            "failed to run sandboxed command: {e}"
+                        ))
+                    })?;
+            let status = match output.code {
+                Some(code) => std::process::ExitStatus::from_raw(code as u32),
+                None => std::process::ExitStatus::from_raw(1),
+            };
+            let mut out = render_output(&output.stdout, &output.stderr, status);
+            if timeout_clamped {
+                out.push_str(&format!(
+                    "
+[note: timeout_seconds clamped to {MAX_TIMEOUT_SECONDS}s]"
+                ));
+            }
+            return Ok(out);
+        }
+        if args.run_in_background {
+            return self.spawn_background(&command, workdir).await;
+        }
+
         // 本地 OS 沙箱（Linux landlock + seccomp）：父进程侧 prepare，
         // spawn 的 pre_exec 里 apply。prepare 失败 fail-closed——显式开启
         // 沙箱的用户应得到响亮的错误而不是静默降级（非 Linux 平台 policy
@@ -544,6 +652,9 @@ impl Bash {
         };
 
         let cmd_for_spawn = command.to_string();
+        // 后台受限路径需要 policy；与前台共享一次 prepare 的标注结果不可行
+        // （闭包 move），这里持 Arc 引用
+        let os_sandbox_ref = self.os_sandbox.clone();
 
         // OS 沙箱：后台路径同样生效（非 Linux 平台 policy 恒为 None，
         // prepare 不会被调用）。cfg(unix)：下方 pre_exec 仅 unix 存在。
@@ -563,6 +674,20 @@ impl Bash {
         // actually `kill <pid>` (previously we returned this counter, which
         // made the advertised pid useless).
         let pid = tokio::task::spawn_blocking(move || -> std::io::Result<u32> {
+            // Windows OS 沙箱：后台路径同样走受限 spawn（stdio=日志文件）
+            #[cfg(windows)]
+            if let (Some(policy), Some(log_path)) = (&os_sandbox_ref, log_path_opt.as_deref()) {
+                let env_pairs = windows_env_pairs(safe_env);
+                let cmdline = windows_bash_command_line(&cmd_for_spawn);
+                return dtcloud_code_core::os_sandbox_win::run_detached(
+                    policy,
+                    &cmdline,
+                    workdir.as_deref(),
+                    &env_pairs,
+                    std::path::Path::new(log_path),
+                )
+                .map_err(|e| std::io::Error::other(e.to_string()));
+            }
             let log_file = match log_path_opt {
                 Some(path) => Some(
                     std::fs::OpenOptions::new()

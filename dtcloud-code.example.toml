@@ -73,6 +73,27 @@ read_only_paths  = []           # subpaths forced read-only even inside the work
                                # e.g. ["Cargo.lock", "target/", "vendor/"]
 deny_paths       = []           # explicit deny: no read AND no write in EVERY mode
                                # (incl. danger-full-access), e.g. ["~/.ssh", "~/.aws"]
+os               = "off"        # OS-level sandbox for bash child processes.
+                               # Linux: landlock FS isolation + seccomp syscall filter (phase 1).
+                               # Windows (phase 2): restricted token (privileges stripped) +
+                               # Low integrity label — existing files are write-protected
+                               # system-wide ("No Write Up"); writable roots are labeled Low.
+                               # KNOWN LIMIT: Git Bash's msys runtime cannot start under Low IL
+                               # (global named-objects creation denied), so the bash tool
+                               # reports a clear error and you should keep os = "off" on
+                               # Windows until msys-named-object allowance lands.
+                               #   "off"             - no OS enforcement (default; in-process
+                               #                       path ACL above still applies)
+                               #   "read_only"       - children cannot write anywhere
+                               #   "workspace_write" - workspace + /tmp + allow_write /
+                               #                       writable_roots writable; protected
+                               #                       basenames (.git etc.) stay read-only.
+                               # Note: cargo/pip need ~/.cargo, ~/.cache — add them to
+                               # allow_write when enabling workspace_write.
+trash_rm         = true         # rewrite plain `rm` invocations into a move to the OS
+                               # recycle bin/trash (recoverable); only takes over when the
+                               # whole command is a single rm call (supports -r/-R/-f and
+                               # combos); compound commands fall back to the normal flow.
 
 # Extra writable roots with per-root read-only ACLs:
 # [[sandbox.writable_roots]]
