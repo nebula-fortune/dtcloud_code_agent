@@ -96,7 +96,7 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
 
       {/* Theme toggle */}
       <span className="ml-auto inline-flex">
-        <Tooltip content={`${t("titleBar.toggleTheme")} (${formatShortcut("mod+t")})`} side="bottom">
+        <Tooltip content={`${t("titleBar.toggleTheme")} (${displayShortcut("toggleTheme")})`} side="bottom">
           <button
             onClick={onThemeToggle}
             className="grid h-8 w-8 place-items-center rounded-md text-content-3 transition-colors hover:bg-surface-3 hover:text-content-1"
@@ -106,6 +106,17 @@ export function TitleBar({ mode, onModeChange, theme, onThemeToggle, model, mode
           </button>
         </Tooltip>
       </span>
+
+      {/* 窄屏命令面板入口：global-command 搜索条在 ≤768px 隐藏，否则
+          面板只能从"更多"列表第 10 项进入（可发现性差）。仅移动端显示。 */}
+      <button
+        type="button"
+        onClick={onOpenCommandPalette}
+        className="global-command-mobile grid h-9 w-9 place-items-center rounded-md text-content-3 transition-colors hover:bg-surface-3 hover:text-content-1"
+        aria-label={t("commands.title")}
+      >
+        <Icon name="search" size={18} />
+      </button>
     </header>
   );
 }

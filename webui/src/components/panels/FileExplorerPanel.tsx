@@ -1,9 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { PanelEmptyState, PanelHeader } from "@dtcloud/shared-ui/components/panels/PanelPrimitives";
 import { LoadingSkeleton } from "@dtcloud/shared-ui/components/LoadingSkeleton";
+import { usePanelRefresh } from "@dtcloud/shared-ui/hooks/usePanelRefresh";
 import { fetchProjectFiles, type FileEntry } from "../../lib/sidebarApi";
 
 interface FileRowsProps {
@@ -113,7 +114,9 @@ export function FileExplorerPanel({ onInsertContext }: { onInsertContext?: (path
         else setError(true);
       });
   };
-  useEffect(() => { load(); }, []);
+  // 统一刷新策略：挂载加载 + 窗口重聚焦/恢复可见重载（只刷根树；展开的
+  // 子目录按需重取，不随窗口恢复全部刷新）。
+  usePanelRefresh(() => load());
 
   const toggleDir = (path: string) => {
     setExpanded((prev) => {

@@ -14,7 +14,9 @@
     "yes": "Yes",
     "no": "No",
     "edit": "Edit",
-    "saving": "Saving..."
+    "saving": "Saving...",
+    "discard": "Discard changes",
+    "discardDraftConfirm": "This panel has unsaved changes. Leaving will discard them."
   },
   "chat": {
     "title": "AI Chat",

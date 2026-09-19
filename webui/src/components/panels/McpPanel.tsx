@@ -1,6 +1,7 @@
 import { useRef, useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { PanelEmptyState, PanelHeader } from "@dtcloud/shared-ui/components/panels/PanelPrimitives";
+import { usePanelRefresh } from "@dtcloud/shared-ui/hooks/usePanelRefresh";
 import { fetchPlugins, type PluginEntry } from "../../lib/sidebarApi";
 
 /** MCP 插件列表（数据来自 /api/plugins）。 */
@@ -32,7 +33,8 @@ export function McpPanel() {
         if (mountedRef.current) setLoading(false);
       });
   };
-  useEffect(load, []);
+  // 统一刷新策略：挂载加载 + 窗口重聚焦/恢复可见重载（与其余面板一致）。
+  usePanelRefresh(load);
 
   return (
     <div>

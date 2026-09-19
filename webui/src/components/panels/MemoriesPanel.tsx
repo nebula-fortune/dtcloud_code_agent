@@ -2,6 +2,6 @@
 import { MemoriesPanel as SharedMemoriesPanel } from "@dtcloud/shared-ui/components/panels/MemoriesPanel";
 import { httpMemoriesTransport } from "../../lib/panelApi";
 
-export function MemoriesPanel() {
-  return <SharedMemoriesPanel transport={httpMemoriesTransport} />;
+export function MemoriesPanel({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void }) {
+  return <SharedMemoriesPanel transport={httpMemoriesTransport} onDirtyChange={onDirtyChange} />;
 }

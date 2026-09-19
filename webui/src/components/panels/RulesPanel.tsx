@@ -2,6 +2,6 @@
 import { RulesPanel as SharedRulesPanel } from "@dtcloud/shared-ui/components/panels/RulesPanel";
 import { httpRulesTransport } from "../../lib/panelApi";
 
-export function RulesPanel() {
-  return <SharedRulesPanel transport={httpRulesTransport} />;
+export function RulesPanel({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void }) {
+  return <SharedRulesPanel transport={httpRulesTransport} onDirtyChange={onDirtyChange} />;
 }

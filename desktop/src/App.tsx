@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react"
 import { useTranslation } from "react-i18next";
 import { useKeyboardShortcuts } from "@dtcloud/shared-ui/shell/shortcuts";
 import { useInert } from "@dtcloud/shared-ui/hooks/useInert";
+import { useConfirm } from "@dtcloud/shared-ui/hooks/useConfirm";
+import { ConfirmDialog } from "@dtcloud/shared-ui/components/ConfirmDialog";
 import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { ToastProvider } from "./components/common/Toast";
@@ -46,7 +48,7 @@ const UnsavedChangesDialog = lazy(() => import("./components/common/UnsavedChang
 const DesktopSettingsModal = lazy(() => import("./components/settings/DesktopSettingsModal").then(m => ({ default: m.DesktopSettingsModal })));
 
 import { tauriGetProjectPath } from "./lib/tauri";
-import type { AppMode, BottomPanelTab } from "./types";
+import type { AppMode, BottomPanelTab, SidebarPanel } from "./types";
 import { APP_SHORTCUTS } from "./lib/shortcuts";
 
 function AppContent() {
@@ -157,10 +159,46 @@ function AppContent() {
 
   // 全局快捷键：定义与命令面板/说明对话框同源（lib/shortcuts.ts）。
   // Ctrl+S 由 CodeEditor 内 Monaco 绑定处理，不在全局监听里。
+  // toggleSidebar 经草稿守卫：rules/memories 编辑中收侧栏会静默丢草稿。
+  const { confirm: confirmPanelDraft, state: panelDraftConfirmState, handleResult: handlePanelDraftResult } = useConfirm();
+  const [panelDirty, setPanelDirty] = useState(false);
+  const onPanelDirtyChange = useCallback((dirty: boolean) => setPanelDirty(dirty), []);
+  // 无脏草稿返回 null（调用方走同步快路径，不引入微任务延迟）；有则返回确认 Promise。
+  const requestDiscardDraft = useCallback((): Promise<boolean> | null => {
+    if (!panelDirty || activeSidebar === null) return null;
+    return confirmPanelDraft({
+      message: t("common.discardDraftConfirm"),
+      confirmText: t("common.discard"),
+      danger: true,
+    });
+  }, [panelDirty, activeSidebar, confirmPanelDraft, t]);
+  const runGuarded = useCallback((action: () => void) => {
+    const pending = requestDiscardDraft();
+    if (pending === null) {
+      action();
+      return;
+    }
+    void pending.then((ok) => {
+      if (ok) action();
+    });
+  }, [requestDiscardDraft]);
+  const guardedPanelClick = useCallback(
+    (panel: SidebarPanel) => runGuarded(() => handlePanelClick(panel)),
+    [handlePanelClick, runGuarded],
+  );
+  const guardedToggleSidebar = useCallback(
+    () => runGuarded(toggleSidebar),
+    [runGuarded, toggleSidebar],
+  );
+  const guardedCloseOverlay = useCallback(
+    () => runGuarded(() => setActiveSidebar(null)),
+    [runGuarded, setActiveSidebar],
+  );
+
   useKeyboardShortcuts(APP_SHORTCUTS, {
     quickOpenFile: () => openPalette("file"),
     openCommandPalette: () => openPalette("command"),
-    toggleSidebar,
+    toggleSidebar: guardedToggleSidebar,
     toggleTerminal,
     closeTab: closeActiveTab,
     closeTabShift: closeActiveTab,
@@ -210,7 +248,7 @@ function AppContent() {
                 setSettingsOpen(true);
                 return;
               }
-              handlePanelClick(panel);
+              guardedPanelClick(panel);
             }}
           />
 
@@ -220,7 +258,7 @@ function AppContent() {
                 <button
                   type="button"
                   className="absolute inset-y-0 left-[72px] right-0 z-20 bg-black/45"
-                  onClick={() => setActiveSidebar(null)}
+                  onClick={guardedCloseOverlay}
                   aria-label={t("app.closeSidebar")}
                 />
               )}
@@ -236,6 +274,7 @@ function AppContent() {
                   onFileIntent={loadCodeEditor}
                   onProjectChange={setProjectPath}
                   onSearchFileOpen={handleSearchFileOpen}
+                  onDirtyChange={onPanelDirtyChange}
                 />
               </aside>
               {!compactLayout && <ResizeHandle direction="horizontal" onResize={resizeSidebar} />}
@@ -355,6 +394,8 @@ function AppContent() {
             />
           </Suspense>
         )}
+        {/* 面板草稿守卫的确认框（rules/memories 编辑中切面板/收侧栏） */}
+        <ConfirmDialog state={panelDraftConfirmState} onResult={handlePanelDraftResult} />
         {shortcutsOpen && (
           <Suspense fallback={null}>
             <ShortcutsDialog onClose={closeModal} />

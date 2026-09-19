@@ -14,7 +14,9 @@
     "yes": "是",
     "no": "否",
     "edit": "编辑",
-    "saving": "保存中..."
+    "saving": "保存中...",
+    "discard": "放弃修改",
+    "discardDraftConfirm": "当前面板有未保存的修改，离开将丢弃。"
   },
   "chat": {
     "title": "AI 对话",
