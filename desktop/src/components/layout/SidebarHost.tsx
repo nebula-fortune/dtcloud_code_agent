@@ -22,10 +22,12 @@ interface SidebarHostProps {
   onFileIntent: () => void;
   onProjectChange: (path: string) => void;
   onSearchFileOpen: (path: string, line: number, column: number) => void;
+  /** 草稿脏状态上报（rules/memories 编辑中）：App 据此在切面板/收侧栏前确认。 */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 /** 侧栏面板宿主：按 panel id 渲染对应面板（懒加载 + 错误边界 + 统一样 loading）。 */
-export function SidebarHost({ panel, onFileOpen, onFileIntent, onProjectChange, onSearchFileOpen }: SidebarHostProps) {
+export function SidebarHost({ panel, onFileOpen, onFileIntent, onProjectChange, onSearchFileOpen, onDirtyChange }: SidebarHostProps) {
   return (
     <ErrorBoundary key={panel} name={`Sidebar:${panel}`}>
       <Suspense fallback={<LoadingSkeleton />}>
@@ -35,8 +37,8 @@ export function SidebarHost({ panel, onFileOpen, onFileIntent, onProjectChange, 
             case "search": return <SearchPanel onFileOpen={onSearchFileOpen} />;
             case "git": return <GitPanel />;
             case "skills": return <SkillsPanel />;
-            case "rules": return <RulesPanel transport={rulesTransport} />;
-            case "memories": return <MemoriesPanel transport={memoriesTransport} />;
+            case "rules": return <RulesPanel transport={rulesTransport} onDirtyChange={onDirtyChange} />;
+            case "memories": return <MemoriesPanel transport={memoriesTransport} onDirtyChange={onDirtyChange} />;
             case "mcp": return <McpPanel />;
             case "spec": return <SpecPanel />;
             case "remote": return <RemotePanel />;

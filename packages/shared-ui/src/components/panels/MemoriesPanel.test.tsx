@@ -17,11 +17,11 @@ function makeTransport(overrides: Partial<MemoriesTransport> = {}): MemoriesTran
   };
 }
 
-function renderPanel(transport: MemoriesTransport) {
+function renderPanel(transport: MemoriesTransport, onDirtyChange?: (dirty: boolean) => void) {
   const toast = vi.fn();
   render(
     <ToastContext.Provider value={{ toast }}>
-      <MemoriesPanel transport={transport} />
+      <MemoriesPanel transport={transport} onDirtyChange={onDirtyChange} />
     </ToastContext.Provider>,
   );
   return { toast };
@@ -74,6 +74,26 @@ describe("MemoriesPanel", () => {
     await waitFor(() => expect(transport.set).toHaveBeenCalledWith("project.style", "use spaces"));
     // 退出编辑态
     await waitFor(() => expect(within(group).queryByRole("textbox")).not.toBeInTheDocument());
+  });
+
+  it("reports draft dirtiness to the host (inline edit + create form)", async () => {
+    const onDirtyChange = vi.fn();
+    renderPanel(makeTransport(), onDirtyChange);
+    const entry = await screen.findByText("project.style");
+    const group = entry.closest(".group") as HTMLElement;
+
+    // 行内编辑改值 → true；保存后回 false
+    fireEvent.click(within(group).getByRole("button", { name: "编辑" }));
+    const editor = within(group).getByRole("textbox");
+    fireEvent.change(editor, { target: { value: "use spaces" } });
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+    fireEvent.click(within(group).getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+
+    // 新建表单填了键也算草稿
+    fireEvent.click(screen.getByRole("button", { name: "+ 新增" }));
+    fireEvent.change(screen.getByPlaceholderText("键"), { target: { value: "user.lang" } });
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
   });
 
   it("deletes an entry after confirmation", async () => {

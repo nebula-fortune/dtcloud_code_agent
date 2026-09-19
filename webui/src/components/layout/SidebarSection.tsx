@@ -26,6 +26,8 @@ interface Props {
   onCurrentSessionDeleted: () => void;
   /** App 层确认对话框注入（最终渲染在 AppModals 的懒加载壳里）。 */
   confirm: (options: ConfirmOptions) => Promise<boolean>;
+  /** 面板草稿脏状态上报（rules/memories 编辑中）：App 据此在切面板/收侧栏前确认。 */
+  onPanelDirtyChange?: (dirty: boolean) => void;
 }
 
 /** 侧栏容器：标题栏 + 会话列表/面板内容。sessions 面板走 SessionList，其余走 SidebarPanel dispatcher。 */
@@ -39,6 +41,7 @@ export function SidebarSection({
   onClose,
   onCurrentSessionDeleted,
   confirm,
+  onPanelDirtyChange,
 }: Props) {
   const { t } = useTranslation();
   const asideRef = useRef<HTMLElement | null>(null);
@@ -97,6 +100,7 @@ export function SidebarSection({
           <SidebarPanel
             panel={panel}
             onInsertContext={onInsertContext}
+            onDirtyChange={onPanelDirtyChange}
           />
         )}
       </div>

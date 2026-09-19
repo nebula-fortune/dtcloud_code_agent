@@ -17,11 +17,11 @@ function makeTransport(overrides: Partial<RulesTransport> = {}): RulesTransport 
   };
 }
 
-function renderPanel(transport: RulesTransport) {
+function renderPanel(transport: RulesTransport, onDirtyChange?: (dirty: boolean) => void) {
   const toast = vi.fn();
   render(
     <ToastContext.Provider value={{ toast }}>
-      <RulesPanel transport={transport} />
+      <RulesPanel transport={transport} onDirtyChange={onDirtyChange} />
     </ToastContext.Provider>,
   );
   return { toast };
@@ -67,6 +67,24 @@ describe("RulesPanel", () => {
     expect(toast).toHaveBeenCalledWith("已保存", "success");
     // 保存后 dirty 提示消失
     expect(screen.queryByText("未保存")).not.toBeInTheDocument();
+  });
+
+  it("reports draft dirtiness to the host (edit + create form)", async () => {
+    const transport = makeTransport();
+    const onDirtyChange = vi.fn();
+    renderPanel(transport, onDirtyChange);
+    await screen.findByRole("button", { name: "alpha" });
+
+    // 编辑未保存 → true；保存后回 false
+    fireEvent.change(screen.getByRole("textbox", { name: /alpha/ }), { target: { value: "# v2" } });
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+    fireEvent.click(screen.getByRole("button", { name: /保存/ }));
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+
+    // 新建表单填名字也算草稿
+    fireEvent.click(screen.getByRole("button", { name: "+ 新建" }));
+    fireEvent.change(screen.getByPlaceholderText("规则名称"), { target: { value: "gamma" } });
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
   });
 
   it("deletes a rule after confirmation", async () => {

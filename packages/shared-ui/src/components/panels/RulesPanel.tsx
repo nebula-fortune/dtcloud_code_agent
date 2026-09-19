@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { useConfirm } from "../../hooks/useConfirm";
@@ -30,11 +30,14 @@ export interface RulesTransport {
 
 export interface RulesPanelProps {
   transport: RulesTransport;
+  /** 草稿脏状态上报（编辑未保存 / 新建表单有内容）。宿主据此在
+   *  卸载面板（切面板/收侧栏）前弹确认，避免草稿静默丢失。 */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 /** 侧栏面板最窄 280px，双栏（列表+编辑器）会把编辑器压到 90px 以下，
  *  因此采用单栏纵向布局：列表在上、选中规则的编辑卡在下。 */
-export function RulesPanel({ transport }: RulesPanelProps) {
+export function RulesPanel({ transport, onDirtyChange }: RulesPanelProps) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [rules, setRules] = useState<RuleFile[]>([]);
@@ -51,6 +54,14 @@ export function RulesPanel({ transport }: RulesPanelProps) {
   const { confirm, state: confirmState, handleResult } = useConfirm();
 
   const isDirty = selected !== null && editContent !== originalContent;
+  // 新建表单填了名字也算草稿（取消/卸载会丢）。
+  const draftDirty = isDirty || (showCreate && newName.trim() !== "");
+
+  useEffect(() => {
+    onDirtyChange?.(draftDirty);
+    // 卸载（含切面板）时上报 false，宿主残留的脏标记随之清除。
+    return () => onDirtyChange?.(false);
+  }, [draftDirty, onDirtyChange]);
 
   const applySelection = (path: string, content: string) => {
     setSelected(path);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, Suspense, lazy } from "react";
+import { useCallback, useEffect, useRef, useState, Suspense, lazy } from "react";
 import { useTranslation } from "react-i18next";
 import { recordPerformanceMetric } from "@dtcloud/shared-ui/lib/performanceMetrics";
 import { useTheme } from "@dtcloud/shared-ui/hooks/useTheme";
@@ -21,6 +21,7 @@ import { useAppMode } from "./hooks/useAppMode";
 import { useBottomPanelHeight } from "./hooks/useBottomPanel";
 import { useMediaQuery } from "./hooks/useMediaQuery";
 import { APP_SHORTCUTS } from "./lib/shortcuts";
+import type { SidebarPanel } from "./types";
 
 // BottomPanel 懒加载：tab 栏/共享面板原语/HTTP 适配层移出 entry chunk
 const BottomPanel = lazy(() =>
@@ -49,6 +50,46 @@ function AppShell() {
   // 渲染集中在 AppModals 的懒加载壳里（ConfirmDialog 不进 entry chunk）。
   const { confirm, state: confirmState, handleResult } = useConfirm();
 
+  // 面板草稿保护：rules/memories 编辑中切面板/收侧栏会卸载组件、静默丢草稿。
+  // 面板经 onDirtyChange 上报脏状态，卸载（含切换）时自报 false。
+  const [panelDirty, setPanelDirty] = useState(false);
+  const onPanelDirtyChange = useCallback((dirty: boolean) => setPanelDirty(dirty), []);
+  // 无脏草稿返回 null（调用方走同步快路径，不引入微任务延迟——面板切换
+  // 在测试与快捷键路径上都是同步断言/立即生效）；有则返回确认 Promise。
+  const requestDiscardDraft = useCallback((): Promise<boolean> | null => {
+    if (!panelDirty || shell.sidebarMode !== "full") return null;
+    return confirm({
+      message: t("common.discardDraftConfirm"),
+      confirmText: t("common.discard"),
+      danger: true,
+    });
+  }, [panelDirty, shell.sidebarMode, confirm, t]);
+  const runGuarded = useCallback(
+    (action: () => void) => {
+      const pending = requestDiscardDraft();
+      if (pending === null) {
+        action();
+        return;
+      }
+      void pending.then((ok) => {
+        if (ok) action();
+      });
+    },
+    [requestDiscardDraft],
+  );
+  const guardedSelectPanel = useCallback(
+    (panel: SidebarPanel) => runGuarded(() => actions.selectPanel(panel)),
+    [actions, runGuarded],
+  );
+  const guardedCycleSidebar = useCallback(
+    () => runGuarded(actions.cycleSidebar),
+    [actions, runGuarded],
+  );
+  const guardedCollapse = useCallback(
+    () => runGuarded(actions.collapseSidebar),
+    [actions, runGuarded],
+  );
+
   useEffect(() => {
     recordPerformanceMetric("app.ready_ms", performance.now(), { surface: "webui" });
   }, []);
@@ -67,7 +108,7 @@ function AppShell() {
   // Esc 优先级由 shell reducer 保证：模态打开 → 只关模态（绝不动侧栏）；否则 full → compact。
   // 快捷键对话框打开时其 focus trap 也会收到 Esc 并调 closeModal（幂等 no-op）。
   useKeyboardShortcuts(APP_SHORTCUTS, {
-    toggleSidebar: actions.cycleSidebar,
+    toggleSidebar: guardedCycleSidebar,
     newSession: () => void shellActions.handleNewSession(),
     togglePalette: () =>
       shell.modal === "palette" ? actions.closeModal() : actions.openModal("palette"),
@@ -88,7 +129,7 @@ function AppShell() {
             theme={resolvedTheme}
             onThemeToggle={toggleTheme}
             sidebarVisible={sidebarFull}
-            onToggleSidebar={actions.cycleSidebar}
+            onToggleSidebar={guardedCycleSidebar}
             onOpenCommandPalette={() => actions.openModal("palette")}
           />
         }
@@ -104,15 +145,15 @@ function AppShell() {
                   actions.openModal("settings");
                   return;
                 }
-                actions.selectPanel(panel);
+                guardedSelectPanel(panel);
               }}
-              onChatClick={actions.collapseSidebar}
+              onChatClick={guardedCollapse}
               onOpenCommandPalette={() => actions.openModal("palette")}
             />
           ) : null
         }
         sidebarBackdrop={
-          <button className="mobile-sidebar-backdrop" onClick={actions.collapseSidebar} aria-label={t("app.closeSidebar")} />
+          <button className="mobile-sidebar-backdrop" onClick={guardedCollapse} aria-label={t("app.closeSidebar")} />
         }
         sidebar={
           sidebarFull ? (
@@ -123,9 +164,10 @@ function AppShell() {
               onSelectSession={shellActions.selectSession}
               onNewSession={() => void shellActions.handleNewSession()}
               onInsertContext={shellActions.insertFileContext}
-              onClose={actions.collapseSidebar}
+              onClose={guardedCollapse}
               onCurrentSessionDeleted={() => void shellActions.handleNewSession()}
               confirm={confirm}
+              onPanelDirtyChange={onPanelDirtyChange}
             />
           ) : null
         }

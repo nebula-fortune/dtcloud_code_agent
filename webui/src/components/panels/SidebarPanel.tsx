@@ -26,6 +26,8 @@ function LazyPanel({ children }: { children: React.ReactNode }) {
 interface Props {
   panel: SP;
   onInsertContext?: (path: string) => void;
+  /** 草稿脏状态上报：仅 rules/memories 接线（有可丢草稿的面板）。 */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 /** 自带 PanelHeader 横条的面板：壳层不再画自己的标题栏（避免双横条），
@@ -34,7 +36,7 @@ interface Props {
 export const PANELS_WITH_HEADER: ReadonlySet<SP> = new Set(["explorer", "git", "rules", "memories", "skills", "mcp", "tools"] as const);
 
 /** 侧栏面板 dispatcher：按 panel id 渲染对应面板组件（每面板一个文件，全部懒加载）。 */
-export function SidebarPanel({ panel, onInsertContext }: Props) {
+export function SidebarPanel({ panel, onInsertContext, onDirtyChange }: Props) {
   switch (panel) {
     case "explorer":
       return <LazyPanel><FileExplorerPanel onInsertContext={onInsertContext} /></LazyPanel>;
@@ -45,9 +47,9 @@ export function SidebarPanel({ panel, onInsertContext }: Props) {
     case "skills":
       return <LazyPanel><SkillsPanel /></LazyPanel>;
     case "rules":
-      return <LazyPanel><RulesPanel /></LazyPanel>;
+      return <LazyPanel><RulesPanel onDirtyChange={onDirtyChange} /></LazyPanel>;
     case "memories":
-      return <LazyPanel><MemoriesPanel /></LazyPanel>;
+      return <LazyPanel><MemoriesPanel onDirtyChange={onDirtyChange} /></LazyPanel>;
     case "mcp":
       return <LazyPanel><McpPanel /></LazyPanel>;
     case "tools":

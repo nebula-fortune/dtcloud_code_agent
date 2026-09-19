@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { useConfirm } from "../../hooks/useConfirm";
@@ -27,9 +27,12 @@ export interface MemoriesTransport {
 
 export interface MemoriesPanelProps {
   transport: MemoriesTransport;
+  /** 草稿脏状态上报（编辑未保存 / 新建表单有内容）。宿主据此在
+   *  卸载面板（切面板/收侧栏）前弹确认，避免草稿静默丢失。 */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
-export function MemoriesPanel({ transport }: MemoriesPanelProps) {
+export function MemoriesPanel({ transport, onDirtyChange }: MemoriesPanelProps) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [memories, setMemories] = useState<MemoryEntry[]>([]);
@@ -44,6 +47,18 @@ export function MemoriesPanel({ transport }: MemoriesPanelProps) {
   // 首载期间用 loading 区分"还没有数据"与"确实没有记忆"，避免空态文案闪现。
   const [loading, setLoading] = useState(true);
   const { confirm, state: confirmState, handleResult } = useConfirm();
+
+  // 草稿脏检测：行内编辑与原值不同，或新建表单填了内容。
+  const editOriginal = memories.find((m) => m.key === editingKey)?.value;
+  const draftDirty =
+    (editingKey !== null && editOriginal !== undefined && editValue !== editOriginal) ||
+    (showCreate && (newKey.trim() !== "" || newValue.trim() !== ""));
+
+  useEffect(() => {
+    onDirtyChange?.(draftDirty);
+    // 卸载（含切面板）时上报 false，宿主残留的脏标记随之清除。
+    return () => onDirtyChange?.(false);
+  }, [draftDirty, onDirtyChange]);
 
   const load = async () => {
     try {

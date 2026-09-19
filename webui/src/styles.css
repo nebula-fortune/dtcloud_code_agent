@@ -116,6 +116,9 @@ button {
 }
 
 /* ── Responsive ── */
+/* 窄屏专用命令面板入口（桌面由 global-command 搜索条承载）：默认隐藏，
+   ≤768px 的媒体块内恢复显示。 */
+.global-command-mobile { display: none; }
 @media (max-width: 768px) {
   .desktop-activity-bar { display: none; }
   .mobile-activity-bar {
@@ -159,6 +162,9 @@ button {
   }
   header { padding-left: 8px; padding-right: 8px; }
   .workspace-product, .global-command, .workspace-titlebar kbd { display: none; }
+  /* 桌面搜索条隐藏后，命令面板改由 TitleBar 专用图标按钮承载（默认隐藏，
+     见文件外的 .global-command-mobile 基础规则）。 */
+  .global-command-mobile { display: grid; }
   .workspace-titlebar { gap: 6px; }
   .workspace-brand { margin-right: auto; }
   textarea { min-width: 0; }
