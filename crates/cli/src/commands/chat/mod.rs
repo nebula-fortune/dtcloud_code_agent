@@ -33,6 +33,8 @@ pub struct ChatAgentFactory {
     pub capability_candidates: Vec<(String, dtcloud_code_core::capabilities::ModelCapabilities)>,
     /// 能力数据采集日志（阶段 20）。None = 不采集。
     pub capability_log: Option<Arc<dtcloud_code_core::capability_log::CapabilityLog>>,
+    /// MCP 按需披露目录（[mcp].on_demand 折叠生效时 Some）。
+    pub mcp_disclosure: Option<Arc<dtcloud_code_core::mcp_disclosure::McpDisclosure>>,
 }
 
 impl AgentFactory for ChatAgentFactory {
@@ -64,6 +66,7 @@ impl AgentFactory for ChatAgentFactory {
                 // 让 turn 级路由/采集真正生效。
                 capability_candidates: self.capability_candidates.clone(),
                 capability_log: self.capability_log.clone(),
+                mcp_disclosure: self.mcp_disclosure.clone(),
                 capabilities: true,
                 git_workflow: true,
                 ..super::AgentAssembly::new(&self.config)
@@ -122,6 +125,8 @@ struct SessionManagerConfig {
     /// 阶段 20：候选能力卡 + 采集日志（透传给 ChatAgentFactory）。
     capability_candidates: Vec<(String, dtcloud_code_core::capabilities::ModelCapabilities)>,
     capability_log: Option<Arc<dtcloud_code_core::capability_log::CapabilityLog>>,
+    /// MCP 按需披露目录（[mcp].on_demand 折叠生效时 Some）。
+    mcp_disclosure: Option<Arc<dtcloud_code_core::mcp_disclosure::McpDisclosure>>,
 }
 
 fn build_session_manager(options: SessionManagerConfig) -> SessionManager {
@@ -136,6 +141,7 @@ fn build_session_manager(options: SessionManagerConfig) -> SessionManager {
         quota_log,
         capability_candidates,
         capability_log,
+        mcp_disclosure,
     } = options;
     let factory = Arc::new(ChatAgentFactory {
         provider,
@@ -150,6 +156,7 @@ fn build_session_manager(options: SessionManagerConfig) -> SessionManager {
         quota_log,
         capability_candidates,
         capability_log,
+        mcp_disclosure,
     });
     SessionManager::with_max_sessions(factory, 32)
 }
@@ -212,6 +219,7 @@ pub async fn chat(
         quota_log: Arc::clone(&quota_log),
         capability_candidates: setup.capability_candidates.clone(),
         capability_log: setup.capability_log.clone(),
+        mcp_disclosure: setup.mcp_disclosure.clone(),
     });
 
     // Initial foreground session: resume id, else fresh.
@@ -313,6 +321,7 @@ pub async fn chat_tui(
         config,
         yolo: _yolo,
         quota_log,
+        mcp_disclosure: setup.mcp_disclosure,
     })
     .await
 }
@@ -558,6 +567,7 @@ mod tests {
             quota_log: Arc::clone(&quota_log),
             capability_candidates: Vec::new(),
             capability_log: None,
+            mcp_disclosure: None,
         };
         let agent = factory.build("session-1").expect("build");
         let attached = agent

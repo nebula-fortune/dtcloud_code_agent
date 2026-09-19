@@ -96,6 +96,10 @@ pub struct ProviderSetup {
     /// 能力数据采集日志 handle（阶段 20）。各命令工厂通过 `with_capability_log`
     /// 注入 agent，让阶段 15 的 turn 结束采集真正生效。None = 不采集。
     pub capability_log: Option<std::sync::Arc<dtcloud_code_core::capability_log::CapabilityLog>>,
+    /// MCP 按需披露目录（[mcp].on_demand 折叠生效时 Some）。各命令工厂通过
+    /// `AgentAssembly::mcp_disclosure` 注入 agent——请求装配追加已启用工具
+    /// 的 schema，dispatch 对未启用调用返回引导错误。
+    pub mcp_disclosure: Option<std::sync::Arc<dtcloud_code_core::mcp_disclosure::McpDisclosure>>,
     pub _mcp_runtime: plugin_tools::ConnectedTools,
 }
 
@@ -169,10 +173,29 @@ pub async fn setup_provider_and_registry(
     for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
         registry.register(tool);
     }
-    let mcp_runtime = plugin_tools::connect(config).await;
-    for tool in &mcp_runtime.tools {
-        registry.register(tool.clone());
-    }
+    let mut mcp_runtime = plugin_tools::connect(config).await;
+    // ── MCP 按需披露分支（[mcp].on_demand）──
+    // 折叠：MCP 工具不进 registry，收进披露目录；registry 只注册内置
+    // `mcp_tools` 入口（search/list/enable）。未折叠：保持全量注册。
+    let mcp_disclosure = if plugin_tools::should_disclose(config, mcp_runtime.tools.len()) {
+        let disclosure = mcp_runtime
+            .take_disclosure()
+            .expect("should_disclose only folds non-empty tool lists");
+        eprintln!(
+            "[mcp] on-demand disclosure: {} tools folded behind `mcp_tools` ([mcp].on_demand = {})",
+            disclosure.len(),
+            config.mcp.on_demand
+        );
+        registry.register(dtcloud_code_core::mcp_disclosure::McpTools::boxed(
+            std::sync::Arc::clone(&disclosure),
+        ));
+        Some(disclosure)
+    } else {
+        for tool in &mcp_runtime.tools {
+            registry.register(tool.clone());
+        }
+        None
+    };
     // 档B: 注册 check_quota (需要真实 config + log, 不属于通用 all_builtins).
     // HOME 未设置时 fall back 到 /dev/null, 工具此时返回空结果但不报错.
     // 同一份 quota_log handle 也被外露到 ProviderSetup,供 chat/serve/feishu/run
@@ -284,6 +307,7 @@ pub async fn setup_provider_and_registry(
         quota_log,
         capability_candidates,
         capability_log,
+        mcp_disclosure,
         _mcp_runtime: mcp_runtime,
     })
 }

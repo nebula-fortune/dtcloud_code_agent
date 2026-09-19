@@ -149,6 +149,7 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
             // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置
             capability_candidates: setup.capability_candidates.clone(),
             capability_log: setup.capability_log.clone(),
+            mcp_disclosure: setup.mcp_disclosure.clone(),
             capabilities: true,
             ..super::AgentAssembly::new(&config)
         },

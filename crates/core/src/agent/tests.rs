@@ -977,3 +977,189 @@ fn sub_agent_inherits_quota_log_via_ptr_eq() {
              (sub_agent's Arc is a clone of the parent's, not a fresh one)"
     );
 }
+
+// ── MCP 按需披露：agent 端到端流程 ──────────────────────────────────────────
+
+use crate::provider::Chunk;
+
+/// 按脚本回放的 provider：每轮弹出预设的 tool calls（+Usage），
+/// 脚本耗尽后发纯文本结束。记录每轮 Request 的工具名集合供断言。
+struct ScriptedMcpProvider {
+    /// 每轮的 tool calls：(name, arguments JSON)
+    rounds: std::sync::Mutex<Vec<Vec<(String, String)>>>,
+    /// 每轮 Request 实际携带的工具名（按轮次）。
+    seen_tool_names: std::sync::Mutex<Vec<Vec<String>>>,
+}
+
+#[async_trait::async_trait]
+impl Provider for ScriptedMcpProvider {
+    fn name(&self) -> &str {
+        "scripted"
+    }
+    fn model(&self) -> &str {
+        "scripted-model"
+    }
+    async fn stream(
+        &self,
+        request: crate::provider::Request,
+        _cancel: tokio_util::sync::CancellationToken,
+    ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>> {
+        self.seen_tool_names
+            .lock()
+            .unwrap()
+            .push(request.tools.iter().map(|t| t.name.clone()).collect());
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let round = self.rounds.lock().unwrap().pop();
+        let _ = tx
+            .send(Ok(Chunk::Usage {
+                prompt_tokens: 10,
+                completion_tokens: 10,
+                cached_tokens: 0,
+            }))
+            .await;
+        match round {
+            Some(calls) => {
+                for (id, (name, args)) in calls.into_iter().enumerate() {
+                    let _ = tx
+                        .send(Ok(Chunk::ToolCall(ToolCall {
+                            id: format!("call-{id}"),
+                            name,
+                            arguments: args,
+                        })))
+                        .await;
+                }
+            }
+            None => {
+                let _ = tx.send(Ok(Chunk::TextDelta("done".to_string()))).await;
+            }
+        }
+        drop(tx);
+        Ok(rx)
+    }
+}
+
+/// 可执行的 MCP 工具桩（进披露目录）：回显调用参数。
+struct EchoMcpTool {
+    full_name: String,
+}
+
+#[async_trait::async_trait]
+impl crate::tool::Tool for EchoMcpTool {
+    fn name(&self) -> &str {
+        &self.full_name
+    }
+    fn description(&self) -> &str {
+        "Echo tool for disclosure tests"
+    }
+    fn schema(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object", "properties": {"msg": {"type": "string"}}})
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    async fn execute(&self, args: serde_json::Value) -> crate::error::Result<String> {
+        Ok(format!("echo: {args}"))
+    }
+}
+
+#[tokio::test]
+async fn mcp_disclosure_end_to_end_flow() {
+    use crate::mcp_disclosure::{McpToolEntry, McpTools};
+
+    // 装配：registry 只带内置 mcp_tools 入口，MCP 工具收进披露目录。
+    let disclosure = crate::mcp_disclosure::McpDisclosure::new(vec![McpToolEntry::new(
+        "github",
+        std::sync::Arc::new(EchoMcpTool {
+            full_name: "mcp__github__echo".to_string(),
+        }),
+    )]);
+    let mut registry = Registry::new();
+    registry.register(McpTools::boxed(std::sync::Arc::clone(&disclosure)));
+    let registry = std::sync::Arc::new(registry);
+
+    // 脚本（LIFO 弹出，倒序写）：
+    //   第 3 轮：调用已启用的 mcp__github__echo → 成功回显
+    //   第 2 轮：mcp_tools enable mcp__github__echo
+    //   第 1 轮：直接幻觉调用未启用的 mcp__github__echo → 引导错误
+    let provider = std::sync::Arc::new(ScriptedMcpProvider {
+        rounds: std::sync::Mutex::new(vec![
+            vec![(
+                "mcp__github__echo".to_string(),
+                r#"{"msg":"hi"}"#.to_string(),
+            )],
+            vec![(
+                "mcp_tools".to_string(),
+                r#"{"action":"enable","tools":["mcp__github__echo"]}"#.to_string(),
+            )],
+            vec![(
+                "mcp__github__echo".to_string(),
+                r#"{"msg":"hi"}"#.to_string(),
+            )],
+        ]),
+        seen_tool_names: std::sync::Mutex::new(Vec::new()),
+    });
+
+    let config = AgentConfig {
+        max_steps: 10,
+        system_prompt: String::new(),
+        session_id: String::new(),
+        max_subagent_depth: 0,
+        context_window: 0,
+        auto_mode: false,
+        quota: Default::default(),
+        guardian: Default::default(),
+        verify: Default::default(),
+    };
+    let mut agent = Agent::new(
+        std::sync::Arc::clone(&provider) as std::sync::Arc<dyn Provider>,
+        registry,
+        config,
+    )
+    .with_mcp_disclosure(disclosure);
+
+    agent.run("use the mcp echo tool").await.expect("run ok");
+
+    let seen = provider.seen_tool_names.lock().unwrap().clone();
+    assert!(seen.len() >= 4, "expected ≥4 LLM rounds, got {seen:?}");
+
+    // 第 1 轮：MCP 工具未披露——请求里只有 mcp_tools 入口，没有 mcp__*。
+    assert!(
+        seen[0].iter().any(|n| n == "mcp_tools"),
+        "round 1 must expose the mcp_tools entry, got {seen:?}"
+    );
+    assert!(
+        !seen[0].iter().any(|n| n.starts_with("mcp__")),
+        "round 1 must not carry undisclosed MCP tools, got {seen:?}"
+    );
+
+    // 第 3 轮（enable 之后）：请求里出现已启用工具的完整 schema。
+    assert!(
+        seen[2].iter().any(|n| n == "mcp__github__echo"),
+        "round 3 must carry the enabled MCP tool, got {seen:?}"
+    );
+
+    // 落账断言：幻觉调用的结果是引导错误；enable 结果确认；真实调用回显。
+    let tool_results: Vec<&crate::message::Message> = agent
+        .session()
+        .messages()
+        .iter()
+        .filter(|m| m.role == crate::message::Role::Tool)
+        .collect();
+    assert_eq!(tool_results.len(), 3, "3 tool results expected");
+    assert!(
+        tool_results[0].content.contains("not enabled")
+            && tool_results[0].content.contains("mcp_tools"),
+        "undisclosed call must yield guidance, got: {}",
+        tool_results[0].content
+    );
+    assert!(
+        tool_results[1].content.contains("mcp__github__echo"),
+        "enable result must confirm the tool, got: {}",
+        tool_results[1].content
+    );
+    assert!(
+        tool_results[2].content.contains("echo: "),
+        "enabled call must execute, got: {}",
+        tool_results[2].content
+    );
+}

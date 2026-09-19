@@ -23,6 +23,8 @@ pub struct WecomAgentFactory {
     pub capability_candidates: Vec<(String, dtcloud_code_core::capabilities::ModelCapabilities)>,
     /// 能力数据采集日志（阶段 20）。None = 不采集。
     pub capability_log: Option<Arc<dtcloud_code_core::capability_log::CapabilityLog>>,
+    /// MCP 按需披露目录（[mcp].on_demand 折叠生效时 Some）。
+    pub mcp_disclosure: Option<Arc<dtcloud_code_core::mcp_disclosure::McpDisclosure>>,
 }
 
 impl AgentFactory for WecomAgentFactory {
@@ -54,6 +56,7 @@ impl AgentFactory for WecomAgentFactory {
                 // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置
                 capability_candidates: self.capability_candidates.clone(),
                 capability_log: self.capability_log.clone(),
+                mcp_disclosure: self.mcp_disclosure.clone(),
                 capabilities: true,
                 ..super::AgentAssembly::new(&self.config)
             },
@@ -131,6 +134,7 @@ pub async fn wecom(
         quota_log: setup.quota_log.clone(),
         capability_candidates: setup.capability_candidates.clone(),
         capability_log: setup.capability_log.clone(),
+        mcp_disclosure: setup.mcp_disclosure.clone(),
     };
 
     let factory = Arc::new(factory);
@@ -329,6 +333,7 @@ mod assembly_tests {
             )),
             capability_candidates: Vec::new(),
             capability_log: None,
+            mcp_disclosure: None,
         }
     }
 

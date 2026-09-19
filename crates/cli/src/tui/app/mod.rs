@@ -38,6 +38,8 @@ pub struct TuiConfig {
     /// `CheckQuota` tool in `setup_provider_and_registry`; sharing keeps the
     /// tool reads and the agent writes hitting the same file.
     pub quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
+    /// MCP 按需披露目录（[mcp].on_demand 折叠生效时 Some）。
+    pub mcp_disclosure: Option<Arc<dtcloud_code_core::mcp_disclosure::McpDisclosure>>,
 }
 
 pub(crate) struct TuiSetup {

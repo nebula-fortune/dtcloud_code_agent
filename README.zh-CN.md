@@ -286,6 +286,14 @@ trusted_read_only_tools = ["echo", "wordcount"]
 
 CLI 会在启动时连接已配置的 stdio 与 streamable-HTTP MCP 服务，完成 MCP 握手，通过 `tools/list` 发现工具并注册可执行适配器。连接失败的服务会显示明确警告并跳过。工具以 `mcp__<server>__<tool>` 形式暴露。`${VAR}` / `${VAR:-default}` 会在 command/args/env/url/headers 中展开。
 
+**按需披露（on-demand disclosure）。** MCP 工具较多时不再把全部 schema 注入每轮请求，而是折叠成一份轻量目录，由内置 `mcp_tools` 工具按需 `search` / `enable`，启用后的工具才进入后续请求的 tools 列表（未启用就被调用时返回引导错误）。由 `[mcp]` 段控制：
+
+```toml
+[mcp]
+on_demand = "auto"          # auto（默认，超过阈值才折叠）| always | off
+disclosure_threshold = 15   # auto 模式的折叠阈值（工具总数大于该值才折叠）
+```
+
 ## 路线图
 
 详见 [ROADMAP.zh-CN.md](./ROADMAP.zh-CN.md) 基于与 AtomCode 差距分析的完整计划。

@@ -94,5 +94,7 @@ pub(crate) fn empty_state(
         user_overrode_model: false,
         // 阶段 34：上一 turn 的 prompt，用于判断 Retry
         last_prompt: None,
+        // MCP 按需披露目录：默认不挂（MCP 工具全量注册的旧行为）
+        mcp_disclosure: None,
     }
 }

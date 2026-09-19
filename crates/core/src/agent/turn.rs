@@ -248,9 +248,23 @@ impl Agent {
             self.captured_registry_version
                 .store(version.0, std::sync::atomic::Ordering::Relaxed);
 
+            // ── MCP 按需披露：已启用工具的 schema 追加到 registry schemas ──
+            // 披露开启时 MCP 工具不在 registry（目录折叠），启用集由模型经
+            // `mcp_tools` enable 增长。启用集为空时直接复用 registry 的缓存
+            // 快照（Arc 零拷贝），非空才 clone 合并——启用集小且低频变更，
+            // 每轮合并的成本远低于缓存同步的复杂度。
+            let tools = match &self.mcp_disclosure {
+                Some(disclosure) if disclosure.enabled_count() > 0 => {
+                    let mut merged = (*self.tool_registry.schemas()).clone();
+                    merged.extend(disclosure.enabled_schemas());
+                    std::sync::Arc::new(merged)
+                }
+                _ => self.tool_registry.schemas(),
+            };
+
             let request = Request {
                 messages: self.session.messages_arc(),
-                tools: self.tool_registry.schemas(),
+                tools,
                 model: self.model_override.clone(),
                 reasoning_effort: self.reasoning_effort,
             };

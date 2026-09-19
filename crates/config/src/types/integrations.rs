@@ -38,6 +38,57 @@ fn default_mcp_transport() -> String {
     "stdio".to_string()
 }
 
+/// `[mcp]` 段：MCP 按需披露（on-demand disclosure）配置。
+///
+/// 背景：启动时把每个 MCP server 的全部工具 schema 注入每一轮 LLM 请求，
+/// 工具多时既烧 prompt token 也污染上下文。按需披露把工具折叠为一份
+/// 轻量目录，由内置 `mcp_tools` 工具按需 search/enable，启用后的工具
+/// 才进入后续请求的 tools 列表。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpConfig {
+    /// 按需披露模式：
+    /// - `"auto"`（默认）：MCP 工具总数超过 `disclosure_threshold` 才折叠；
+    /// - `"always"`：只要配置了 MCP server 就折叠；
+    /// - `"off"` / 其他取值：保持旧行为（全量注册进 registry）。
+    #[serde(default = "default_mcp_on_demand")]
+    pub on_demand: String,
+    /// `auto` 模式的折叠阈值：MCP 工具总数 **大于** 该值才启用按需披露。
+    /// 默认 15——低于此数时直接注入的 token 开销通常小于一次 search+enable
+    /// 往返的额外轮次成本。
+    #[serde(default = "default_mcp_disclosure_threshold")]
+    pub disclosure_threshold: usize,
+}
+
+fn default_mcp_on_demand() -> String {
+    "auto".to_string()
+}
+
+fn default_mcp_disclosure_threshold() -> usize {
+    15
+}
+
+impl Default for McpConfig {
+    fn default() -> Self {
+        Self {
+            on_demand: default_mcp_on_demand(),
+            disclosure_threshold: default_mcp_disclosure_threshold(),
+        }
+    }
+}
+
+impl McpConfig {
+    /// 非法取值一律回落 `auto`（与 `[sandbox].os` 的 fail-closed 惯例一致，
+    /// 但这里是纯性能开关，回落而非报错）。
+    #[must_use]
+    pub fn on_demand_mode(&self) -> &'static str {
+        match self.on_demand.as_str() {
+            "always" => "always",
+            "off" => "off",
+            _ => "auto",
+        }
+    }
+}
+
 /// A plugin (MCP server) entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginEntry {

@@ -224,3 +224,66 @@ tokens_per_window = 200_000
         "expected quota model key parsed under Config.quota"
     );
 }
+
+#[test]
+fn mcp_config_defaults_to_auto_disclosure() {
+    let m = McpConfig::default();
+    assert_eq!(m.on_demand, "auto");
+    assert_eq!(m.disclosure_threshold, 15);
+}
+
+#[test]
+fn mcp_config_parses_from_toml() {
+    let toml_text = r#"
+on_demand = "always"
+disclosure_threshold = 5
+"#;
+    let m: McpConfig = toml::from_str(toml_text).unwrap();
+    assert_eq!(m.on_demand, "always");
+    assert_eq!(m.disclosure_threshold, 5);
+}
+
+#[test]
+fn mcp_config_empty_toml_uses_defaults() {
+    let m: McpConfig = toml::from_str("").unwrap();
+    assert_eq!(m.on_demand, "auto");
+    assert_eq!(m.disclosure_threshold, 15);
+}
+
+#[test]
+fn config_includes_mcp_section() {
+    let toml_text = r#"
+[mcp]
+on_demand = "off"
+"#;
+    let c: Config = toml::from_str(toml_text).unwrap();
+    assert_eq!(c.mcp.on_demand, "off");
+    // 未给的字段走默认
+    assert_eq!(c.mcp.disclosure_threshold, 15);
+}
+
+#[test]
+fn mcp_on_demand_mode_falls_back_to_auto_on_bogus_value() {
+    let m = McpConfig {
+        on_demand: "yes-please".to_string(),
+        disclosure_threshold: 3,
+    };
+    assert_eq!(m.on_demand_mode(), "auto");
+    assert_eq!(McpConfig::default().on_demand_mode(), "auto");
+    assert_eq!(
+        McpConfig {
+            on_demand: "always".to_string(),
+            disclosure_threshold: 0
+        }
+        .on_demand_mode(),
+        "always"
+    );
+    assert_eq!(
+        McpConfig {
+            on_demand: "off".to_string(),
+            disclosure_threshold: 0
+        }
+        .on_demand_mode(),
+        "off"
+    );
+}
