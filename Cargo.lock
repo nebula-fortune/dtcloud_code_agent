@@ -1174,6 +1174,7 @@ dependencies = [
  "dtcloud-code-core",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.19",
  "tokio",
  "tracing",
