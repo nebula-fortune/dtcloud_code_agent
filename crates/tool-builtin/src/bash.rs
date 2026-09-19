@@ -62,6 +62,15 @@ pub struct Bash {
     /// `change_dir` 写入的工作目录覆盖：模型未显式传 `workdir` 时作为
     /// 子进程 cwd。进程全局 cwd 永不被修改（serve 多会话漂移修复）。
     workdir_override: Option<crate::change_dir::SharedWorkdir>,
+    /// OS 级沙箱策略（Linux landlock + seccomp，`[sandbox].os`）。
+    /// None = 不启用 OS 强制（默认）。每次 spawn 前 `prepare()`（父进程侧），
+    /// pre_exec 里 apply（子进程侧，规避 fork 后 malloc）。
+    /// 非 unix 目标仅在装配层被写入、不会被读取（policy 恒 None）。
+    #[cfg_attr(not(unix), allow(dead_code))]
+    os_sandbox: Option<Arc<dtcloud_code_core::os_sandbox::OsSandboxPolicy>>,
+    /// `rm` 改写为移入系统回收站（`[sandbox].trash_rm`，装配层注入；
+    /// 构造默认 false 保持单测/旧调用点行为不变——生产链路按 config 注入）。
+    trash_rm: bool,
 }
 
 impl Bash {
@@ -72,6 +81,8 @@ impl Bash {
             remote: None,
             safe_env: true,
             workdir_override: None,
+            os_sandbox: None,
+            trash_rm: false,
         }
     }
 
@@ -96,6 +107,23 @@ impl Bash {
     #[must_use]
     pub fn with_workdir_override(mut self, shared: crate::change_dir::SharedWorkdir) -> Self {
         self.workdir_override = Some(shared);
+        self
+    }
+
+    /// 注入 OS 沙箱策略（仅本地执行路径生效；远程 ssh 子进程不受本地沙箱约束）。
+    #[must_use]
+    pub fn with_os_sandbox(
+        mut self,
+        policy: Arc<dtcloud_code_core::os_sandbox::OsSandboxPolicy>,
+    ) -> Self {
+        self.os_sandbox = Some(policy);
+        self
+    }
+
+    /// 启用 `rm` → 系统回收站改写（见 `try_rewrite_rm_to_trash`）。
+    #[must_use]
+    pub fn with_trash_rm(mut self, enabled: bool) -> Self {
+        self.trash_rm = enabled;
         self
     }
 }
@@ -276,6 +304,54 @@ fn apply_safe_env_tokio(cmd: &mut tokio::process::Command, safe_env: bool) {
     }
 }
 
+// ───────────────── Windows OS 沙箱执行路径（二期） ─────────────────
+
+/// Windows 受限执行的 env 对：safe_env 时白名单子集，否则继承父环境。
+#[cfg(windows)]
+fn windows_env_pairs(safe_env: bool) -> Vec<(String, String)> {
+    if safe_env {
+        safe_env_subset()
+    } else {
+        std::env::vars().collect()
+    }
+}
+
+/// Windows 受限模式下 Git Bash 可用性探测（OnceLock 缓存）：
+/// 先放行 msys 命名对象（Low 标签），再以受限 token 跑 `bash -c exit`——
+/// 放行失败或 bash 仍 fatal（异常环境）时返回 false，工具给出明确指引。
+#[cfg(windows)]
+fn windows_bash_sandbox_usable() -> bool {
+    use std::sync::OnceLock;
+    static USABLE: OnceLock<bool> = OnceLock::new();
+    *USABLE.get_or_init(|| {
+        // 先放行 msys 命名对象（BaseNamedObjects\msys-* 子树打 Low 标签），
+        // 再探测受限 bash 真实可用性
+        if !dtcloud_code_core::os_sandbox_msys::ensure_msys_relaxed() {
+            return false;
+        }
+        let policy = dtcloud_code_core::os_sandbox::OsSandboxPolicy {
+            mode: dtcloud_code_core::os_sandbox::OsSandboxMode::ReadOnly,
+            workspace_root: std::env::current_dir().unwrap_or_default(),
+            extra_writable: vec![],
+        };
+        let cmdline = windows_bash_command_line("exit 0");
+        let env_pairs = windows_env_pairs(true);
+        match dtcloud_code_core::os_sandbox_win::run_capture(&policy, &cmdline, None, &env_pairs) {
+            Ok(out) => out.code == Some(0),
+            Err(_) => false,
+        }
+    })
+}
+
+/// 把 `bash -c <command>` 组装成 CreateProcessAsUser 的命令行（MSVC 参数
+/// 引用规则：外层双引号、内层 `"` 转义为 `\"`、反斜杠翻倍仅影响贴引号处；
+/// 此处采取保守做法：全部反斜杠翻倍后再转义引号，bash 的 CRT 解析兼容）。
+#[cfg(windows)]
+fn windows_bash_command_line(command: &str) -> String {
+    let escaped = command.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("bash -c \"{escaped}\"")
+}
+
 #[async_trait]
 impl Tool for Bash {
     fn name(&self) -> &'static str {
@@ -330,6 +406,14 @@ impl Tool for Bash {
             return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
                 "Refused by bash safety check: {reason}. If this is a false positive, run the command manually."
             )));
+        }
+
+        // rm → 系统回收站改写：仅本地路径、且整条命令是单个 rm 调用时接管
+        // （复合命令/带分隔符的一律放行原流程）。接管的调用不再 spawn bash。
+        if self.trash_rm && self.remote.is_none() {
+            if let Some(result) = try_rewrite_rm_to_trash(&command).await {
+                return result;
+            }
         }
 
         // workdir（可选）：仅作用于本次子进程，不改进程全局 cwd。
@@ -402,12 +486,97 @@ impl Tool for Bash {
             return self.spawn_background(&command, workdir).await;
         }
 
+        // Windows OS 沙箱（restricted token + Low IL）：无 pre_exec 挂点，
+        // 整个 spawn 走 os_sandbox_win 的 CreateProcessAsUserW 封装。
+        // Git Bash 兼容：msys 运行时依赖 \BaseNamedObjects\msys-* 命名对象，
+        // 守卫内先放行该子树（打 Low 标签）再探测受限 bash 真实可用性；
+        // 放行失败/异常环境仍给出明确指引，避免静默劣化。
+        #[cfg(windows)]
+        if let Some(policy) = &self.os_sandbox {
+            use std::os::windows::process::ExitStatusExt;
+            if !windows_bash_sandbox_usable() {
+                return Err(dtcloud_code_core::error::CoreError::ToolError(
+                    "Windows OS 沙箱与 Git Bash 的 msys 运行时不兼容（Low IL 无法创建 msys 全局命名对象）。
+                     请将 [sandbox].os 设为 \"off\"（或等待 msys 命名对象放行支持），
+                     或在 Linux 上使用完整沙箱。".to_string(),
+                ));
+            }
+            let env_pairs = windows_env_pairs(self.safe_env);
+            let cmdline = windows_bash_command_line(&command);
+            let cwd = workdir.clone();
+            let policy = policy.clone();
+            // run_capture 是阻塞 FFI（含等待子进程），放阻塞线程 + 沿用
+            // 前台超时（超时无法精准击杀受限子进程——见模块注释的已知限制）
+            let spawned = tokio::task::spawn_blocking(move || {
+                dtcloud_code_core::os_sandbox_win::run_capture(
+                    &policy,
+                    &cmdline,
+                    cwd.as_deref(),
+                    &env_pairs,
+                )
+            });
+            let output =
+                tokio::time::timeout(std::time::Duration::from_secs(timeout_seconds), spawned)
+                    .await
+                    .map_err(|_| {
+                        dtcloud_code_core::error::CoreError::ToolError(
+                            "command timed out".to_string(),
+                        )
+                    })?
+                    .map_err(|e| {
+                        dtcloud_code_core::error::CoreError::ToolError(format!(
+                            "sandboxed spawn failed: {e}"
+                        ))
+                    })?
+                    .map_err(|e| {
+                        dtcloud_code_core::error::CoreError::ToolError(format!(
+                            "failed to run sandboxed command: {e}"
+                        ))
+                    })?;
+            let status = match output.code {
+                Some(code) => std::process::ExitStatus::from_raw(code as u32),
+                None => std::process::ExitStatus::from_raw(1),
+            };
+            let mut out = render_output(&output.stdout, &output.stderr, status);
+            if timeout_clamped {
+                out.push_str(&format!(
+                    "
+[note: timeout_seconds clamped to {MAX_TIMEOUT_SECONDS}s]"
+                ));
+            }
+            return Ok(out);
+        }
+        if args.run_in_background {
+            return self.spawn_background(&command, workdir).await;
+        }
+
+        // 本地 OS 沙箱（Linux landlock + seccomp）：父进程侧 prepare，
+        // spawn 的 pre_exec 里 apply。prepare 失败 fail-closed——显式开启
+        // 沙箱的用户应得到响亮的错误而不是静默降级（非 Linux 平台 policy
+        // 恒为 None，不会走到 prepare）。cfg(unix)：pre_exec 仅 unix 存在。
+        #[cfg(unix)]
+        let prepared_sandbox = match &self.os_sandbox {
+            Some(policy) => Some(std::sync::Arc::new(
+                policy
+                    .prepare()
+                    .map_err(dtcloud_code_core::error::CoreError::ToolError)?,
+            )),
+            None => None,
+        };
+
         let output = tokio::time::timeout(std::time::Duration::from_secs(timeout_seconds), {
             let mut cmd = tokio::process::Command::new("bash");
             cmd.kill_on_drop(true).arg("-c").arg(&command);
             apply_safe_env_tokio(&mut cmd, self.safe_env);
             if let Some(wd) = &workdir {
                 cmd.current_dir(wd);
+            }
+            #[cfg(unix)]
+            if let Some(prepared) = &prepared_sandbox {
+                let prepared = std::sync::Arc::clone(prepared);
+                unsafe {
+                    cmd.pre_exec(move || prepared.apply().map_err(std::io::Error::other));
+                }
             }
             cmd.output()
         })
@@ -487,6 +656,21 @@ impl Bash {
         };
 
         let cmd_for_spawn = command.to_string();
+        // 后台受限路径需要 policy；与前台共享一次 prepare 的标注结果不可行
+        // （闭包 move），这里持 Arc 引用
+        let os_sandbox_ref = self.os_sandbox.clone();
+
+        // OS 沙箱：后台路径同样生效（非 Linux 平台 policy 恒为 None，
+        // prepare 不会被调用）。cfg(unix)：下方 pre_exec 仅 unix 存在。
+        #[cfg(unix)]
+        let prepared_sandbox = match &self.os_sandbox {
+            Some(policy) => Some(std::sync::Arc::new(
+                policy
+                    .prepare()
+                    .map_err(dtcloud_code_core::error::CoreError::ToolError)?,
+            )),
+            None => None,
+        };
 
         // Detached spawn: std{out,err} → log file (when available), stdin
         // → /dev/null, process detached from the agent's process group.
@@ -494,6 +678,20 @@ impl Bash {
         // actually `kill <pid>` (previously we returned this counter, which
         // made the advertised pid useless).
         let pid = tokio::task::spawn_blocking(move || -> std::io::Result<u32> {
+            // Windows OS 沙箱：后台路径同样走受限 spawn（stdio=日志文件）
+            #[cfg(windows)]
+            if let (Some(policy), Some(log_path)) = (&os_sandbox_ref, log_path_opt.as_deref()) {
+                let env_pairs = windows_env_pairs(safe_env);
+                let cmdline = windows_bash_command_line(&cmd_for_spawn);
+                return dtcloud_code_core::os_sandbox_win::run_detached(
+                    policy,
+                    &cmdline,
+                    workdir.as_deref(),
+                    &env_pairs,
+                    std::path::Path::new(log_path),
+                )
+                .map_err(|e| std::io::Error::other(e.to_string()));
+            }
             let log_file = match log_path_opt {
                 Some(path) => Some(
                     std::fs::OpenOptions::new()
@@ -525,10 +723,15 @@ impl Bash {
             #[cfg(unix)]
             {
                 use std::os::unix::process::CommandExt;
+                let sandbox_to_apply = prepared_sandbox;
                 unsafe {
-                    child.pre_exec(|| {
+                    child.pre_exec(move || {
                         // 成为新会话组长，脱离控制终端，父进程退出后仍继续运行
                         let _ = setsid();
+                        // OS 沙箱在脱离会话之后应用（单闭包注册，顺序确定）
+                        if let Some(prepared) = &sandbox_to_apply {
+                            prepared.apply().map_err(std::io::Error::other)?;
+                        }
                         Ok(())
                     });
                 }
@@ -574,6 +777,166 @@ impl Bash {
 #[cfg(unix)]
 extern "C" {
     fn setsid() -> i32;
+}
+
+// ───────────────────── rm → 系统回收站改写 ─────────────────────
+
+/// 使改写 bail 的 shell 元字符：命令一旦包含这些就不再是"单个 rm 调用"
+/// （复合命令、重定向、命令替换、变量展开），放行原流程交权限门处置。
+const RM_REWRITE_METACHARS: [char; 10] = ['&', '|', ';', '`', '(', ')', '>', '<', '$', '\n'];
+
+/// rm 改写支持的 flag 集合：-r/-R（递归）与 -f（忽略不存在）及其组合
+/// （-rf/-fr/-Rf…）。出现任何其他 flag（-i/--interactive/-v/--…）一律不接管。
+fn is_supported_rm_flag_char(c: char) -> bool {
+    matches!(c, 'r' | 'R' | 'f')
+}
+
+/// 最小 shell 词法切分：空白分隔、支持成对的单/双引号（引号内保留空白）。
+/// 引号不成对返回 None（宁可不接管也不解析错路径）。
+fn tokenize_simple(command: &str) -> Option<Vec<String>> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    for ch in command.chars() {
+        match quote {
+            Some(q) => {
+                if ch == q {
+                    quote = None;
+                } else {
+                    current.push(ch);
+                }
+            }
+            None => match ch {
+                '\'' | '"' => quote = Some(ch),
+                c if c.is_whitespace() => {
+                    if !current.is_empty() {
+                        tokens.push(std::mem::take(&mut current));
+                    }
+                }
+                c => current.push(c),
+            },
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    Some(tokens)
+}
+
+/// 尝试把整条命令识别为"可接管的 rm 调用"。返回 None 表示不满足接管条件
+/// （调用方继续原流程）；Some((paths, recursive, force)) 表示可改写。
+fn parse_plain_rm(command: &str) -> Option<(Vec<String>, bool, bool)> {
+    if command
+        .chars()
+        .any(|c| RM_REWRITE_METACHARS.contains(&c) || c == '\r')
+    {
+        return None;
+    }
+    let tokens = tokenize_simple(command)?;
+    let mut iter = tokens.into_iter();
+    if iter.next()? != "rm" {
+        return None;
+    }
+    let mut recursive = false;
+    let mut force = false;
+    let mut paths = Vec::new();
+    for token in iter {
+        if token.starts_with('-') && token.len() > 1 {
+            // flag 簇（-rf）：每个字符都必须在支持集合内
+            if !token.chars().skip(1).all(is_supported_rm_flag_char) {
+                return None;
+            }
+            recursive |= token.contains('r') || token.contains('R');
+            force |= token.contains('f');
+        } else {
+            paths.push(token);
+        }
+    }
+    if paths.is_empty() {
+        // rm 无操作数：交给真实 rm 输出它的用法错误，语义一致
+        return None;
+    }
+    Some((paths, recursive, force))
+}
+
+/// rm → 系统回收站：把"整条命令是单个 rm 调用"的场景改写为移入回收站
+/// （Windows 回收站 / Linux freedesktop Trash），可从系统回收站恢复。
+/// 返回 Some(Result) 表示已接管；None 表示不满足条件，走原 bash 流程。
+/// 输出仿 rm：成功无输出（附一行回收站注记）；`-f` 静默吞"文件不存在"；
+/// 无 `-f` 时缺失文件按 rm 语义报错（stderr 文案 + exit 1）。
+async fn try_rewrite_rm_to_trash(command: &str) -> Option<Result<String>> {
+    let (paths, recursive, force) = parse_plain_rm(command)?;
+
+    // trash crate 走系统 API（Windows COM / freedesktop），放阻塞线程执行
+    let moved = tokio::task::spawn_blocking(move || -> Vec<(String, std::io::Result<()>)> {
+        paths
+            .into_iter()
+            .map(|path| {
+                let result = if !std::path::Path::new(&path).exists() {
+                    // 与 rm 一致：-f 静默；否则报 cannot remove
+                    if force {
+                        Ok(())
+                    } else {
+                        Err(std::io::Error::new(
+                            std::io::ErrorKind::NotFound,
+                            "No such file or directory",
+                        ))
+                    }
+                } else if !recursive && std::path::Path::new(&path).is_dir() {
+                    // 与 rm 一致：不带 -r 删目录报错
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::IsADirectory,
+                        "is a directory",
+                    ))
+                } else {
+                    trash::delete(&path).map_err(std::io::Error::other)
+                };
+                (path, result)
+            })
+            .collect()
+    })
+    .await;
+
+    let moved = match moved {
+        Ok(moved) => moved,
+        Err(e) => {
+            return Some(Err(dtcloud_code_core::error::CoreError::ToolError(
+                format!("trash task failed: {e}"),
+            )));
+        }
+    };
+
+    let mut out = String::new();
+    let mut failed = false;
+    for (path, result) in moved {
+        match result {
+            Ok(()) => {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                out.push_str(&format!("[trash] moved to recycle bin: {path}"));
+            }
+            Err(e) => {
+                failed = true;
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                // 仿 rm 的 stderr 文案；trash 失败也走同一出口（exit 1）
+                out.push_str(&format!("rm: cannot remove '{path}': {e}"));
+            }
+        }
+    }
+    if failed {
+        out.push_str("\n[exit code: 1]");
+    } else {
+        out.push_str(
+            "\n[note: rm was rewritten to a move into the OS recycle bin/trash; recoverable from there]",
+        );
+    }
+    Some(Ok(out))
 }
 
 #[cfg(test)]
@@ -1062,5 +1425,140 @@ mod tests {
             !out.trim().is_empty(),
             "HOME 应在白名单内能透传，实际 stdout={out:?}"
         );
+    }
+}
+
+// ───────────────────── rm→trash 改写测试 ─────────────────────
+
+#[cfg(test)]
+mod trash_rewrite_tests {
+    use super::*;
+
+    /// 命令里的路径统一正斜杠：真实 bash 分支（未接管的复合命令）会把
+    /// 未加引号的反斜杠当转义吃掉，Windows 路径必须转写。
+    fn posix(path: &std::path::Path) -> String {
+        path.display().to_string().replace('\\', "/")
+    }
+
+    async fn run_trash_bash(command: &str) -> String {
+        let bash = Bash::new().with_trash_rm(true);
+        bash.execute(serde_json::json!({ "command": command }))
+            .await
+            .expect("execute ok")
+    }
+
+    #[test]
+    fn tokenize_simple_handles_quotes_and_bails_on_unbalanced() {
+        assert_eq!(
+            tokenize_simple(r#"rm "a b.txt" 'c d'"#).unwrap(),
+            vec!["rm".to_string(), "a b.txt".to_string(), "c d".to_string()]
+        );
+        assert_eq!(
+            tokenize_simple("rm plain.txt").unwrap(),
+            vec!["rm".to_string(), "plain.txt".to_string()]
+        );
+        assert!(tokenize_simple("rm 'unclosed").is_none());
+    }
+
+    #[test]
+    fn parse_plain_rm_accepts_supported_flags_only() {
+        let (paths, recursive, force) = parse_plain_rm("rm -rf a b").unwrap();
+        assert_eq!(paths, vec!["a".to_string(), "b".to_string()]);
+        assert!(recursive && force);
+
+        let (_, recursive, force) = parse_plain_rm("rm -R x").unwrap();
+        assert!(recursive && !force);
+
+        // 不接管：复合命令 / 重定向 / 变量 / 其他 flag / 非 rm / 无操作数
+        assert!(parse_plain_rm("rm a && rm b").is_none());
+        assert!(parse_plain_rm("rm a > log").is_none());
+        assert!(parse_plain_rm("rm $FILE").is_none());
+        assert!(parse_plain_rm("rm -i a").is_none());
+        assert!(parse_plain_rm("rm --interactive a").is_none());
+        assert!(parse_plain_rm("ls a").is_none());
+        assert!(parse_plain_rm("rm").is_none());
+    }
+
+    #[tokio::test]
+    async fn plain_rm_moves_file_to_trash_and_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("victim.txt");
+        std::fs::write(&file, "data").unwrap();
+
+        let out = run_trash_bash(&format!("rm {}", posix(&file))).await;
+
+        assert!(
+            !file.exists(),
+            "file must be gone from its original location"
+        );
+        assert!(out.contains("[trash] moved to recycle bin"), "out: {out}");
+        assert!(out.contains("recoverable"), "out: {out}");
+    }
+
+    #[tokio::test]
+    async fn rm_force_swallows_missing_and_plain_rm_reports_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("nope.txt");
+
+        let out = run_trash_bash(&format!("rm -f {}", posix(&missing))).await;
+        assert!(!out.contains("cannot remove"), "-f must stay silent: {out}");
+
+        let out = run_trash_bash(&format!("rm {}", posix(&missing))).await;
+        assert!(out.contains("cannot remove"), "out: {out}");
+        assert!(out.contains("[exit code: 1]"), "out: {out}");
+    }
+
+    #[tokio::test]
+    async fn rm_directory_without_r_mimics_rm_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("sub");
+        std::fs::create_dir(&target).unwrap();
+
+        let out = run_trash_bash(&format!("rm {}", posix(&target))).await;
+        assert!(out.contains("is a directory"), "out: {out}");
+        assert!(out.contains("[exit code: 1]"), "out: {out}");
+        assert!(target.exists(), "directory must not be trashed without -r");
+    }
+
+    #[tokio::test]
+    async fn rm_recursive_trashes_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("tree");
+        std::fs::create_dir_all(target.join("nested")).unwrap();
+        std::fs::write(target.join("nested/f.txt"), "x").unwrap();
+
+        let out = run_trash_bash(&format!("rm -r {}", posix(&target))).await;
+
+        assert!(!target.exists(), "directory must be trashed");
+        assert!(out.contains("[trash]"), "out: {out}");
+    }
+
+    #[tokio::test]
+    async fn compound_rm_falls_back_to_real_bash() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("c.txt");
+        std::fs::write(&file, "x").unwrap();
+
+        let out = run_trash_bash(&format!("echo marker && rm {}", posix(&file))).await;
+
+        // 未接管：真实 bash 执行（有 stdout marker、无 trash 注记），文件被真实 rm 删除
+        assert!(out.contains("marker"), "out: {out}");
+        assert!(
+            !out.contains("[trash]"),
+            "compound must not be rewritten: {out}"
+        );
+        assert!(!file.exists(), "real rm must have removed the file");
+    }
+
+    #[tokio::test]
+    async fn quoted_paths_are_trashed() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("with space.txt");
+        std::fs::write(&file, "x").unwrap();
+
+        let out = run_trash_bash(&format!("rm \"{}\"", posix(&file))).await;
+
+        assert!(!file.exists(), "quoted path must be trashed");
+        assert!(out.contains("[trash]"), "out: {out}");
     }
 }

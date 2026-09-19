@@ -46,7 +46,7 @@ use crate::detect::{self, LanguageServer};
 use dtcloud_code_core::error::{CoreError, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, OnceCell};
@@ -93,6 +93,12 @@ struct PoolInner {
     /// True while the background idle-sweeper task is alive. Set under the
     /// map lock by the first insert / cleared by the sweeper before exit.
     sweeper_running: AtomicBool,
+    /// 清扫器心跳（毫秒，粗粒度即可）：用于检测"标志仍为 true 但清扫任务
+    /// 已随其所属 runtime 一起死亡"的僵尸态——进程级池会被多个短命 runtime
+    ///（如每个 #[tokio::test]）先后使用，sweeper spawn 在首个 runtime 上，
+    /// 该 runtime 关闭后任务静默消失而标志永不复位，池从此无人清扫、
+    /// LSP 子进程泄漏（模块文档记录的"漏过 3 个 rust-analyzer"）。
+    sweeper_heartbeat_ms: AtomicU64,
 }
 
 /// Shared, process-global pool.
@@ -160,6 +166,7 @@ impl LspClientPool {
                 idle_timeout,
                 sweep_interval,
                 sweeper_running: AtomicBool::new(false),
+                sweeper_heartbeat_ms: AtomicU64::new(0),
             }),
         }
     }
@@ -270,12 +277,30 @@ impl LspClientPool {
     /// Start the idle sweeper if it isn't running. Must be called while the
     /// map lock is held so the running flag can't race with the sweeper's
     /// exit check.
+    ///
+    /// 僵尸清扫器检测：标志为 true 但心跳超过 2 个清扫周期未更新 →
+    /// 清扫任务已死（其 runtime 已关闭）→ 强制接管，在**当前存活的**
+    /// runtime 上重启清扫。旧任务即使残骸尚存也无害：它已不可能再运行。
     fn ensure_sweeper(&self) {
-        if self.inner.sweeper_running.swap(true, Ordering::AcqRel) {
+        if !self.inner.sweeper_running.swap(true, Ordering::AcqRel) {
+            self.inner
+                .sweeper_heartbeat_ms
+                .store(now_ms(), Ordering::Release);
+            let inner = Arc::clone(&self.inner);
+            tokio::spawn(sweeper_loop(inner));
             return;
         }
-        let inner = Arc::clone(&self.inner);
-        tokio::spawn(sweeper_loop(inner));
+        let last = self.inner.sweeper_heartbeat_ms.load(Ordering::Acquire);
+        let stale = last > 0
+            && now_ms().saturating_sub(last) > 2 * self.inner.sweep_interval.as_millis() as u64;
+        if stale {
+            // 僵尸接管：复位心跳并在当前 runtime 重启
+            self.inner
+                .sweeper_heartbeat_ms
+                .store(now_ms(), Ordering::Release);
+            let inner = Arc::clone(&self.inner);
+            tokio::spawn(sweeper_loop(inner));
+        }
     }
 
     /// Mark the entry under `key` as unhealthy and evict it. The next
@@ -338,12 +363,22 @@ impl LspClientPool {
     }
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// Background idle-eviction loop. Sleeps `sweep_interval`, then drops every
 /// entry idle for longer than `idle_timeout`. Exits (and clears the running
 /// flag) once the pool is empty; the next insert starts it again.
 async fn sweeper_loop(inner: Arc<PoolInner>) {
     loop {
         tokio::time::sleep(inner.sweep_interval).await;
+        inner
+            .sweeper_heartbeat_ms
+            .store(now_ms(), Ordering::Release);
         let mut evicted = Vec::new();
         let empty = {
             let mut guard = inner.map.lock().await;
@@ -775,5 +810,123 @@ done
             "fast key must not wait behind another key's cold start"
         );
         slow_handle.await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod runtime_drop_regression {
+    use super::*;
+
+    /// 回归：runtime 在 start 进行中被 drop（外层 timeout 放弃）时，
+    /// 后续在新 runtime 上使用同一个**进程级池**不得卡死。
+    /// 场景即 LSP-in-write 在高负载下的实际挂法：
+    /// diag 8s 超时 → start future 被 drop → 测试 runtime 关闭 →
+    /// OnceLock 池留有僵尸状态 → 之后任何 .rs 写入的测试永远不退出。
+    #[test]
+    fn pool_survives_runtime_drop_mid_start() {
+        // 1. 构造假 rust-analyzer（存活 600s、不响应 initialize）并前置 PATH
+        let fixture_dir = std::env::temp_dir().join("dt-lsp-fake-ra");
+        std::fs::create_dir_all(&fixture_dir).unwrap();
+        let fake = fixture_dir.join("rust-analyzer.exe");
+        let source = std::env::temp_dir().join("dt-lsp-fake-ra-main.rs");
+        std::fs::write(
+            &source,
+            "fn main() { std::thread::sleep(std::time::Duration::from_secs(600)); }\n",
+        )
+        .unwrap();
+        let rustc = std::process::Command::new("rustc")
+            .arg(&source)
+            .arg("-o")
+            .arg(&fake)
+            .output()
+            .expect("rustc available in test env");
+        assert!(rustc.status.success(), "fake server build failed");
+
+        let old_path = std::env::var("PATH").unwrap_or_default();
+        let fixture_str = fixture_dir.to_string_lossy().into_owned();
+        std::env::set_var("PATH", format!("{fixture_str};{old_path}"));
+
+        // 2. 线程 A：独立 runtime 上对进程行为复刻——超时放弃 start 后关闭 runtime
+        let file = std::env::temp_dir().join("dt-lsp-regression/src/main.rs");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "fn main() {}\n").unwrap();
+        let file_str = file.to_string_lossy().into_owned();
+
+        let victim = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let pool = LspClientPool::new();
+                // 模拟 diag_feedback 的 8s 超时放弃（缩短到 2s 加速回归）
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    pool.get_or_start_for_file(&file_str),
+                )
+                .await;
+            });
+            // rt 在此 drop——旧实现若在此卡死，join 超时暴露
+        });
+
+        let finished = victim.join();
+        std::env::set_var("PATH", old_path);
+        assert!(
+            finished.is_ok(),
+            "runtime drop wedged on in-flight LSP start (regression)"
+        );
+    }
+}
+
+#[cfg(test)]
+mod two_runtime_regression {
+    /// 终裁复现：复刻 LSP-in-write 生产路径——真实 rust-analyzer +
+    /// 两个先后关闭的 current_thread runtime 接力使用同一个池条目。
+    /// 旧实现若在第二个 runtime（或第一个的 drop）卡死，join 超时暴露。
+    #[test]
+    fn two_runtimes_share_pool_entry_without_wedging() {
+        // 临时小项目（Cargo.toml 触发 RA 的 root 检测）
+        let proj = tempfile::tempdir().unwrap();
+        std::fs::write(
+            proj.path().join("Cargo.toml"),
+            "[package]\nname = \"x\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        let src = proj.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("main.rs"), "fn main() {}\n").unwrap();
+        let file = src.join("main.rs").to_string_lossy().into_owned();
+
+        for round in 0..2 {
+            let file = file.clone();
+            let victim = std::thread::Builder::new()
+                .name(format!("rt-{round}"))
+                .spawn(move || {
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .unwrap();
+                    rt.block_on(async {
+                        let pool = super::LspClientPool::new();
+                        // 与 diag_feedback 同款超时组合：start 8s / 诊断 3s
+                        let client = tokio::time::timeout(
+                            std::time::Duration::from_secs(8),
+                            pool.get_or_start_for_file(&file),
+                        )
+                        .await;
+                        if let Ok(Ok(client)) = client {
+                            let _ = tokio::time::timeout(
+                                std::time::Duration::from_secs(3),
+                                client.diagnostics(&file),
+                            )
+                            .await;
+                        }
+                    });
+                    // rt drop 在此发生
+                })
+                .unwrap();
+            let joined = victim.join();
+            assert!(joined.is_ok(), "round {round}: runtime wedged");
+        }
     }
 }

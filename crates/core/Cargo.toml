@@ -28,6 +28,16 @@ chrono = { workspace = true, features = ["serde"] }
 uuid = { workspace = true }
 dtcloud-code-config = { workspace = true }
 
+# OS 沙箱一期：仅 Linux 目标引入（seccompiler 0.4 在非 Linux 目标无法编译；
+# 代码侧所有引用都在 cfg(target_os = "linux") 下）
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = { workspace = true }
+seccompiler = { workspace = true }
+libc = { workspace = true }
+
 [dev-dependencies]
 tempfile.workspace = true
 serial_test = "3"

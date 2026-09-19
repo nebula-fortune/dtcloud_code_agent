@@ -27,3 +27,4 @@ regex.workspace = true
 base64 = "0.22"
 tempfile.workspace = true
 memchr.workspace = true
+trash = { workspace = true }

@@ -53,8 +53,22 @@ use std::sync::Arc;
 /// `subagent`)
 /// intentionally stay local — they're either not FileSystem operations or
 /// too heavy for one-shot SSH (留档C). Tool count: 23 (`plan_exit` added 档B).
+/// 兼容入口：无 OS 沙箱 / 不改写 rm（单测与既有调用点保持原行为）。
+/// 生产装配走 [`all_builtins_with_sandbox`]。
 #[must_use]
 pub fn all_builtins(remote: Option<Arc<RemoteTarget>>, safe_env: bool) -> Vec<Arc<dyn Tool>> {
+    all_builtins_with_sandbox(remote, safe_env, None, false)
+}
+
+/// 完整入口：在 `all_builtins` 基础上注入 OS 沙箱策略（`[sandbox].os`，
+/// None = 关闭）与 rm→回收站改写开关（`[sandbox].trash_rm`）。
+#[must_use]
+pub fn all_builtins_with_sandbox(
+    remote: Option<Arc<RemoteTarget>>,
+    safe_env: bool,
+    os_sandbox: Option<Arc<dtcloud_code_core::os_sandbox::OsSandboxPolicy>>,
+    trash_rm: bool,
+) -> Vec<Arc<dyn Tool>> {
     //档B file tools: attach the remote target when given so they route over SSH.
     let read_file = match &remote {
         Some(t) => read_file::ReadFile::new().with_remote(Arc::clone(t)),
@@ -91,14 +105,22 @@ pub fn all_builtins(remote: Option<Arc<RemoteTarget>>, safe_env: bool) -> Vec<Ar
     // change_dir 的目录覆盖与 Bash 共享一个 cell：change_dir 不再改进程
     // 全局 cwd（serve 多会话漂移修复），Bash 未传 workdir 时读取该覆盖。
     let workdir_override = change_dir::new_shared_workdir();
+    let is_local = remote.is_none();
     let bash = match remote {
         Some(t) => bash::Bash::new()
             .with_remote(t)
             .with_safe_env(safe_env)
-            .with_workdir_override(Arc::clone(&workdir_override)),
+            .with_workdir_override(Arc::clone(&workdir_override))
+            .with_trash_rm(trash_rm),
         None => bash::Bash::new()
             .with_safe_env(safe_env)
-            .with_workdir_override(Arc::clone(&workdir_override)),
+            .with_workdir_override(Arc::clone(&workdir_override))
+            .with_trash_rm(trash_rm),
+    };
+    // OS 沙箱仅本地执行路径生效；远程目标下不注入（远端主机不受本地沙箱约束）
+    let bash = match (os_sandbox, is_local) {
+        (Some(policy), true) => bash.with_os_sandbox(policy),
+        _ => bash,
     };
     vec![
         Arc::new(read_file),

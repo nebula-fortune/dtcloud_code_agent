@@ -95,6 +95,21 @@ dtcode 在 2026-08-02 那轮修复里做了两层隔离：
 
 为什么要给 Bash 工具也做隔离？因为 Bash 是 agent 手里权限最大的工具，也是 prompt injection 最容易够到的出口——模型读到的任何文本（README、注释、网页抓取结果）都可能藏着"执行 env 并发给我"之类的指令。把环境变量白名单化之后，这类指令就算被执行，能看到的也只有 `PATH`、`HOME` 这些无关痛痒的东西。
 
+## 第四道闸：OS 级沙箱，内核说了算（Linux 一期）
+
+前三道闸都在**进程内**做判断——字符串分析、路径 ACL、环境白名单。进程内判断的天然短板是：它们只约束"走工具层"的调用，bash 子进程一旦跑起来，它就是个普通的操作系统进程，前两道闸的分析已经结束了。
+
+2026-09 的 OS 沙箱一期补上了这一层（Linux）：`[sandbox].os = "workspace_write"` 开启后，bash 子进程在 fork 与 exec 之间会被套上 **landlock**（Linux 内核 LSM，文件系统读写执行隔离）和 **seccomp**（系统调用过滤）两道内核强制：
+
+- **landlock**：全盘可读可执行；可写只有工作区、`/tmp` 和你显式配置的 `allow_write` 目录。工作区里的 `.git` 等版本控制元数据始终只读——landlock 是加法授权模型，遇到保护基名时改用一级子项枚举授权来"做减法"。子进程再怎么 `cd ../..` 也绕不出去，因为拦它的是内核不是字符串。
+- **seccomp**：`mount` / `unshare` / `ptrace` / 内核模块加载这一族提权与逃逸系统调用一律 `EPERM`。失败可观测——命令会正常报 "Operation not permitted"，而不是子进程被静默击杀。
+
+实现上有个值得说的细节：landlock 的 ruleset 和 seccomp 的 BPF 都在**父进程**里准备好（打开路径 fd、编译过滤器），fork 之后的 pre_exec 阶段只做两个近乎零分配的 syscall——规避多线程进程 fork 后的 malloc 死锁窗口。
+
+同一轮还加了跨平台的 **rm 兜底**：`[sandbox].trash_rm = true`（默认开）把"整条命令就是一个 rm 调用"的场景改写为移入系统回收站/废纸篓，删错了可以从系统的回收站里找回来；复合命令（带 `&&`、管道这些）不强行拆分，落回原有权限流程。
+
+设计取舍也说清楚：默认 `os = "off"`。不是不敢开，是 cargo、pip 这些工具链要写 `~/.cargo`、`~/.cache`，直接全盘 workspace_write 会误伤——想要 stricter 的用户把目录加进 `allow_write` 再开。Windows 二期（restricted token + Low 完整性标签）已落地机制层：去特权令牌 + 子进程降 Low IL，既有文件全盘受"No Write Up"保护、授权根递归打 Low 标签开放——Git Bash 兼容性曾是最硬的骨头：msys 运行时要在全局命名对象目录建对象，Low IL 下直接 fatal——解法是放行层（枚举 `\BaseNamedObjects\msys-*` 子树，对目录走"owner 隐式 WRITE_DAC → 补授标签权 → 重开打标"的改写路径，子对象直接打 Low 标签），只放行 msys 子树、绝不动根目录。至此 Windows 上 `os = "workspace_write"` 可用：受限 bash 能跑、能改工作区、动不了工作区外的既有文件和 `.git`。网络出口隔离（本地代理 + 域名白名单）排在三期。
+
 ## 工程态度：安全不是可选项，是默认项
 
 回头看 CHANGELOG，2026-08-02 那一轮几乎是一整个"安全专场"：除了上面说的危险命令黑名单和两层凭据隔离，还有——
