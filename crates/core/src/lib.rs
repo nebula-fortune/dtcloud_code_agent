@@ -41,6 +41,7 @@ pub mod loop_mode;
 pub mod message;
 pub mod model_routing;
 pub mod network;
+pub mod os_sandbox;
 pub mod plan;
 pub mod plugin_install;
 pub mod project_instructions;

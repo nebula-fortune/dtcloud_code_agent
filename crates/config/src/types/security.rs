@@ -61,7 +61,7 @@ impl Default for PermissionsConfig {
 }
 
 /// Sandbox configuration.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SandboxConfig {
     /// Workspace root for file writes (empty = current dir).
     #[serde(default)]
@@ -94,6 +94,44 @@ pub struct SandboxConfig {
     /// ```
     #[serde(default)]
     pub writable_roots: Vec<WritableRootConfig>,
+    /// OS 级沙箱（一期：Linux landlock + seccomp，约束 bash 子进程）：
+    /// - "off"（默认）— 不启用 OS 强制，仅保留既有进程内路径 ACL。
+    /// - "read_only" — 子进程全盘只读（写任何位置都会 EACCES）。
+    /// - "workspace_write" — 工作区 + `/tmp` + `allow_write`/`writable_roots`
+    ///   可写，其余只读；工作区内 `.git/.hg/.svn/.dtcloud-code` 等保护基名
+    ///   仍不可写。注意 cargo/pip 等工具需要写 `~/.cargo`、`~/.cache` 时，
+    ///   需把对应目录加入 `allow_write`。
+    ///
+    /// 无论取值如何，seccomp 危险系统调用封禁（mount/ptrace/unshare 等）
+    /// 在启用时始终生效。
+    #[serde(default)]
+    pub os: String,
+    /// `rm` 改写为移入系统回收站（默认 true）：仅接管"整条命令是单个 rm
+    /// 调用"的场景（支持 -r/-R/-f 及组合），复合命令（含 && | ; 等分隔符）
+    /// 落回原有权限流程。回收站内容可从系统的回收站/废纸篓恢复。
+    #[serde(default = "default_trash_rm")]
+    pub trash_rm: bool,
+}
+
+fn default_trash_rm() -> bool {
+    true
+}
+
+// 手写 Default 与 serde 缺省对齐：trash_rm 默认 true（serde default 同值），
+// 避免"程序化构造 false / TOML 解析 true"的语义漂移。
+impl Default for SandboxConfig {
+    fn default() -> Self {
+        Self {
+            workspace_root: String::new(),
+            allow_write: Vec::new(),
+            forbid_read: Vec::new(),
+            read_only_paths: Vec::new(),
+            deny_paths: Vec::new(),
+            writable_roots: Vec::new(),
+            os: String::new(),
+            trash_rm: default_trash_rm(),
+        }
+    }
 }
 
 /// A writable root entry in `[sandbox]` config (see `SandboxConfig::writable_roots`).
