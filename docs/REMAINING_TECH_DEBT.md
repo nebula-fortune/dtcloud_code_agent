@@ -401,3 +401,11 @@ webui cmd.help 文案进 canonical i18n 后 280.1/276。根因是
   `set_session_title()` 存储层早已就绪（AI 自动起名同路径），无需 schema
   演进；已实现 POST /api/session 重命名端点 + 会话行内编辑（见
   fix/ui-audit-batch6-followups）。
+
+- **rustls RUSTSEC-2026-0285（TLS 1.3 跨加密级别握手消息接受）** —
+  root 与 tauri 两个 workspace 的 Cargo.lock 均锁定在受影响线
+  （0.23.43 / 0.23.41，2026-09 复审；0.23.43 已是当时最新，补丁未发布）。
+  advisory 原文确认握手转录仍被认证、网络位置攻击者无法借此篡改或完成
+  握手，实际危害有限；两侧 deny.toml 已按惯例 ignore + 理由留账。
+  上游发布修复版后：`cargo update -p rustls`（两个 workspace 各一次）、
+  复跑 `cargo deny check`，并删除两侧 ignore 条目与本条。
