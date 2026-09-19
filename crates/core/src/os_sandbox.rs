@@ -129,11 +129,16 @@ impl PreparedOsSandbox {
     pub fn apply(&self) -> Result<(), String> {
         #[cfg(target_os = "linux")]
         {
-            let ruleset = self.ruleset.lock().ok().flatten().ok_or_else(|| {
+            let mut guard = self
+                .ruleset
+                .lock()
+                .map_err(|_| "landlock ruleset 锁中毒".to_string())?;
+            // take 消费语义：每个 PreparedOsSandbox 只服务一次 spawn。
+            let ruleset = guard.take().ok_or_else(|| {
                 "landlock ruleset 已被消费（PreparedOsSandbox 只能 apply 一次）".to_string()
             })?;
             ruleset
-                .apply()
+                .restrict_self()
                 .map_err(|e| format!("landlock apply 失败: {e}"))?;
             seccompiler::apply_filter(&self.filter_program)
                 .map_err(|e| format!("seccomp apply 失败: {e}"))?;
@@ -176,9 +181,10 @@ const BLOCKED_SYSCALLS: [libc::c_long; 19] = [
 
 #[cfg(target_os = "linux")]
 fn prepare_linux(policy: &OsSandboxPolicy) -> Result<PreparedOsSandbox, String> {
+    // landlock 0.4：兼容性走 Compatible trait（0.3 的 TryCompat 已更名）。
     use landlock::{
-        Access, AccessFs, CompatLevel, PathBeneath, PathFd, Ruleset, RulesetAttr,
-        RulesetCreatedAttr, TryCompat, ABI,
+        AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
+        RulesetCreatedAttr, ABI,
     };
     use std::collections::BTreeMap;
 
@@ -198,14 +204,16 @@ fn prepare_linux(policy: &OsSandboxPolicy) -> Result<PreparedOsSandbox, String> 
 
     // 全盘读 + 执行（deny_paths 的禁读由进程内 ACL 负责，见模块注释）。
     // add_rule 是 self-by-value 链式语义，必须接住返回值。
+    let root_fd = PathFd::new("/").map_err(|e| format!("landlock 打开 / 失败: {e}"))?;
     ruleset = ruleset
-        .add_rule(PathBeneath::new(PathFd::new("/")?, read_access))
+        .add_rule(PathBeneath::new(root_fd, read_access))
         .map_err(|e| format!("landlock 授权 / 读失败: {e}"))?;
 
     if policy.mode == OsSandboxMode::WorkspaceWrite {
         for root in write_grant_roots(policy) {
+            let fd = PathFd::new(&root).map_err(|e| format!("landlock 打开 {root:?} 失败: {e}"))?;
             ruleset = ruleset
-                .add_rule(PathBeneath::new(PathFd::new(&root)?, write_access))
+                .add_rule(PathBeneath::new(fd, write_access))
                 .map_err(|e| format!("landlock 授权 {root:?} 写失败: {e}"))?;
         }
     }
@@ -334,14 +342,16 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn from_config_collects_workspace_and_extra_writable() {
-        let mut cfg = SandboxConfig::default();
-        cfg.os = "workspace_write".to_string();
-        cfg.workspace_root = "/tmp/ws".to_string();
-        cfg.allow_write = vec!["/tmp/extra".to_string()];
-        cfg.writable_roots = vec![dtcloud_code_config::WritableRootConfig {
-            root: "/data/shared".to_string(),
-            read_only_subpaths: vec![],
-        }];
+        let cfg = SandboxConfig {
+            os: "workspace_write".to_string(),
+            workspace_root: "/tmp/ws".to_string(),
+            allow_write: vec!["/tmp/extra".to_string()],
+            writable_roots: vec![dtcloud_code_config::WritableRootConfig {
+                root: "/data/shared".to_string(),
+                read_only_subpaths: vec![],
+            }],
+            ..Default::default()
+        };
         let policy = OsSandboxPolicy::from_config(&cfg).expect("policy");
         assert_eq!(policy.mode, OsSandboxMode::WorkspaceWrite);
         assert_eq!(policy.workspace_root, PathBuf::from("/tmp/ws"));
@@ -355,8 +365,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn from_config_workspace_defaults_to_cwd() {
-        let mut cfg = SandboxConfig::default();
-        cfg.os = "read_only".to_string();
+        let cfg = SandboxConfig {
+            os: "read_only".to_string(),
+            ..Default::default()
+        };
         let policy = OsSandboxPolicy::from_config(&cfg).expect("policy");
         assert_eq!(policy.mode, OsSandboxMode::ReadOnly);
         assert_eq!(

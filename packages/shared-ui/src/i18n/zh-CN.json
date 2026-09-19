@@ -189,13 +189,15 @@
     "pendingTurn": {
       "title": "检测到未完成的任务（进程中断/取消），可注入恢复提示让模型先检查现状。",
       "resume": "恢复",
-      "resuming": "恢复中…"
+      "resuming": "恢复中…",
+      "resumeFailed": "恢复失败，请重试"
     }
   },
   "markdown": {
     "copy": "复制",
     "copyCode": "复制代码",
-    "copied": "已复制"
+    "copied": "已复制",
+    "copyFailed": "复制失败，请检查剪贴板权限"
   },
   "git": {
     "title": "Git",

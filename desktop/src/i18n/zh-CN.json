@@ -131,6 +131,8 @@
     "wordWrap": "自动换行",
     "minimap": "小地图",
     "aiModel": "AI 模型",
+    "modelLoadFailed": "模型配置加载失败",
+    "modelLoadRetry": "重试",
     "addProvider": "添加 {{name}}",
     "addCustom": "+自定义",
     "addProviderButton": "+ 添加",

@@ -41,11 +41,18 @@ export function MemoriesPanel({ transport }: MemoriesPanelProps) {
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
   const [saving, setSaving] = useState(false);
+  // 首载期间用 loading 区分"还没有数据"与"确实没有记忆"，避免空态文案闪现。
+  const [loading, setLoading] = useState(true);
   const { confirm, state: confirmState, handleResult } = useConfirm();
 
   const load = async () => {
-    try { setMemories(await transport.list()); }
-    catch (e) { toast(errorMessage(e, t("error.loadFailed")), "error"); }
+    try {
+      setMemories(await transport.list());
+    } catch (e) {
+      toast(errorMessage(e, t("error.loadFailed")), "error");
+    } finally {
+      setLoading(false);
+    }
   };
 
   // 统一刷新：挂载（面板激活）+ 窗口重新聚焦/恢复可见时重载
@@ -176,7 +183,7 @@ export function MemoriesPanel({ transport }: MemoriesPanelProps) {
                     <button
                       onClick={() => handleStartEdit(mem)}
                       aria-label={t("common.edit")}
-                      className="shrink-0 p-1 text-muted hover:text-content"
+                      className="grid h-7 w-7 shrink-0 place-items-center rounded text-muted hover:bg-surface-3 hover:text-content"
                     >
                       <Icon name="settings" size={13} />
                     </button>
@@ -185,7 +192,7 @@ export function MemoriesPanel({ transport }: MemoriesPanelProps) {
                     <button
                       onClick={() => handleDelete(mem.key)}
                       aria-label={t("common.delete")}
-                      className="shrink-0 p-1 text-muted hover:text-danger"
+                      className="grid h-7 w-7 shrink-0 place-items-center rounded text-muted hover:bg-surface-3 hover:text-danger"
                     >
                       <Icon name="trash" size={13} />
                     </button>
@@ -197,9 +204,11 @@ export function MemoriesPanel({ transport }: MemoriesPanelProps) {
         })}
 
         {filtered.length === 0 && (
-          memories.length === 0
-            ? <PanelEmptyState>{t("memories.empty")}</PanelEmptyState>
-            : <p className="mt-4 text-center text-xs text-muted">{t("memories.noMatch")}</p>
+          loading
+            ? <PanelEmptyState>{t("common.loading")}</PanelEmptyState>
+            : memories.length === 0
+              ? <PanelEmptyState>{t("memories.empty")}</PanelEmptyState>
+              : <p className="mt-4 text-center text-xs text-muted">{t("memories.noMatch")}</p>
         )}
       </div>
       <ConfirmDialog state={confirmState} onResult={handleResult} />

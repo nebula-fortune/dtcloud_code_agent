@@ -93,6 +93,7 @@
     "mcpHelp": "Shows MCP services enabled in the current configuration.",
     "noPlugins": "No plugins are configured",
     "availableTools": "Available tools ({{count}})",
+    "noTools": "No tools available in this session",
     "unknownPanel": "Unknown panel: {{panel}}"
   },
   "sessions": {
@@ -105,6 +106,7 @@
     "idle": "Ready",
     "saved": "Saved",
     "loadFailed": "Could not load sessions",
+    "stale": "Connection issue — the list may be out of date",
     "title": "Sessions ({{count}})",
     "new": "+ New",
     "empty": "No active sessions",

@@ -87,9 +87,10 @@ describe("App", () => {
 
     fireEvent.keyDown(window, { key: "b", ctrlKey: true });
     expect(readSidebarMode()).toBe("compact");
-    fireEvent.keyDown(window, { key: "t", ctrlKey: true });
+    // 主题/新建会话用 mod+alt 组合：裸 Ctrl+T/N 是浏览器保留键拦不到。
+    fireEvent.keyDown(window, { key: "t", ctrlKey: true, altKey: true });
     expect(mocks.toggleTheme).toHaveBeenCalledOnce();
-    fireEvent.keyDown(window, { key: "n", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "n", ctrlKey: true, altKey: true });
     await waitFor(() => expect(mocks.startNew).toHaveBeenCalledOnce());
 
     fireEvent.keyDown(window, { key: "p", ctrlKey: true });

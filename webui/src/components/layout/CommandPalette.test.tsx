@@ -62,7 +62,7 @@ describe("CommandPalette", () => {
   it("annotates commands with their keyboard shortcuts", () => {
     renderPalette();
     const newSession = screen.getByRole("option", { name: /新建会话/ });
-    expect(newSession.querySelector("kbd")).toHaveTextContent("Ctrl+N");
+    expect(newSession.querySelector("kbd")).toHaveTextContent("Ctrl+Alt+N");
   });
 
   it("offers a keyboard-shortcuts command that opens the shortcuts dialog", () => {

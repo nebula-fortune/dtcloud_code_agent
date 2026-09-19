@@ -117,12 +117,15 @@ export function CommandPalette({ open, mode, onClose, onFileSelect, onCommand }:
 
   // 可见性（含关闭退场动画）由 Modal 控制，这里不再按 open 提前 return。
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // 空列表回绕取模会得 NaN，直接跳过（Enter 对空列表本就无事可做）。
+    if (items.length === 0) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setSelectedIdx((p) => Math.min(p + 1, maxIdx));
+      // 越界回绕（与 webui 命令面板/VS Code 一致；此前 clamp 到边界两端不一致）。
+      setSelectedIdx((p) => (p + 1) % items.length);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setSelectedIdx((p) => Math.max(p - 1, 0));
+      setSelectedIdx((p) => (p - 1 + items.length) % items.length);
     } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       if (mode === "file" && filteredFiles[selectedIdx]) {

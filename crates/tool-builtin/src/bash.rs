@@ -656,8 +656,9 @@ impl Bash {
         };
 
         let cmd_for_spawn = command.to_string();
-        // 后台受限路径需要 policy；与前台共享一次 prepare 的标注结果不可行
-        // （闭包 move），这里持 Arc 引用
+        // 后台受限路径需要 policy；仅在 Windows 沙箱路径消费（Linux 走下方
+        // prepare + pre_exec），故在 cfg(windows) 内声明避免 unix 下未使用。
+        #[cfg(windows)]
         let os_sandbox_ref = self.os_sandbox.clone();
 
         // OS 沙箱：后台路径同样生效（非 Linux 平台 policy 恒为 None，

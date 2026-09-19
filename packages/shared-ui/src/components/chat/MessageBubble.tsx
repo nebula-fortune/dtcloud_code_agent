@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { Message } from "../../types/chat";
 import { renderMarkdown } from "../../lib/markdown";
 import { Icon } from "../Icons";
+import { useToast } from "../Toast";
 
 export interface MessageBubbleProps {
   message: Message;
@@ -27,6 +28,7 @@ export interface MessageBubbleProps {
  */
 function MessageBubbleInner({ message, onBranch, branching = false }: MessageBubbleProps) {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const isUser = message.role === "user";
   const isTool = message.role === "tool";
   // Ref to the markdown container so we can attach a single delegated
@@ -76,12 +78,14 @@ function MessageBubbleInner({ message, onBranch, branching = false }: MessageBub
           btn.setAttribute("aria-label", t("markdown.copyCode"));
         }, 1500);
       } catch (err) {
+        // 剪贴板被权限策略拒绝时按钮不会有任何视觉变化，必须给用户兜底提示。
         console.error("clipboard write failed:", err);
+        toast(t("markdown.copyFailed"), "error");
       }
     };
     el.addEventListener("click", onClick);
     return () => el.removeEventListener("click", onClick);
-  }, [message.content, t]); // re-bind on content change (bubble re-mounts naturally)
+  }, [message.content, t, toast]); // re-bind on content change (bubble re-mounts naturally)
 
   // 整条消息的复制:抄原始 content(markdown 源码,不是渲染后的 HTML)。
   // 与代码块上的 .md-code-copy 共存,后者只抄单段代码。
@@ -106,8 +110,9 @@ function MessageBubbleInner({ message, onBranch, branching = false }: MessageBub
       window.setTimeout(() => setCopied(false), 1500);
     } catch (err) {
       console.error("clipboard write failed:", err);
+      toast(t("markdown.copyFailed"), "error");
     }
-  }, [message.content]);
+  }, [message.content, t, toast]);
 
   // 操作区放在气泡内部右上角，三种气泡共用复制能力；只有具备稳定
   // 持久化序号的用户/助手历史消息才显示分支入口（端未注入 onBranch 时不渲染）。

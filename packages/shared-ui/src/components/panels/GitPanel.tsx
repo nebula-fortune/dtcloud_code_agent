@@ -322,7 +322,7 @@ export function GitPanel({ transport }: GitPanelProps) {
                           disabled={fileOpBusy}
                           title={t("git.unstage")}
                           aria-label={`${t("git.unstage")} ${file.path}`}
-                          className="shrink-0 rounded px-1.5 text-xs text-muted transition-colors hover:text-primary disabled:opacity-50"
+                          className="grid h-7 w-7 shrink-0 place-items-center rounded text-sm text-muted transition-colors hover:bg-surface-3 hover:text-primary disabled:opacity-50"
                         >
                           −
                         </button>
@@ -332,7 +332,7 @@ export function GitPanel({ transport }: GitPanelProps) {
                           disabled={fileOpBusy}
                           title={t("git.stage")}
                           aria-label={`${t("git.stage")} ${file.path}`}
-                          className="shrink-0 rounded px-1.5 text-xs text-muted transition-colors hover:text-primary disabled:opacity-50"
+                          className="grid h-7 w-7 shrink-0 place-items-center rounded text-sm text-muted transition-colors hover:bg-surface-3 hover:text-primary disabled:opacity-50"
                         >
                           +
                         </button>
@@ -341,7 +341,7 @@ export function GitPanel({ transport }: GitPanelProps) {
                         onClick={() => handleDiscard(file)}
                         aria-label={`${t("git.discard")} ${file.path}`}
                         title={t("git.discard")}
-                        className="shrink-0 p-0.5 text-muted hover:text-danger"
+                        className="grid h-7 w-7 shrink-0 place-items-center rounded text-muted hover:bg-surface-3 hover:text-danger"
                       >
                         <Icon name="close" size={12} />
                       </button>

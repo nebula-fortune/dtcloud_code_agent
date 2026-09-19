@@ -267,11 +267,11 @@ export function ChatPanel({
           />
         ))}
         {hiddenAfter > 0 && (
-          <div className="flex justify-center gap-4 px-4 py-2 text-xs">
-            <button type="button" onClick={showLater} className="text-brand hover:underline">
+          <div className="flex items-center justify-center gap-4 px-4 py-2 text-xs">
+            <button type="button" onClick={showLater} className="min-h-8 rounded px-2 text-brand hover:bg-surface-2 hover:underline">
               {t("chat.history.showNewer", { count: newerCount })}
             </button>
-            <button type="button" onClick={showLatest} className="text-content-3 hover:text-content-1">
+            <button type="button" onClick={showLatest} className="min-h-8 rounded px-2 text-content-3 hover:bg-surface-2 hover:text-content-1">
               {t("chat.history.showLatest")}
             </button>
           </div>

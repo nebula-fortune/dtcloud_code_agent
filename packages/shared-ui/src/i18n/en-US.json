@@ -189,13 +189,15 @@
     "pendingTurn": {
       "title": "An unfinished turn was detected (interrupted/cancelled). Inject a resume note so the model inspects the current state first.",
       "resume": "Resume",
-      "resuming": "Resuming…"
+      "resuming": "Resuming…",
+      "resumeFailed": "Resume failed. Please try again."
     }
   },
   "markdown": {
     "copy": "Copy",
     "copyCode": "Copy code",
-    "copied": "Copied"
+    "copied": "Copied",
+    "copyFailed": "Copy failed — check clipboard permission"
   },
   "git": {
     "title": "Git",
