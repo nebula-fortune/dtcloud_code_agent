@@ -52,6 +52,7 @@ bash_timeout_seconds = 120
 [codemode]
 enabled = false
 tools  = ["read_file", "ls", "glob", "grep"]   # 只接受 registry 中的只读工具
+include_mcp = false   # true 时 MCP 按需披露目录的工具也挂进沙箱(切片 4)
 
 [permissions]
 mode  = "ask"                 # ask|allow|deny

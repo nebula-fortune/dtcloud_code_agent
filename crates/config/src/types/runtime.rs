@@ -27,6 +27,12 @@ pub struct CodemodeConfig {
     /// 其余名字跳过并告警。默认只读四件套:读文件/列目录/文件名匹配/内容搜索。
     #[serde(default = "default_codemode_tools")]
     pub tools: Vec<String>,
+    /// 是否把 MCP 按需披露目录的工具也挂进沙箱(默认 false)。挂入后
+    /// 模型可在脚本里直接调 `tools.mcp__<server>__<tool>(args)`,MCP
+    /// 工具 schema 不再占用请求目录(由 codemode 的预算目录 + searchTools
+    /// 发现兜底);非只读的 MCP 工具会使 codemode 本体 read_only 翻 false。
+    #[serde(default)]
+    pub include_mcp: bool,
 }
 
 fn default_codemode_tools() -> Vec<String> {
@@ -41,6 +47,7 @@ impl Default for CodemodeConfig {
         Self {
             enabled: false,
             tools: default_codemode_tools(),
+            include_mcp: false,
         }
     }
 }

@@ -237,7 +237,10 @@ tools = [\"read_file\", \"repo_map\"]",
     )
     .unwrap();
     assert!(cfg.enabled);
+    assert!(!cfg.include_mcp);
     assert_eq!(cfg.tools, ["read_file", "repo_map"]);
+    let cfg: CodemodeConfig = toml::from_str("include_mcp = true").unwrap();
+    assert!(cfg.include_mcp);
 }
 
 #[test]
