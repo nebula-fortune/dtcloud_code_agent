@@ -33,14 +33,20 @@ const MAX_TIMEOUT_MS: u64 = 600_000;
 /// 白名单大时目录截断并诚实标注 PARTIAL——未列出的工具仍可按精确名调用。
 const CATALOG_BUDGET_CHARS: usize = 12_000;
 
+#[derive(Clone)]
 struct BridgedTool {
     name: String,
+    /// 来源 MCP server 名(builtin 工具为 None)——目录分组展示用。
+    server: Option<String>,
+    description: String,
     tool: Arc<dyn Tool>,
     read_only: bool,
 }
 
 struct Inner {
-    tools: Vec<BridgedTool>,
+    /// RwLock 以支持 MCP 目录的迟到挂载(后台连上的 server 经
+    /// `attach_mcp` 追加,与披露目录同一模式)。
+    tools: RwLock<Vec<BridgedTool>>,
     gate: RwLock<Option<Arc<dyn PermissionGate>>>,
     default_timeout_ms: u64,
 }
@@ -69,13 +75,81 @@ impl CodeModeHandle {
 
     /// 桥接的工具数(装配日志用)。
     pub fn bridged_count(&self) -> usize {
-        self.inner.tools.len()
+        self.inner.tools.read().map(|t| t.len()).unwrap_or(0)
     }
 
     /// 桥接的工具名(测试与诊断用)。
     pub fn bridged_names(&self) -> Vec<String> {
-        self.inner.tools.iter().map(|t| t.name.clone()).collect()
+        self.inner
+            .tools
+            .read()
+            .map(|ts| ts.iter().map(|t| t.name.clone()).collect())
+            .unwrap_or_default()
     }
+
+    /// 挂载 MCP 披露目录条目(`[codemode].include_mcp`):按名去重追加,
+    /// 返回实际新增数。工具的 read_only 取各自 adapter 声明——挂入非
+    /// 只读工具后 codemode 本体 read_only() 联动翻 false(见 Tool impl)。
+    pub fn attach_mcp(
+        &self,
+        entries: Vec<dtcloud_code_core::mcp_disclosure::McpToolEntry>,
+    ) -> usize {
+        let mut tools = match self.inner.tools.write() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let before = tools.len();
+        let mut seen: std::collections::HashSet<String> =
+            tools.iter().map(|t| t.name.clone()).collect();
+        tools.extend(entries.into_iter().filter_map(|e| {
+            if !seen.insert(e.name().to_string()) {
+                return None;
+            }
+            Some(BridgedTool {
+                name: e.name().to_string(),
+                server: Some(e.server().to_string()),
+                description: e.description().to_string(),
+                tool: Arc::clone(e.tool()),
+                read_only: e.tool().read_only(),
+            })
+        }));
+        tools.len() - before
+    }
+
+    /// 工具检索(searchTools 的 Rust 侧):名字/描述/server 名大小写不
+    /// 敏感子串匹配,前 20 条。目录被预算截断(PARTIAL)后,这是模型
+    /// 发现未列出工具的兜底通道(pi 的 searchTools 等价物)。
+    pub fn search(&self, query: &str) -> String {
+        search_on(&self.inner, query)
+    }
+}
+
+/// searchTools 的实现主体(句柄方法与 execute 中继共用)。
+fn search_on(inner: &Inner, query: &str) -> String {
+    let q = query.to_ascii_lowercase();
+    let tools = match inner.tools.read() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let results: Vec<serde_json::Value> = tools
+        .iter()
+        .filter(|t| {
+            q.is_empty()
+                || t.name.to_ascii_lowercase().contains(&q)
+                || t.description.to_ascii_lowercase().contains(&q)
+                || t.server
+                    .as_deref()
+                    .is_some_and(|s| s.to_ascii_lowercase().contains(&q))
+        })
+        .take(20)
+        .map(|t| {
+            serde_json::json!({
+                "name": t.name,
+                "description": t.description,
+            })
+        })
+        .collect();
+    serde_json::to_string(&results).unwrap_or_else(|_| "[]".to_string())
 }
 
 impl CodeModeTool {
@@ -91,6 +165,8 @@ impl CodeModeTool {
             match registry.get(name) {
                 Some(tool) if tool.read_only() => tools.push(BridgedTool {
                     name: name.clone(),
+                    server: None,
+                    description: tool.description().to_string(),
                     tool: Arc::clone(tool),
                     read_only: true,
                 }),
@@ -106,7 +182,7 @@ impl CodeModeTool {
             return None;
         }
         let inner = Arc::new(Inner {
-            tools,
+            tools: RwLock::new(tools),
             gate: RwLock::new(None),
             default_timeout_ms: DEFAULT_TIMEOUT_MS,
         });
@@ -120,38 +196,48 @@ impl CodeModeTool {
     /// 嵌套调用执行:权限过闸 → 真实工具 → 结果不落模型上下文(只有
     /// 脚本返回值进入),此处无 output pipeline,仅 1 MiB 上限。
     async fn run_nested(inner: &Inner, name: &str, args_json: &str) -> engine::ToolResponse {
-        let Some(bridged) = inner.tools.iter().find(|t| t.name == name) else {
-            // pi 同款错误恢复:不存在的工具名给出近名提示,让脚本一次改对
-            // 而不是试错循环。
-            let mut hint = String::new();
-            let close = suggest_close(
-                name,
-                inner
-                    .tools
-                    .iter()
-                    .map(|t| t.name.as_str())
-                    .collect::<Vec<_>>()
-                    .as_slice(),
-            );
-            if !close.is_empty() {
-                hint = format!(" Closest: {}", close.join(", "));
+        // 读锁限制在块内:提升出执行所需的所有权(守卫不跨 await,亦不
+        /// 进 async fn 的状态机)。
+        enum Lookup {
+            Found(Arc<dyn Tool>, String, bool),
+            Missing(Vec<String>),
+        }
+        let lookup = {
+            let tools = match inner.tools.read() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            match tools.iter().find(|t| t.name == name) {
+                Some(b) => Lookup::Found(Arc::clone(&b.tool), b.name.clone(), b.read_only),
+                None => Lookup::Missing(tools.iter().map(|t| t.name.clone()).collect()),
             }
-            return Err(format!(
-                "codemode: tool '{name}' is not in the whitelist.{hint}"
-            ));
+        };
+        let (tool, tool_name, read_only) = match lookup {
+            Lookup::Found(tool, tool_name, read_only) => (tool, tool_name, read_only),
+            Lookup::Missing(names) => {
+                // pi 同款错误恢复:不存在的工具名给出近名提示,一次改对。
+                let mut hint = String::new();
+                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                let close = suggest_close(name, refs.as_slice());
+                if !close.is_empty() {
+                    hint = format!(" Closest: {}", close.join(", "));
+                }
+                return Err(format!(
+                    "codemode: tool '{name}' is not in the whitelist.{hint}"
+                ));
+            }
         };
         let args: serde_json::Value = match serde_json::from_str(args_json) {
             Ok(v) => v,
             Err(e) => return Err(format!("codemode: invalid tool args JSON: {e}")),
         };
-        // 先克隆 Arc 再 await——std RwLock 守卫不可跨 await。
         let gate = inner.gate.read().ok().and_then(|g| g.clone());
         if let Some(gate) = gate {
-            if let Err(e) = gate.check(&bridged.name, bridged.read_only, &args).await {
+            if let Err(e) = gate.check(&tool_name, read_only, &args).await {
                 return Err(format!("permission denied: {e}"));
             }
         }
-        bridged.tool.execute(args).await.map_err(|e| e.to_string())
+        tool.execute(args).await.map_err(|e| e.to_string())
     }
 }
 
@@ -162,12 +248,17 @@ impl Tool for CodeModeTool {
     }
 
     fn description(&self) -> &'static str {
-        "Run JavaScript that calls other tools to batch, chain, filter and aggregate their results in one round-trip. The input is raw JavaScript (not JSON, no code fence), run as an async function body in a sandboxed QuickJS VM: top-level await and return work. There is no file system, network, or timers — the only capabilities are the whitelisted tools.<name>(args) functions listed in the schema and console.log. Nested tool calls execute sequentially and each one is permission-checked. Prefer this over many separate tool calls when batching independent reads (Promise.allSettled pattern), filtering large outputs in code, or aggregating results."
+        "Run JavaScript that calls other tools to batch, chain, filter and aggregate their results in one round-trip. The input is raw JavaScript (not JSON, no code fence), run as an async function body in a sandboxed QuickJS VM: top-level await and return work. There is no file system, network, or timers — the only capabilities are the whitelisted tools.<name>(args) functions listed in the schema and console.log. Nested tool calls execute sequentially and each one is permission-checked. Call searchTools(query) to discover tools by name/description when the catalog below is truncated. Prefer this over many separate tool calls when batching independent reads (Promise.allSettled pattern), filtering large outputs in code, or aggregating results."
     }
 
     fn read_only(&self) -> bool {
-        // 切片 2:白名单只含只读工具,故本体只读(并行批处理也可放行)。
-        true
+        // 动态聚合:builtin 白名单只收只读工具;include_mcp 挂入的 MCP
+        // 工具按各自 adapter 声明——出现非只读条目时本体联动翻 false
+        // (并行批处理与权限默认值随之收紧,嵌套调用仍逐个过闸)。
+        match self.inner.tools.read() {
+            Ok(tools) => tools.iter().all(|t| t.read_only),
+            Err(poisoned) => poisoned.into_inner().iter().all(|t| t.read_only),
+        }
     }
 
     fn schema(&self) -> serde_json::Value {
@@ -175,9 +266,14 @@ impl Tool for CodeModeTool {
         // 名字 + 一行描述 + 参数 schema,模型据此写调用代码。目录受
         // CATALOG_BUDGET_CHARS 预算约束,超出截断并标注 PARTIAL N of M
         // (OpenCode 的诚实标注语义)——未列出的工具仍可按精确名调用。
+        let snapshot = match self.inner.tools.read() {
+            Ok(g) => g.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
         let mut catalog = String::from("Bridged tools (call as tools.<name>(argsObject)):\n");
         let mut listed = 0usize;
-        for t in &self.inner.tools {
+        let mut mcp_section_open = false;
+        for t in &snapshot {
             let schema = t.tool.schema();
             let entry = format!(
                 "- tools.{}(args) — {}\n  args schema: {}\n",
@@ -185,6 +281,11 @@ impl Tool for CodeModeTool {
                 t.tool.description(),
                 serde_json::to_string(&schema).unwrap_or_default()
             );
+            // MCP 条目前加分组头(builtin 与 MCP 的来源区分)。
+            if t.server.is_some() && !mcp_section_open {
+                catalog.push_str("\nMCP tools (same call form):\n");
+                mcp_section_open = true;
+            }
             // 至少列一个(空目录对模型毫无指导意义),此后按预算截断。
             if listed > 0 && catalog.len() + entry.len() > CATALOG_BUDGET_CHARS {
                 break;
@@ -192,10 +293,10 @@ impl Tool for CodeModeTool {
             catalog.push_str(&entry);
             listed += 1;
         }
-        if listed < self.inner.tools.len() {
+        if listed < snapshot.len() {
             catalog.push_str(&format!(
                 "\n[PARTIAL catalog: {listed} of {} shown (budget {CATALOG_BUDGET_CHARS} chars). Unlisted tools are still callable by exact name.]",
-                self.inner.tools.len()
+                snapshot.len()
             ));
         }
         serde_json::json!({
@@ -233,6 +334,7 @@ impl Tool for CodeModeTool {
         let console = Arc::new(Mutex::new(String::new()));
         let console_after = Arc::clone(&console);
 
+        let inner_handle = Arc::clone(&self.inner);
         let script = code.to_string();
         let mut js_handle = tokio::task::spawn_blocking(move || {
             engine::run_js(
@@ -246,10 +348,15 @@ impl Tool for CodeModeTool {
 
         // 中继循环:JS 请求 → 过闸执行 → 回包。JS 线程退出(req 发送端
         // 随之 drop)后 recv 返回 None,转入 join 收尸。
-        let inner = &self.inner;
+        let inner = &inner_handle;
         let relay = async {
-            while let Some((name, args_json)) = req_rx.recv().await {
-                let resp = Self::run_nested(inner, &name, &args_json).await;
+            while let Some(request) = req_rx.recv().await {
+                let resp = match request {
+                    engine::ToolRequest::Call { name, args_json } => {
+                        Self::run_nested(inner, &name, &args_json).await
+                    }
+                    engine::ToolRequest::Search { query } => Ok(search_on(&inner_handle, &query)),
+                };
                 if rsp_tx.send(resp).is_err() {
                     tracing::warn!("codemode: JS side exited before response delivered");
                 }
@@ -344,6 +451,7 @@ mod tests {
     fn test_config(names: &[&str]) -> CodemodeConfig {
         CodemodeConfig {
             enabled: true,
+            include_mcp: false,
             tools: names.iter().map(|s| s.to_string()).collect(),
         }
     }
@@ -448,6 +556,109 @@ mod tests {
         assert!(out.contains("truncated"));
     }
 
+    /// MCP 挂载:按名去重、read_only 联动翻转、目录出现 MCP 分组头、
+    /// searchTools 可发现挂载工具。
+    #[tokio::test]
+    async fn attach_mcp_bridges_and_flips_read_only() {
+        use dtcloud_code_core::mcp_disclosure::McpToolEntry;
+
+        struct McpStub {
+            full_name: &'static str,
+            ro: bool,
+        }
+        #[async_trait::async_trait]
+        impl Tool for McpStub {
+            fn name(&self) -> &str {
+                self.full_name
+            }
+            fn description(&self) -> &str {
+                "an mcp tool"
+            }
+            fn schema(&self) -> serde_json::Value {
+                serde_json::json!({"type": "object"})
+            }
+            fn read_only(&self) -> bool {
+                self.ro
+            }
+            async fn execute(&self, _args: serde_json::Value) -> Result<String> {
+                Ok("mcp-ok".to_string())
+            }
+        }
+
+        let registry = registry_with(&["read_file"]);
+        let (tool, handle) = CodeModeTool::build(&registry, &test_config(&["read_file"])).unwrap();
+        assert!(tool.read_only(), "builtin-only whitelist stays read-only");
+
+        let entries = vec![
+            McpToolEntry::new(
+                "server-a",
+                Arc::new(McpStub {
+                    full_name: "mcp__a__get",
+                    ro: true,
+                }),
+            ),
+            McpToolEntry::new(
+                "server-b",
+                Arc::new(McpStub {
+                    full_name: "mcp__b__post",
+                    ro: false,
+                }),
+            ),
+            // 与 builtin 重名(不可能同名,但防御性去重路径):换 server 同名工具
+            McpToolEntry::new(
+                "server-c",
+                Arc::new(McpStub {
+                    full_name: "mcp__a__get",
+                    ro: true,
+                }),
+            ),
+        ];
+        let added = handle.attach_mcp(entries);
+        assert_eq!(added, 2, "duplicate name deduped");
+        assert!(
+            !tool.read_only(),
+            "non-read-only MCP entry flips the aggregate"
+        );
+
+        // 目录:MCP 分组头 + 条目;searchTools 按 server 名/描述发现。
+        let schema = tool.schema();
+        let desc = schema["description"].as_str().unwrap();
+        assert!(
+            desc.contains("MCP tools (same call form)"),
+            "group header: {desc}"
+        );
+        assert!(desc.contains("tools.mcp__a__get(args)"));
+        let hits = serde_json::from_str::<serde_json::Value>(&handle.search("server-b")).unwrap();
+        assert_eq!(
+            hits[0]["name"].as_str().unwrap(),
+            "mcp__b__post",
+            "search by server name: {hits}"
+        );
+
+        // 脚本内直呼挂载的 MCP 工具(read-only 那个,不涉 gate 拒绝)。
+        let out = tool
+            .execute(serde_json::json!({
+                "code": "return tools.mcp__a__get({});"
+            }))
+            .await
+            .unwrap();
+        assert_eq!(out, "mcp-ok");
+    }
+
+    /// searchTools 端到端(经引擎往返):目录截断后模型仍能发现工具。
+    #[tokio::test]
+    async fn search_tools_reaches_engine() {
+        let registry = registry_with(&["read_file"]);
+        let (tool, _handle) = CodeModeTool::build(&registry, &test_config(&["read_file"])).unwrap();
+        let out = tool
+            .execute(serde_json::json!({
+                "code": "const r = searchTools(\"read\"); return r.length + \":\" + r[0].name;"
+            }))
+            .await
+            .unwrap();
+        assert_eq!(out, "1:read_file", "searchTools result: {out}");
+    }
+
     #[tokio::test]
     async fn unknown_tool_error_suggests_close_matches() {
         let registry = registry_with(&["read_file", "ls", "glob", "grep"]);
@@ -503,6 +714,7 @@ mod tests {
             }));
         }
         let config = CodemodeConfig {
+            include_mcp: false,
             enabled: true,
             tools: ["alpha", "beta", "gamma"]
                 .iter()

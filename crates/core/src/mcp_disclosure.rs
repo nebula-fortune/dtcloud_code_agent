@@ -77,6 +77,11 @@ impl McpToolEntry {
     pub fn description(&self) -> &str {
         &self.description
     }
+
+    /// 完整工具 adapter——二级编排面(codemode 桥)挂载用。
+    pub fn tool(&self) -> &Arc<dyn Tool> {
+        &self.tool
+    }
 }
 
 /// 在披露目录中按名字查找的结果。
@@ -133,6 +138,15 @@ impl McpDisclosure {
             entries: std::sync::RwLock::new(entries),
             enabled: Mutex::new(HashSet::new()),
         })
+    }
+
+    /// 目录快照(条目克隆,轻量:字符串 + Arc)。二级编排面(codemode
+    /// 的 include_mcp 桥)与非注册消费者读取用。
+    pub fn catalog(&self) -> Vec<McpToolEntry> {
+        match self.entries.read() {
+            Ok(g) => g.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
     }
 
     /// 后台迟到挂载：把晚连上的 server 的工具条目追加进目录（按名字

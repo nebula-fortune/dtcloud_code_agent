@@ -43,12 +43,16 @@ impl PendingConnections {
     /// 后台等全部迟到结果并挂载进目录（deadline 已过，不再限时）。
     /// 成功的 server 工具条目按名字去重后追加;失败的仅告警——迟到的
     /// server 不阻塞任何 turn,它只是多了几秒才出现在目录里。
+    ///
+    /// 返回本轮成功挂载的全部条目（含披露目录按去重跳过的部分）——
+    /// 调用方可继续喂给二级编排面（codemode 的 include_mcp 桥）。
     pub async fn drain_into(
         &mut self,
         disclosure: &dtcloud_code_core::mcp_disclosure::McpDisclosure,
-    ) {
+    ) -> Vec<dtcloud_code_core::mcp_disclosure::McpToolEntry> {
+        let mut attached_all = Vec::new();
         let Some(rx) = self.rx.as_mut() else {
-            return;
+            return attached_all;
         };
         while let Some((server, result)) = rx.recv().await {
             match result {
@@ -59,7 +63,8 @@ impl PendingConnections {
                             dtcloud_code_core::mcp_disclosure::McpToolEntry::new(&server, tool)
                         })
                         .collect();
-                    let attached = disclosure.attach(entries);
+                    let attached = disclosure.attach(entries.clone());
+                    attached_all.extend(entries);
                     eprintln!(
                         "[mcp] {server}: connected in background, {attached} tools attached to the mcp_tools catalog"
                     );
@@ -71,6 +76,7 @@ impl PendingConnections {
             }
         }
         self.names.clear();
+        attached_all
     }
 }
 
@@ -605,7 +611,7 @@ mod tests {
 
         // 后台排空:slow server 的 initialize 在 ~3s 超时失败,pending 清空。
         let disclosure = connected.take_disclosure_forced();
-        connected.pending.drain_into(&disclosure).await;
+        let _ = connected.pending.drain_into(&disclosure).await;
         assert!(
             connected.pending.is_empty(),
             "drain must consume all late results"

@@ -176,6 +176,28 @@ pub async fn setup_provider_and_registry(
     for tool in dtcloud_code_tool_codegraph::all_codegraph_tools() {
         registry.register(tool);
     }
+    // ── Code Mode（[codemode].enabled，默认关）──
+    // 只读工具白名单桥进 QuickJS 沙箱（reports/codemode-research 切片 1-2）。
+    // 置于 MCP 块之前:MCP 的迟到挂载 spawn 需要捕获本句柄回灌。
+    let codemode = if config.codemode.enabled {
+        match dtcloud_code_tool_codemode::CodeModeTool::build(&registry, &config.codemode) {
+            Some((tool, handle)) => {
+                registry.register(tool);
+                eprintln!(
+                    "[codemode] enabled: {} read-only tools bridged ({})",
+                    handle.bridged_count(),
+                    handle.bridged_names().join(", ")
+                );
+                Some(handle)
+            }
+            None => {
+                eprintln!("[codemode] enabled but no whitelisted read-only tools found in registry; skipping");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let mut mcp_runtime = plugin_tools::connect(config).await;
     // ── MCP 按需披露分支（[mcp].on_demand）──
     // 折叠：MCP 工具不进 registry，收进披露目录；registry 只注册内置
@@ -197,8 +219,18 @@ pub async fn setup_provider_and_registry(
             );
             let mut pending = std::mem::take(&mut mcp_runtime.pending);
             let late_disclosure = std::sync::Arc::clone(&disclosure);
+            let late_codemode = codemode.clone();
+            let include_mcp = config.codemode.include_mcp;
             tokio::spawn(async move {
-                pending.drain_into(&late_disclosure).await;
+                let attached = pending.drain_into(&late_disclosure).await;
+                if include_mcp {
+                    if let Some(handle) = late_codemode {
+                        let n = handle.attach_mcp(attached);
+                        if n > 0 {
+                            eprintln!("[codemode] attached {n} late MCP tools in background");
+                        }
+                    }
+                }
             });
         }
         eprintln!(
@@ -222,6 +254,15 @@ pub async fn setup_provider_and_registry(
         }
         None
     };
+    // 切片 4:MCP 桥([codemode].include_mcp,默认关)——披露目录的工具
+    // 挂进沙箱,模型可在脚本里直接调 tools.mcp__<server>__<tool>(args);
+    // schema 不再占请求目录,发现靠预算目录 + 脚本内 searchTools。
+    if let (true, Some(handle), Some(disclosure)) =
+        (config.codemode.include_mcp, &codemode, &mcp_disclosure)
+    {
+        let n = handle.attach_mcp(disclosure.catalog());
+        eprintln!("[codemode] attached {n} MCP tools from the on-demand catalog");
+    }
     // ── Code Mode（[codemode].enabled，默认关）──
     // 只读工具白名单桥进 QuickJS 沙箱（reports/codemode-research 切片 1-2）。
     let codemode = if config.codemode.enabled {
