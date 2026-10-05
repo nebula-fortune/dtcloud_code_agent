@@ -41,8 +41,8 @@ static BATCHER: OnceLock<Batcher> = OnceLock::new();
 pub(crate) fn send(session_id: String, msg: Message, model: String) {
     let Some(b) = BATCHER.get() else {
         // No runtime yet — write directly so sync tests still observe the
-        // row. This is the path taken by the very first `init()` call when
-        // called outside a Tokio runtime.
+        // row and model in SQLite. Without this fallback, `Agent::new` (which
+        // calls `init()`) would panic in sync tests.
         let _ = crate::session_store::append_messages_batch(&[(session_id, msg, model)]);
         return;
     };
@@ -51,6 +51,25 @@ pub(crate) fn send(session_id: String, msg: Message, model: String) {
         // session is still authoritative for the live process; loss of the
         // last few messages is the documented best-effort trade-off.
         tracing::warn!("session_store batcher channel closed; message dropped");
+    }
+}
+
+/// 等待队列中**当前已入队**的全部消息落盘（flush-then-ack 往返屏障）。
+///
+/// 压缩投影整体重写 sessions 行前必须先调它：重写（DELETE+重插）与
+/// batcher 的 50ms 滞后窗口重叠时，迟到的消息会在重写之后追加，造成
+/// 尾部重复。屏障保证重写看到的表状态不缺行。
+///
+/// 无 runtime（同步测试）时 no-op——该路径 `send` 本就直接写库，无滞后。
+/// 注意：屏障后仍有极小窗口（屏障与重写之间又有新 send），该竞态在
+/// 会话锁之外，接受为已知边界（重复消息仅为外观问题，原件有归档）。
+pub(crate) async fn flush_barrier() {
+    let Some(b) = BATCHER.get() else {
+        return;
+    };
+    let (ack_tx, ack_rx) = tokio::sync::oneshot::channel();
+    if b.tx.send(BatchCmd::Flush(ack_tx)).is_ok() {
+        let _ = ack_rx.await;
     }
 }
 

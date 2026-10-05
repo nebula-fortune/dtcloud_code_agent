@@ -651,14 +651,23 @@ fn resume_note_contains_context() {
 #[test]
 fn compaction_event_record_and_list_roundtrip() {
     let sid = format!("journal-test-{}", std::process::id());
-    crate::session_store::record_compaction_event(&sid, 12, 40, 28, "summarized 12 messages")
-        .unwrap();
-    crate::session_store::record_compaction_event(&sid, 8, 52, 44, "second fold").unwrap();
+    crate::session_store::record_compaction_event(
+        &sid,
+        12,
+        40,
+        28,
+        "summarized 12 messages",
+        Some(81_920),
+    )
+    .unwrap();
+    crate::session_store::record_compaction_event(&sid, 8, 52, 44, "second fold", None).unwrap();
     let events = crate::session_store::list_compaction_events(&sid).unwrap();
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].folded_count, 12);
     assert_eq!(events[0].partition_len, 40);
     assert_eq!(events[0].summary, "summarized 12 messages");
+    assert_eq!(events[0].tokens_before, Some(81_920));
+    assert_eq!(events[1].tokens_before, None);
     assert_eq!(events[1].folded_count, 8);
     // 时间正序（自增 id）。
     assert!(events[0].id < events[1].id);
@@ -667,8 +676,118 @@ fn compaction_event_record_and_list_roundtrip() {
     assert!(other.is_empty());
 }
 
+/// 压缩投影必须落盘：apply_plan 之后 `load_session` 读到的就是压缩后
+/// 视图（digest 在、被折叠内容不在、kept 原样在），seq 从历史最大值之后
+/// 续编保持单调——resume 不再「回弹」到压缩前上下文。
+#[tokio::test]
+async fn apply_plan_persists_projection_and_resume_sees_compacted_view() {
+    use crate::compaction::{apply_plan, plan_and_archive, CompactionConfig};
+    use crate::message::{Message, Role};
+    use crate::session::Session;
+    let sid = format!("projection-test-{}", std::process::id());
+    let mk = |r: Role, c: &str| Message {
+        role: r,
+        content: c.to_string(),
+        tool_calls: Vec::new(),
+        tool_call_id: None,
+        is_error: None,
+        attachments: Vec::new(),
+    };
+    // 8 条持久化消息（1 system + 7 轮），与内存会话一致。
+    let rows = vec![
+        mk(Role::System, "sys"),
+        mk(Role::User, "q1"),
+        mk(Role::Assistant, "foldable a"),
+        mk(Role::Tool, "foldable t"),
+        mk(Role::User, "q2"),
+        mk(Role::Assistant, "old a2"),
+        mk(Role::User, "q3"),
+        mk(Role::Assistant, "recent"),
+    ];
+    for m in &rows {
+        crate::session_store::append_message(&sid, m).unwrap();
+    }
+    let cfg = CompactionConfig {
+        context_window: 1,
+        compact_ratio: 0.0,
+        archive_dir: std::env::temp_dir().join("projection-test-archive"),
+        max_summary_tokens: 100,
+        keep_recent: 2,
+    };
+    let mut session = Session::from_messages(rows.clone());
+    let plan = plan_and_archive(&session, &cfg, Some(&sid))
+        .await
+        .unwrap()
+        .expect("something to fold");
+    let folded = apply_plan(&mut session, &plan, "S".into(), Some(&sid), Some(1000)).await;
+    assert!(folded > 0, "expected folded messages, got {folded}");
+
+    let persisted = crate::session_store::load_session(&sid).unwrap();
+    let joined = persisted
+        .iter()
+        .map(|m| m.content.as_str())
+        .collect::<Vec<_>>()
+        .join(
+            "
+",
+        );
+    assert!(joined.contains("[Compacted folded="), "digest persisted");
+    assert!(
+        !joined.contains("foldable a"),
+        "folded content must be gone from the view"
+    );
+    assert!(
+        joined.contains("q1") && joined.contains("q3"),
+        "user turns kept verbatim"
+    );
+    // seq 单调且全部大于历史最大值（8）——重写不重置编号。
+    let with_seq = crate::session_store::load_session_with_seq(&sid).unwrap();
+    assert_eq!(with_seq.len(), persisted.len());
+    for w in &with_seq {
+        assert!(
+            w.seq > 8,
+            "rewritten seq must continue after historical max, got {}",
+            w.seq
+        );
+    }
+    let _ = crate::session_store::delete_session(&sid);
+}
+
+/// rewrite_session 的 seq 续编语义：新行 seq 从历史最大值之后开始。
 #[test]
-fn apply_plan_digest_carries_anchor_and_records_event() {
+fn rewrite_session_continues_seqs_after_historical_max() {
+    use crate::message::{Message, Role};
+    let sid = format!("rewrite-seq-test-{}", std::process::id());
+    let mk = |r: Role, c: &str| Message {
+        role: r,
+        content: c.to_string(),
+        tool_calls: Vec::new(),
+        tool_call_id: None,
+        is_error: None,
+        attachments: Vec::new(),
+    };
+    for m in [
+        mk(Role::System, "sys"),
+        mk(Role::User, "a"),
+        mk(Role::User, "b"),
+    ] {
+        crate::session_store::append_message(&sid, &m).unwrap();
+    }
+    crate::session_store::rewrite_session(&sid, &[mk(Role::System, "sys"), mk(Role::User, "z")])
+        .unwrap();
+    let rows = crate::session_store::load_session_with_seq(&sid).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows[0].seq, 4,
+        "first rewritten row continues after max seq 3"
+    );
+    assert_eq!(rows[1].seq, 5);
+    assert_eq!(rows[1].message.content, "z");
+    let _ = crate::session_store::delete_session(&sid);
+}
+
+#[tokio::test]
+async fn apply_plan_digest_carries_anchor_and_records_event() {
     use crate::compaction::{apply_plan, CompactionPlan};
     use crate::message::{Message, Role};
     use crate::session::Session;
@@ -703,7 +822,14 @@ fn apply_plan_digest_carries_anchor_and_records_event() {
         partition_len: 6,
         max_summary_tokens: 100,
     };
-    let folded = apply_plan(&mut session, &plan, "test summary".into(), Some(&sid));
+    let folded = apply_plan(
+        &mut session,
+        &plan,
+        "test summary".into(),
+        Some(&sid),
+        Some(65_536),
+    )
+    .await;
     assert_eq!(folded, 2);
     // digest 带锚点。
     let digest_msg = session
@@ -720,4 +846,5 @@ fn apply_plan_digest_carries_anchor_and_records_event() {
     assert_eq!(events[0].folded_count, 2);
     assert_eq!(events[0].partition_len, 6);
     assert_eq!(events[0].kept_count, 4);
+    assert_eq!(events[0].tokens_before, Some(65_536));
 }

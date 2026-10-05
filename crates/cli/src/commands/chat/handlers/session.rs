@@ -93,7 +93,7 @@ pub(super) async fn handle_compact(ctx: &SlashCtx<'_>) -> SlashCommandResult {
         };
     let (folded, messages, tokens) = {
         let mut agent = agent.lock().await;
-        let folded = agent.compact_apply(&plan, summary);
+        let folded = agent.compact_apply(&plan, summary).await;
         let (messages, tokens) = agent.context_stats();
         (folded, messages, tokens)
     };

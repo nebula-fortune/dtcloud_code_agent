@@ -13,7 +13,7 @@ mod schema;
 pub use persistence::{
     append_message, append_messages_batch, archive_messages_batch, branch_session,
     clear_turn_pending, delete_session, mark_turn_pending, new_session_id, pending_turn,
-    resume_note, set_session_title,
+    resume_note, rewrite_session, set_session_title,
 };
 pub use query::{
     earliest_session_epoch, last_session_epoch_for_prefix, list_compaction_events, list_sessions,

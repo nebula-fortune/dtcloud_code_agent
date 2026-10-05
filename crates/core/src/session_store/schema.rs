@@ -155,6 +155,7 @@ fn init_db(conn: &rusqlite::Connection) -> Result<(), String> {
             partition_len INTEGER NOT NULL,
             kept_count    INTEGER NOT NULL,
             summary       TEXT NOT NULL,
+            tokens_before INTEGER,
             created_at    TEXT NOT NULL DEFAULT (datetime('now'))
         );
         CREATE INDEX IF NOT EXISTS idx_compaction_session
@@ -201,6 +202,13 @@ fn init_db(conn: &rusqlite::Connection) -> Result<(), String> {
         conn,
         "ALTER TABLE sessions ADD COLUMN model TEXT NOT NULL DEFAULT ''",
         "model",
+    )?;
+    // compaction_events.tokens_before：触发压缩时上下文的 prompt token 数
+    //（NULL = 手动 /compact 或旧版本数据，无从得知）。用于调阈值与审计。
+    migrate_add_column(
+        conn,
+        "ALTER TABLE compaction_events ADD COLUMN tokens_before INTEGER",
+        "tokens_before",
     )?;
     conn.execute(
         "UPDATE sessions SET updated_at = created_at WHERE updated_at = ''",

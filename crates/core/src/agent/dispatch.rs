@@ -505,6 +505,7 @@ impl Agent {
             &*self.provider,
             &compaction_cfg,
             Some(&self.config.session_id),
+            Some(self.last_prompt_tokens),
             &self.cancel,
         )
         .await?;
