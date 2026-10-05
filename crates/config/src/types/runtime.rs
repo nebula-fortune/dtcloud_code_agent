@@ -100,6 +100,10 @@ pub struct AgentConfig {
     /// Default false preserves the original step-by-step behaviour.
     #[serde(default)]
     pub auto_mode: bool,
+    /// Prompt-cache 空闲预热(默认关):turn 结束后空闲期间每 4 分钟发
+    /// 同前缀、max_tokens=1 的保活请求续命缓存。有真实成本,详见 README。
+    #[serde(default)]
+    pub cache_warming: bool,
 }
 
 fn default_reasoning_language() -> String {
@@ -124,6 +128,7 @@ impl Default for AgentConfig {
             max_subagent_depth: 1,
             context_window: 0,
             auto_mode: false,
+            cache_warming: false,
         }
     }
 }

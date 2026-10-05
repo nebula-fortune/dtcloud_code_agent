@@ -220,3 +220,8 @@ trash_rm         = true         # rewrite plain `rm` invocations into a move to 
 #
 # [[plugins]]
 # 同上（兼容 opencode 风格 plugin 段），同样默认 inherit_parent_env = false
+
+# Prompt-cache 空闲预热(默认关):turn 结束后空闲期间每 4 分钟发同前缀
+# max_tokens=1 保活请求续命缓存(命中按 0.1x 读价;约 32 分钟后停)。
+# 有真实成本——仅长会话+Anthropic 断点场景建议开启。
+cache_warming = false

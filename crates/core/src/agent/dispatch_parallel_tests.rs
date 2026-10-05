@@ -123,6 +123,7 @@ fn agent_with_tools(tools: Vec<Arc<ProbeTool>>) -> Agent {
         max_subagent_depth: 0,
         context_window: 0,
         auto_mode: false,
+        cache_warming: false,
         quota: Default::default(),
         guardian: Default::default(),
         verify: Default::default(),

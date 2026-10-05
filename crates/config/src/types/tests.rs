@@ -226,6 +226,14 @@ tokens_per_window = 200_000
 }
 
 #[test]
+fn agent_cache_warming_disabled_by_default() {
+    let a: super::super::AgentConfig = toml::from_str("").unwrap();
+    assert!(!a.cache_warming);
+    let a: super::super::AgentConfig = toml::from_str("cache_warming = true").unwrap();
+    assert!(a.cache_warming);
+}
+
+#[test]
 fn codemode_disabled_by_default_and_parses() {
     let cfg: CodemodeConfig = toml::from_str("").unwrap();
     assert!(!cfg.enabled);

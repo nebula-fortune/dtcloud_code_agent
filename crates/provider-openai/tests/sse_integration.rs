@@ -62,6 +62,7 @@ async fn stream_text_deltas_are_emitted() {
                 tools: Arc::new(vec![]),
                 model: None,
                 reasoning_effort: None,
+                max_tokens: None,
             },
             CancellationToken::default(),
         )
@@ -106,6 +107,7 @@ async fn stream_data_line_without_space_is_accepted() {
                 tools: Arc::new(vec![]),
                 model: None,
                 reasoning_effort: None,
+                max_tokens: None,
             },
             CancellationToken::default(),
         )
@@ -161,6 +163,7 @@ async fn stream_sends_bearer_auth_header() {
                 tools: Arc::new(vec![]),
                 model: None,
                 reasoning_effort: None,
+                max_tokens: None,
             },
             CancellationToken::default(),
         )
@@ -202,6 +205,7 @@ async fn stream_401_returns_provider_error() {
                 tools: Arc::new(vec![]),
                 model: None,
                 reasoning_effort: None,
+                max_tokens: None,
             },
             CancellationToken::default(),
         )
@@ -230,6 +234,7 @@ async fn stream_500_returns_provider_error() {
                 tools: Arc::new(vec![]),
                 model: None,
                 reasoning_effort: None,
+                max_tokens: None,
             },
             CancellationToken::default(),
         )
@@ -272,6 +277,7 @@ async fn stream_accumulates_tool_call_deltas() {
                 }]),
                 model: None,
                 reasoning_effort: None,
+                max_tokens: None,
             },
             CancellationToken::default(),
         )
@@ -313,6 +319,7 @@ async fn stream_empty_done_only_closes_channel_cleanly() {
                 tools: Arc::new(vec![]),
                 model: None,
                 reasoning_effort: None,
+                max_tokens: None,
             },
             CancellationToken::default(),
         )
@@ -363,6 +370,7 @@ async fn stream_aborts_when_cancel_token_fires() {
                 tools: Arc::new(vec![]),
                 model: None,
                 reasoning_effort: None,
+                max_tokens: None,
             },
             cancel.clone(),
         )

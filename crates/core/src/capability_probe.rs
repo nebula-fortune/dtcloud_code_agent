@@ -205,6 +205,7 @@ pub async fn probe_via_llm(
         tools: std::sync::Arc::new(vec![]),
         model: None,
         reasoning_effort: None,
+        max_tokens: None,
     };
 
     let mut rx = probe_llm.stream(request, cancel.clone()).await?;
@@ -460,6 +461,7 @@ async fn probe_vision(
         tools: std::sync::Arc::new(vec![]),
         model: None,
         reasoning_effort: None,
+        max_tokens: None,
     };
     match drain_response(provider, request, cancel.clone()).await {
         Ok(text) => {
@@ -505,6 +507,7 @@ async fn probe_tool_use(
         tools: std::sync::Arc::new(vec![tool]),
         model: None,
         reasoning_effort: None,
+        max_tokens: None,
     };
     match drain_response(provider, request, cancel.clone()).await {
         Ok(_text) => {
@@ -530,6 +533,7 @@ async fn probe_min_context(
         tools: std::sync::Arc::new(vec![]),
         model: None,
         reasoning_effort: None,
+        max_tokens: None,
     };
     match drain_response(provider, request, cancel.clone()).await {
         Ok(_) => Some(8_000), // 至少能接受 8K

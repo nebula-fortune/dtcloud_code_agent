@@ -771,6 +771,7 @@ mod tests {
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
+            max_tokens: None,
         }
     }
 
@@ -926,6 +927,7 @@ mod tests {
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
+            max_tokens: None,
         };
         let small = Arc::new(MockProvider::new_ok("small-window"));
         let big = Arc::new(MockProvider::new_ok("big-window"));

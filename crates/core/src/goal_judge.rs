@@ -78,6 +78,7 @@ pub async fn judge_goal_satisfied(
         tools: Arc::new(Vec::new()),
         model: None,
         reasoning_effort: None,
+        max_tokens: None,
     };
     let resp = tokio::time::timeout(JUDGE_TIMEOUT, provider.complete(request, cancel))
         .await

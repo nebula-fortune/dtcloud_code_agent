@@ -84,6 +84,7 @@ pub async fn extract_signals(
         tools: std::sync::Arc::new(Vec::new()),
         model: None,
         reasoning_effort: None,
+        max_tokens: None,
     };
 
     let mut chunks = provider.stream(request, cancel.clone()).await?;
@@ -139,6 +140,7 @@ pub async fn consolidate(
         tools: std::sync::Arc::new(Vec::new()),
         model: None,
         reasoning_effort: None,
+        max_tokens: None,
     };
 
     let mut chunks = provider.stream(request, cancel.clone()).await?;

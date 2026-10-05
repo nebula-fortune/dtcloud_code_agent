@@ -89,6 +89,7 @@ async fn run_solo_planning(
         max_subagent_depth: 1,
         context_window: 0,
         auto_mode: false,
+        cache_warming: false,
         quota: Default::default(),
         guardian: Default::default(),
         verify: Default::default(),

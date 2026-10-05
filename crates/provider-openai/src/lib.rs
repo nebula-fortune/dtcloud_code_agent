@@ -123,6 +123,10 @@ impl OpenAiProvider {
             "messages": messages,
             "stream": stream,
         });
+        // 单请求生成上限(warming 用 Some(1));None 保持端点默认。
+        if let Some(max_tokens) = request.max_tokens {
+            body["max_tokens"] = serde_json::json!(max_tokens);
+        }
 
         if !request.tools.is_empty() {
             let tools: Vec<serde_json::Value> = request
@@ -422,6 +426,7 @@ mod tests {
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
+            max_tokens: None,
         };
         let body = p.build_body(&req, true);
         assert_eq!(body["model"], "test-model");
@@ -441,6 +446,7 @@ mod tests {
             }]),
             model: None,
             reasoning_effort: None,
+            max_tokens: None,
         };
         let body = p.build_body(&req, true);
         assert!(body.get("tools").is_some());
@@ -457,6 +463,7 @@ mod tests {
             tools: Arc::new(vec![]),
             model: Some("deepseek-reasoner".into()),
             reasoning_effort: None,
+            max_tokens: None,
         };
         let body = p.build_body(&req, true);
         assert_eq!(body["model"], "deepseek-reasoner");
@@ -470,6 +477,7 @@ mod tests {
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
+            max_tokens: None,
         };
         let body = p.build_body(&req, true);
         assert_eq!(body["model"], "test-model");
@@ -484,9 +492,30 @@ mod tests {
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: Some(ReasoningEffort::High),
+            max_tokens: None,
         };
         let body = p.build_body(&req, true);
         assert_eq!(body["reasoning_effort"], "high");
+    }
+
+    #[test]
+    fn test_build_body_max_tokens_only_when_set() {
+        let p = test_provider();
+        let mut req = Request {
+            messages: Arc::new(vec![Message::user("hi")]),
+            tools: Arc::new(vec![]),
+            model: None,
+            reasoning_effort: None,
+            max_tokens: None,
+        };
+        let body = p.build_body(&req, true);
+        assert!(
+            body.get("max_tokens").is_none(),
+            "None keeps endpoint default"
+        );
+        req.max_tokens = Some(1);
+        let body = p.build_body(&req, true);
+        assert_eq!(body["max_tokens"], 1, "warming override passes through");
     }
 
     #[test]
@@ -497,6 +526,7 @@ mod tests {
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
+            max_tokens: None,
         };
         let body = p.build_body(&req, true);
         assert!(body.get("reasoning_effort").is_none());

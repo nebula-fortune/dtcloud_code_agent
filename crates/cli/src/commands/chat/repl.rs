@@ -938,6 +938,7 @@ pub(super) async fn run_repl(
                     tools: std::sync::Arc::new(Vec::new()),
                     model: None,
                     reasoning_effort: None,
+                    max_tokens: None,
                 };
                 let (tx, rx) = tokio::sync::mpsc::channel(4);
                 let provider = provider.clone();

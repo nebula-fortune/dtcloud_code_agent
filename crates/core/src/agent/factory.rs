@@ -55,6 +55,7 @@ pub(crate) fn empty_state(
         // per-turn state
         model_override: None,
         reasoning_effort: None,
+        turn_generation: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         chunk_tx: None,
         git_workflow: None,
         // tools

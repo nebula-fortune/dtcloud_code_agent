@@ -319,6 +319,7 @@ mod tests {
             max_subagent_depth: 0,
             context_window: 0,
             auto_mode: false,
+            cache_warming: false,
             quota: dtcloud_code_config::quota::QuotaConfig::default(),
             guardian: Default::default(),
             verify: Default::default(),

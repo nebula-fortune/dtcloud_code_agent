@@ -157,6 +157,8 @@ impl Agent {
             // 继承 auto_mode 使子代理同样自我评估；不继承系统验证配置
             // （子代理任务多为一次性，不跑重复验证，父代理收尾时统一验证）。
             auto_mode: self.config.auto_mode,
+            // 子代理一次性执行,不预热。
+            cache_warming: false,
             quota: self.config.quota.clone(),
             // 子代理继承 guardian 配置（bash 风险评估对子代理同样生效）。
             guardian: self.config.guardian.clone(),
