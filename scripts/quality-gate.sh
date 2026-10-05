@@ -45,11 +45,21 @@ if ! command -v cargo-deny >/dev/null 2>&1; then
     echo "cargo-deny is required for full/release checks; install it with 'cargo install cargo-deny'" >&2
     exit 127
 fi
-cargo deny check advisories licenses bans sources
+# deny 检查带网络韧性：advisory-db 从 github 拉取，受限网络下会
+# Connection reset/timeout 而检查本体其实可用缓存库通过。先正常联网跑
+#（能刷新 DB）；失败时回落 --offline（缓存库全量校验，语义不减，仅
+# 可能滞后最新公告），并在输出中显著标注要求人工知悉。
+deny_check() {
+    if ! cargo deny "$@" check advisories licenses bans sources; then
+        echo "WARN: cargo deny 联网运行失败——回落离线缓存 advisory-db（检查语义不变，公告库可能滞后，建议网络恢复后重跑刷新）" >&2
+        cargo deny --offline "$@" check advisories licenses bans sources
+    fi
+}
+deny_check
 # desktop 锁文件含全部 tauri 插件依赖，advisories/licenses 需单独扫描；
 # 配置用 desktop 专属 deny.toml（含 gtk-rs unmaintained 家族 ignore 与
 # LLVM-exception 许可，与根配置的差异见该文件头注释）。
-cargo deny --manifest-path desktop/src-tauri/Cargo.toml --config desktop/src-tauri/deny.toml check advisories licenses bans sources
+deny_check --manifest-path desktop/src-tauri/Cargo.toml --config desktop/src-tauri/deny.toml
 
 if [[ "$MODE" == "release" ]]; then
     for command in cargo-machete codespell; do
