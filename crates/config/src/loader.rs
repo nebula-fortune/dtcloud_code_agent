@@ -337,6 +337,44 @@ impl Drop for UserConfigPathGuard {
     }
 }
 
+/// 项目配置路径(与 Layer 3 默认一致:CWD 下的 `dtcloud-code.toml`)。
+/// 供 AllowAlways 的项目级持久化写回使用。
+#[must_use]
+pub fn project_config_path() -> std::path::PathBuf {
+    #[cfg(test)]
+    if let Some(path) = PROJECT_CONFIG_PATH_OVERRIDE.with(|c| c.borrow().clone()) {
+        return path;
+    }
+    std::path::PathBuf::from("dtcloud-code.toml")
+}
+
+// 测试隔离同 USER_CONFIG_PATH_OVERRIDE:项目写回路径默认落在 CWD,
+// 测试必须重定向到临时目录,否则会写脏仓库根目录的 dtcloud-code.toml。
+#[cfg(test)]
+thread_local! {
+    static PROJECT_CONFIG_PATH_OVERRIDE: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// RAII guard:scope 内把项目配置层重定向到指定路径,drop 时还原。
+#[cfg(test)]
+pub(crate) struct ProjectConfigPathGuard;
+
+#[cfg(test)]
+impl ProjectConfigPathGuard {
+    pub(crate) fn redirect_to(path: std::path::PathBuf) -> Self {
+        PROJECT_CONFIG_PATH_OVERRIDE.with(|c| *c.borrow_mut() = Some(path));
+        ProjectConfigPathGuard
+    }
+}
+
+#[cfg(test)]
+impl Drop for ProjectConfigPathGuard {
+    fn drop(&mut self) {
+        PROJECT_CONFIG_PATH_OVERRIDE.with(|c| *c.borrow_mut() = None);
+    }
+}
+
 /// 只读用户文件层（`~/.dtcloud-code/config.toml`）：不含 env 自动探测
 /// provider、不含内置免费通道注入、不含项目层覆盖——专供"写回"路径
 /// 使用（load → modify → save）。以它为基底的写回**天然不会**把内存态
@@ -380,9 +418,22 @@ pub fn strip_builtin_free(
 pub fn append_permission_allow_rule(rule: &str) -> std::result::Result<(), String> {
     let path = user_config_path()
         .ok_or_else(|| "HOME unset; cannot resolve user config path".to_string())?;
+    append_rule_at(&path, rule)
+}
+
+/// 把 AllowAlways 规则追加到项目配置 `./dtcloud-code.toml` 的
+/// `[permissions].allow`(对齐 OpenCode v2 ask→always 的项目级持久化:
+/// 规则随项目走、可入库共享)。文件不存在则创建;已有内容原样保留。
+pub fn append_permission_allow_rule_to_project(rule: &str) -> std::result::Result<(), String> {
+    append_rule_at(&project_config_path(), rule)
+}
+
+/// 在指定配置文件的 `[permissions].allow` 追加一条规则(去重,保留其他
+/// 内容),文件/父目录不存在则创建。
+fn append_rule_at(path: &Path, rule: &str) -> std::result::Result<(), String> {
     let mut value: toml::Value = if path.exists() {
-        let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        toml::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?
+        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        toml::from_str(text.as_str()).map_err(|e| format!("parse {}: {e}", path.display()))?
     } else {
         toml::Value::Table(toml::map::Map::new())
     };
@@ -409,7 +460,7 @@ pub fn append_permission_allow_rule(rule: &str) -> std::result::Result<(), Strin
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let out = toml::to_string_pretty(&value).map_err(|e| e.to_string())?;
-    std::fs::write(&path, out).map_err(|e| e.to_string())
+    std::fs::write(path, out).map_err(|e| e.to_string())
 }
 
 /// Merge `overlay` into `base` (overlay wins for non-empty fields).
@@ -866,6 +917,39 @@ model = "m1"
             }
             let _ = std::fs::remove_dir_all(&self._tmp);
         }
+    }
+
+    #[test]
+    fn append_permission_allow_rule_to_project_creates_and_dedups() {
+        // 项目级持久化:写 dtcloud-code.toml(测试经 guard 重定向到临时目录,
+        // 否则会写脏仓库根)。追加去重、已有内容保留、TOML 可回读。
+        let dir = unique_tmp_dir("proj-persist");
+        let file = dir.join("dtcloud-code.toml");
+        std::fs::write(
+            &file,
+            "default_model = \"keep-me\"
+",
+        )
+        .unwrap();
+        let _guard = ProjectConfigPathGuard::redirect_to(file.clone());
+
+        super::append_permission_allow_rule_to_project("Bash(cargo build:*)").unwrap();
+        super::append_permission_allow_rule_to_project("Bash(cargo build:*)").unwrap();
+        super::append_permission_allow_rule_to_project("Edit(docs/**)").unwrap();
+
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains("default_model = \"keep-me\""),
+            "existing keys preserved"
+        );
+        assert!(text.contains("[permissions]"));
+        assert_eq!(
+            text.matches("Bash(cargo build:*)").count(),
+            1,
+            "duplicate rule must not append twice"
+        );
+        let cfg: crate::types::Config = toml::from_str(&text).unwrap();
+        assert_eq!(cfg.permissions.allow.len(), 2);
     }
 
     #[test]

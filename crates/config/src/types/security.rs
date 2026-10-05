@@ -36,6 +36,17 @@ pub struct PermissionsConfig {
     /// 隔离，影响每一次 bash 调用；黑名单只针对单条命令模式。
     #[serde(default = "default_bash_safe_env")]
     pub bash_safe_env: bool,
+    /// 交互中选「始终允许」(AllowAlways)时规则持久化到哪一层:`"user"`
+    /// (默认)写 `~/.dtcloud-code/config.toml`,历史行为不变;`"project"`
+    /// 写项目目录 `dtcloud-code.toml`,规则随项目走、可入库共享(对齐
+    /// OpenCode v2 ask→always 的项目级语义)。非法取值按 `"user"` 处理
+    /// (fail-open 到既有行为)。
+    #[serde(default = "default_permission_persist_target")]
+    pub persist_target: String,
+}
+
+fn default_permission_persist_target() -> String {
+    "user".to_string()
 }
 
 fn default_permission_mode() -> String {
@@ -56,6 +67,7 @@ impl Default for PermissionsConfig {
             allow: Vec::new(),
             ask: Vec::new(),
             bash_safe_env: default_bash_safe_env(),
+            persist_target: default_permission_persist_target(),
         }
     }
 }
