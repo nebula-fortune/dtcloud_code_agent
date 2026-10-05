@@ -204,6 +204,72 @@ pub fn append_messages_batch(items: &[(String, Message, String)]) -> std::io::Re
     Ok(())
 }
 
+/// 整体重写会话消息行（压缩投影落盘）。
+///
+/// 压缩不再只改内存：投影结果（kept + digest + tail）整体写回，`sessions`
+/// 表从此代表「当前可见视图」——原件在 `archived_messages`、审计在
+/// `compaction_events`，resume 直接加载投影，上下文不再「回弹」到压缩前。
+///
+/// 新 seq 从历史最大值之后续编（不重置为 1）：追加路径按 MAX(seq)+1 取号，
+/// 保持单调可避免 UI 锚点/进行中会话被重编号干扰。单事务：删旧行→批量插。
+pub fn rewrite_session(id: &str, msgs: &[Message]) -> std::io::Result<()> {
+    if id.is_empty() {
+        return Ok(());
+    }
+    with_db(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        let base: i64 = tx
+            .query_row(
+                "SELECT COALESCE(MAX(seq), 0) FROM sessions WHERE id = ?1",
+                rusqlite::params![id],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        // model 是会话级冗余列（append 时整表 UPDATE），重写前取当前值回填。
+        let model: String = tx
+            .query_row(
+                "SELECT COALESCE((SELECT model FROM sessions WHERE id = ?1 LIMIT 1), '')",
+                rusqlite::params![id],
+                |row| row.get(0),
+            )
+            .unwrap_or_default();
+        tx.execute("DELETE FROM sessions WHERE id = ?1", rusqlite::params![id])?;
+        let mut stmt = tx.prepare(
+            "INSERT INTO sessions (id, seq, role, content, tool_calls, tool_call_id, is_error, model)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        )?;
+        for (i, msg) in msgs.iter().enumerate() {
+            let tool_calls = serde_json::to_string(&msg.tool_calls).unwrap_or_default();
+            let is_error = i32::from(msg.is_error.unwrap_or(false));
+            let role_str = match msg.role {
+                crate::message::Role::User => "user",
+                crate::message::Role::Assistant => "assistant",
+                crate::message::Role::Tool => "tool",
+                crate::message::Role::System => "system",
+            };
+            stmt.execute(rusqlite::params![
+                id,
+                base + 1 + i as i64,
+                role_str,
+                &msg.content,
+                &tool_calls,
+                msg.tool_call_id.as_deref().unwrap_or(""),
+                is_error,
+                &model,
+            ])?;
+        }
+        drop(stmt);
+        tx.execute(
+            "UPDATE sessions SET updated_at = datetime('now') WHERE id = ?1",
+            rusqlite::params![id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    })
+    .map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(())
+}
+
 /// 从指定持久化消息创建独立会话，原会话保持不变。
 pub fn branch_session(source_id: &str, through_seq: i64) -> std::io::Result<String> {
     if through_seq < 1 {

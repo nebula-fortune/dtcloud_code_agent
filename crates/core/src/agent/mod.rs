@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 // Submodules: pure helpers and the struct construction factory. The main
 // `impl Agent` block stays in this file for now; the rest of the agent's
 // per-feature logic is split across the files in this module.
-mod batcher;
+pub(crate) mod batcher;
 mod config;
 mod dispatch;
 mod factory;
@@ -880,11 +880,13 @@ impl Agent {
     /// [`Self::compact_plan`] / [`Self::compact_apply`] pair instead).
     pub async fn compact_session(&mut self) -> Result<u32> {
         let config = crate::compaction::manual_config();
+        let tokens_before = (self.last_prompt_tokens > 0).then_some(self.last_prompt_tokens);
         crate::compaction::compact_with_session_id(
             &mut self.session,
             &*self.provider,
             &config,
             Some(&self.config.session_id),
+            tokens_before,
             &self.cancel,
         )
         .await
@@ -904,7 +906,8 @@ impl Agent {
     /// Phase 3 of the lock-split `/compact` flow: apply the digest under the
     /// lock. Messages appended by concurrent writers during the lock-free
     /// summarize window are preserved (see [`crate::compaction::apply_plan`]).
-    pub fn compact_apply(
+    /// 投影同时落盘（见 `apply_plan` 文档），故为 async——含 batcher 屏障。
+    pub async fn compact_apply(
         &mut self,
         plan: &crate::compaction::CompactionPlan,
         summary: String,
@@ -914,7 +917,8 @@ impl Agent {
         } else {
             Some(self.config.session_id.as_str())
         };
-        crate::compaction::apply_plan(&mut self.session, plan, summary, sid)
+        let tokens_before = (self.last_prompt_tokens > 0).then_some(self.last_prompt_tokens);
+        crate::compaction::apply_plan(&mut self.session, plan, summary, sid, tokens_before).await
     }
 
     /// Approximate context usage for the `/context` slash command.
