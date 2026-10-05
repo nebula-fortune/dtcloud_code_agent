@@ -40,6 +40,8 @@ pub struct TuiConfig {
     pub quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
     /// MCP 按需披露目录（[mcp].on_demand 折叠生效时 Some）。
     pub mcp_disclosure: Option<Arc<dtcloud_code_core::mcp_disclosure::McpDisclosure>>,
+    /// Code Mode 句柄（透传给 AgentAssembly，注入嵌套调用权限闸）。
+    pub codemode: Option<dtcloud_code_tool_codemode::CodeModeHandle>,
 }
 
 pub(crate) struct TuiSetup {

@@ -47,6 +47,7 @@ pub(crate) fn build_tui_config(
         yolo,
         quota_log,
         mcp_disclosure,
+        codemode,
     } = cfg;
 
     let mut app = App::new();
@@ -101,6 +102,7 @@ pub(crate) fn build_tui_config(
             quota_log: Some(Arc::clone(&quota_log)),
             git_workflow: true,
             mcp_disclosure,
+            codemode,
             ..crate::commands::AgentAssembly::new(&config)
         },
     );

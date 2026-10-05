@@ -78,6 +78,10 @@ test("keeps command and settings surfaces accessible", async ({ page }) => {
 
   await page.getByRole("button", { name: "设置" }).click();
   await expect(page.getByRole("heading", { name: "设置" })).toBeVisible();
+  // 侧栏开合带 transition-colors,axe 在动画中途会采样到过渡色(对比度
+  // 误报,慢机器上必现——2026-10-05 全量门禁 3 连挂,落定后探针实测
+  // 0 违规)。与上方主题切换的 400ms 同款处理,取更宽裕的一拍。
+  await page.waitForTimeout(600);
   await expectNoA11yViolations(page, "settings sidebar");
 });
 

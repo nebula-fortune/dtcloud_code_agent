@@ -100,6 +100,9 @@ pub struct ProviderSetup {
     /// `AgentAssembly::mcp_disclosure` 注入 agent——请求装配追加已启用工具
     /// 的 schema，dispatch 对未启用调用返回引导错误。
     pub mcp_disclosure: Option<std::sync::Arc<dtcloud_code_core::mcp_disclosure::McpDisclosure>>,
+    /// Code Mode 句柄（[codemode].enabled 且白名单非空时 Some）。各命令
+    /// 工厂经 `AgentAssembly::codemode` 透传——assemble_agent 注入 gate。
+    pub codemode: Option<dtcloud_code_tool_codemode::CodeModeHandle>,
     pub _mcp_runtime: plugin_tools::ConnectedTools,
 }
 
@@ -219,6 +222,28 @@ pub async fn setup_provider_and_registry(
         }
         None
     };
+    // ── Code Mode（[codemode].enabled，默认关）──
+    // 只读工具白名单桥进 QuickJS 沙箱（reports/codemode-research 切片 1-2）。
+    let codemode = if config.codemode.enabled {
+        match dtcloud_code_tool_codemode::CodeModeTool::build(&registry, &config.codemode) {
+            Some((tool, handle)) => {
+                registry.register(tool);
+                eprintln!(
+                    "[codemode] enabled: {} read-only tools bridged ({})",
+                    handle.bridged_count(),
+                    handle.bridged_names().join(", ")
+                );
+                Some(handle)
+            }
+            None => {
+                eprintln!("[codemode] enabled but no whitelisted read-only tools found in registry; skipping");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     // 档B: 注册 check_quota (需要真实 config + log, 不属于通用 all_builtins).
     // HOME 未设置时 fall back 到 /dev/null, 工具此时返回空结果但不报错.
     // 同一份 quota_log handle 也被外露到 ProviderSetup,供 chat/serve/feishu/run
@@ -331,6 +356,7 @@ pub async fn setup_provider_and_registry(
         capability_candidates,
         capability_log,
         mcp_disclosure,
+        codemode,
         _mcp_runtime: mcp_runtime,
     })
 }

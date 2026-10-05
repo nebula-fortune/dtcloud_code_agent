@@ -35,6 +35,8 @@ pub struct ChatAgentFactory {
     pub capability_log: Option<Arc<dtcloud_code_core::capability_log::CapabilityLog>>,
     /// MCP 按需披露目录（[mcp].on_demand 折叠生效时 Some）。
     pub mcp_disclosure: Option<Arc<dtcloud_code_core::mcp_disclosure::McpDisclosure>>,
+    /// Code Mode 句柄（透传给 AgentAssembly，注入嵌套调用权限闸）。
+    pub codemode: Option<dtcloud_code_tool_codemode::CodeModeHandle>,
 }
 
 impl AgentFactory for ChatAgentFactory {
@@ -67,6 +69,7 @@ impl AgentFactory for ChatAgentFactory {
                 capability_candidates: self.capability_candidates.clone(),
                 capability_log: self.capability_log.clone(),
                 mcp_disclosure: self.mcp_disclosure.clone(),
+                codemode: self.codemode.clone(),
                 capabilities: true,
                 git_workflow: true,
                 ..super::AgentAssembly::new(&self.config)
@@ -127,6 +130,7 @@ struct SessionManagerConfig {
     capability_log: Option<Arc<dtcloud_code_core::capability_log::CapabilityLog>>,
     /// MCP 按需披露目录（[mcp].on_demand 折叠生效时 Some）。
     mcp_disclosure: Option<Arc<dtcloud_code_core::mcp_disclosure::McpDisclosure>>,
+    codemode: Option<dtcloud_code_tool_codemode::CodeModeHandle>,
 }
 
 fn build_session_manager(options: SessionManagerConfig) -> SessionManager {
@@ -142,6 +146,7 @@ fn build_session_manager(options: SessionManagerConfig) -> SessionManager {
         capability_candidates,
         capability_log,
         mcp_disclosure,
+        codemode,
     } = options;
     let factory = Arc::new(ChatAgentFactory {
         provider,
@@ -157,6 +162,7 @@ fn build_session_manager(options: SessionManagerConfig) -> SessionManager {
         capability_candidates,
         capability_log,
         mcp_disclosure,
+        codemode,
     });
     SessionManager::with_max_sessions(factory, 32)
 }
@@ -220,6 +226,7 @@ pub async fn chat(
         capability_candidates: setup.capability_candidates.clone(),
         capability_log: setup.capability_log.clone(),
         mcp_disclosure: setup.mcp_disclosure.clone(),
+        codemode: setup.codemode.clone(),
     });
 
     // Initial foreground session: resume id, else fresh.
@@ -322,6 +329,7 @@ pub async fn chat_tui(
         yolo: _yolo,
         quota_log,
         mcp_disclosure: setup.mcp_disclosure,
+        codemode: setup.codemode.clone(),
     })
     .await
 }
@@ -582,6 +590,7 @@ mod tests {
             capability_candidates: Vec::new(),
             capability_log: None,
             mcp_disclosure: None,
+            codemode: None,
         };
         let agent = factory.build("session-1").expect("build");
         let attached = agent
