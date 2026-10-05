@@ -249,7 +249,6 @@ fn mcp_startup_timeout_defaults_and_parses() {
     // 0 = 回落默认值的语义在 CLI 层处理,解析层原样保留
     let cfg: McpConfig = toml::from_str("startup_timeout_seconds = 0").unwrap();
     assert_eq!(cfg.startup_timeout_seconds, 0);
-
 }
 
 #[test]
