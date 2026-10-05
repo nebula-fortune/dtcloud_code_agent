@@ -54,12 +54,16 @@ pub fn load(project_config: Option<&Path>, model_override: Option<&str>) -> Resu
         config.default_model = model.to_string();
     }
 
-    // Layer 5: load MCP servers from opencode.json / mcp.json (if not configured via TOML).
-    if config.mcp_servers.is_empty() {
+    // Layer 5: 项目级 MCP JSON 层。搜索顺序 `.dtcloud-code/mcp.json` >
+    // `opencode.json` > `mcp.json`,首个命中文件生效。按服务器名合并:
+    // 同名条目被项目 JSON 覆盖(项目级覆盖全局,对齐 pi/opencode 的
+    // 项目级 MCP 语义),新名字追加——TOML 层结果不再要求为空。
+    {
         let project_dir = project_config
             .and_then(|p| p.parent())
             .unwrap_or(Path::new("."));
-        config.mcp_servers = load_mcp_servers_from_json(project_dir);
+        let json_servers = load_mcp_servers_from_json(project_dir);
+        merge_mcp_servers_by_name(&mut config.mcp_servers, json_servers);
     }
 
     // Layer 6: 内置免费通道常驻注入（内存副本，不落盘）。用户已有同名
@@ -533,10 +537,11 @@ fn merge_str_vecs(base: &[String], overlay: &[String]) -> Vec<String> {
     out
 }
 
-/// 从 opencode.json 或 mcp.json 读取 MCP 服务器配置。
+/// 从项目级 MCP JSON 读取 MCP 服务器配置。按序探测 `.dtcloud-code/mcp.json`、
+/// `opencode.json`、`mcp.json`,首个含 `mcpServers` 的文件生效(不级联)。
 /// 兼容 OpenCode / Cursor / Claude Code 的 JSON 格式。
 fn load_mcp_servers_from_json(project_dir: &std::path::Path) -> Vec<crate::types::McpServerEntry> {
-    let json_names = ["opencode.json", "mcp.json"];
+    let json_names = [".dtcloud-code/mcp.json", "opencode.json", "mcp.json"];
     for name in &json_names {
         let path = project_dir.join(name);
         if let Ok(content) = std::fs::read_to_string(&path) {
@@ -575,19 +580,34 @@ fn load_mcp_servers_from_json(project_dir: &std::path::Path) -> Vec<crate::types
                             })
                             .unwrap_or_default();
                         let call_timeout_seconds = config["callTimeoutSeconds"].as_u64();
+                        // transport 推断:只有 url 没有 command 的是 http 远程
+                        // 服务器(此前强制 stdio 会让带 url 的条目连不上);
+                        // 显式 "transport" 字段最优先。
+                        let transport = config["transport"]
+                            .as_str()
+                            .map(String::from)
+                            .unwrap_or_else(|| {
+                                if !url.is_empty() && command.is_empty() {
+                                    "http".to_string()
+                                } else {
+                                    "stdio".to_string()
+                                }
+                            });
                         entries.push(crate::types::McpServerEntry {
                             name: srv_name.clone(),
-                            transport: "stdio".to_string(),
+                            transport,
                             command,
                             args,
                             env,
                             url,
                             headers,
                             call_timeout_seconds,
-                            // opencode/mcp.json 兼容性默认：mcp.json 多为社区
-                            // 插件，保守不继承父环境；用户可在 `~/.dtcloud-code/config.toml`
-                            // 的 [plugins.*]/[mcp_servers.*] 段显式 `inherit_parent_env = true`。
-                            inherit_parent_env: false,
+                            // 默认保守不继承父环境;`.dtcloud-code/mcp.json`
+                            // 可显式 `"inheritParentEnv": true` 放行(opencode/
+                            // mcp.json 社区文件无此字段,同样按显式声明处理)。
+                            inherit_parent_env: config["inheritParentEnv"]
+                                .as_bool()
+                                .unwrap_or(false),
                         });
                     }
                     return entries;
@@ -596,6 +616,21 @@ fn load_mcp_servers_from_json(project_dir: &std::path::Path) -> Vec<crate::types
         }
     }
     Vec::new()
+}
+
+/// 项目级 MCP JSON 条目按服务器名合并进 TOML 层结果:同名覆盖(项目级
+/// 覆盖全局),新名追加。与 providers 的"逐字段保留基线"不同,MCP 服务器
+/// 条目整体替换——JSON 里同名即代表"这个服务器以项目定义为准"。
+fn merge_mcp_servers_by_name(
+    base: &mut Vec<crate::types::McpServerEntry>,
+    incoming: Vec<crate::types::McpServerEntry>,
+) {
+    for entry in incoming {
+        match base.iter_mut().find(|e| e.name == entry.name) {
+            Some(existing) => *existing = entry,
+            None => base.push(entry),
+        }
+    }
 }
 
 /// Run the setup wizard: create a minimal dtcloud-code.
@@ -795,6 +830,107 @@ model = "m1"
             UserConfigPathGuard::redirect_to(unique_tmp_dir("override-user").join("config.toml"));
         let cfg = load(Some(&path), Some("flag-model")).unwrap();
         assert_eq!(cfg.default_model, "flag-model");
+    }
+
+    fn write_user_config_with_mcp(dir: &std::path::Path, toml_text: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("config.toml"), toml_text).unwrap();
+    }
+
+    #[test]
+    fn mcp_json_overrides_toml_by_name_and_appends() {
+        // 用户层配了 shared + user-only 两个服务器;项目 .dtcloud-code/mcp.json
+        // 覆盖 shared(命令不同)并新增 proj-only。合并语义:同名覆盖、新名追加。
+        let user_dir = unique_tmp_dir("mcp-merge-user");
+        write_user_config_with_mcp(
+            &user_dir,
+            r#"
+[[mcp_servers]]
+name = "shared"
+command = "from-user"
+
+[[mcp_servers]]
+name = "user-only"
+command = "keep-me"
+"#,
+        );
+        let _guard = UserConfigPathGuard::redirect_to(user_dir.join("config.toml"));
+
+        let proj_dir = unique_tmp_dir("mcp-merge-proj");
+        std::fs::create_dir_all(proj_dir.join(".dtcloud-code")).unwrap();
+        std::fs::write(
+            proj_dir.join(".dtcloud-code/mcp.json"),
+            r#"{"mcpServers": {"shared": {"command": "from-json"}, "proj-only": {"command": "new"}}}"#,
+        )
+        .unwrap();
+        let proj_toml = proj_dir.join("dtcloud-code.toml");
+
+        let cfg = load(Some(&proj_toml), None).unwrap();
+        let find = |name: &str| {
+            cfg.mcp_servers
+                .iter()
+                .find(|s| s.name == name)
+                .unwrap_or_else(|| panic!("missing server {name}"))
+        };
+        assert_eq!(cfg.mcp_servers.len(), 3);
+        assert_eq!(find("shared").command, "from-json");
+        assert_eq!(find("user-only").command, "keep-me");
+        assert_eq!(find("proj-only").command, "new");
+    }
+
+    #[test]
+    fn dtcloud_mcp_json_wins_over_opencode_json() {
+        let user_dir = unique_tmp_dir("mcp-prec-user");
+        write_user_config_with_mcp(&user_dir, "");
+        let _guard = UserConfigPathGuard::redirect_to(user_dir.join("config.toml"));
+
+        let proj_dir = unique_tmp_dir("mcp-prec-proj");
+        std::fs::create_dir_all(proj_dir.join(".dtcloud-code")).unwrap();
+        std::fs::write(
+            proj_dir.join(".dtcloud-code/mcp.json"),
+            r#"{"mcpServers": {"canonical": {"command": "dtcloud"}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            proj_dir.join("opencode.json"),
+            r#"{"mcpServers": {"ecosystem": {"command": "opencode"}}}"#,
+        )
+        .unwrap();
+        let cfg = load(Some(&proj_dir.join("dtcloud-code.toml")), None).unwrap();
+        assert_eq!(cfg.mcp_servers.len(), 1);
+        assert_eq!(cfg.mcp_servers[0].name, "canonical");
+        assert_eq!(cfg.mcp_servers[0].command, "dtcloud");
+    }
+
+    #[test]
+    fn mcp_json_transport_and_env_flags() {
+        let user_dir = unique_tmp_dir("mcp-transport-user");
+        write_user_config_with_mcp(&user_dir, "");
+        let _guard = UserConfigPathGuard::redirect_to(user_dir.join("config.toml"));
+
+        let proj_dir = unique_tmp_dir("mcp-transport-proj");
+        std::fs::write(
+            proj_dir.join("mcp.json"),
+            r#"{"mcpServers": {
+                "remote": {"url": "https://mcp.example.com/sse"},
+                "local": {"command": "run", "args": ["--stdio"]},
+                "trusted": {"command": "t", "inheritParentEnv": true}
+            }}"#,
+        )
+        .unwrap();
+        let cfg = load(Some(&proj_dir.join("dtcloud-code.toml")), None).unwrap();
+        let find = |name: &str| {
+            cfg.mcp_servers
+                .iter()
+                .find(|s| s.name == name)
+                .unwrap_or_else(|| panic!("missing server {name}"))
+        };
+        // 仅 url 无 command → http;command 存在 → stdio;显式声明继承。
+        assert_eq!(find("remote").transport, "http");
+        assert_eq!(find("remote").command, "");
+        assert_eq!(find("local").transport, "stdio");
+        assert!(!find("local").inherit_parent_env);
+        assert!(find("trusted").inherit_parent_env);
     }
 
     /// Test helper: RAII guard that snapshots process env, clears the API-key

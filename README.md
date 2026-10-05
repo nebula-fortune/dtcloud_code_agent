@@ -303,6 +303,8 @@ trusted_read_only_tools = ["echo", "wordcount"]
 
 The CLI connects configured stdio and streamable-HTTP MCP servers at startup, performs the MCP handshake, discovers tools with `tools/list`, and registers live adapters. Failed servers are skipped with a clear startup warning. Tools surface as `mcp__<server>__<tool>`. `${VAR}` / `${VAR:-default}` are expanded in command/args/env/url/headers.
 
+**Project-level MCP JSON.** The first of `.dtcloud-code/mcp.json` / `opencode.json` / `mcp.json` in the project directory is picked up and merged by server name: same-named servers from TOML layers are overridden by the project JSON (project wins over global), new names are appended. A `url`-only entry is inferred as `http` transport; `"inheritParentEnv": true` opts in to parent-env inheritance.
+
 **On-demand disclosure.** When there are many MCP tools, their schemas are no longer injected into every LLM round. Instead they fold into a lightweight catalog behind the built-in `mcp_tools` tool (`search` / `enable`); only enabled tools join subsequent requests' tool lists (calls to disabled tools get a guidance error). Controlled by the `[mcp]` section:
 
 ```toml
