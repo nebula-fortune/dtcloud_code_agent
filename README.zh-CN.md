@@ -292,6 +292,7 @@ CLI 会在启动时连接已配置的 stdio 与 streamable-HTTP MCP 服务，完
 [mcp]
 on_demand = "auto"          # auto（默认，超过阈值才折叠）| always | off
 disclosure_threshold = 15   # auto 模式的折叠阈值（工具总数大于该值才折叠）
+startup_timeout_seconds = 10  # 启动连接整体 deadline；超时的 server 后台续连并挂进目录（auto/always），off 模式跳过并告警
 ```
 
 ## 路线图

@@ -5,11 +5,10 @@ use dtcloud_code_plugin::tool_adapter::McpToolAdapter;
 use dtcloud_code_plugin::transport::http::{HttpConfig, HttpTransport};
 use dtcloud_code_plugin::transport::stdio::{StdioConfig, StdioTransport};
 use dtcloud_code_plugin::transport::Transport;
-use futures::future::join_all;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Semaphore;
+use tokio::sync::{mpsc, Semaphore};
 
 /// Default stdio MCP per-call timeout when none is configured.
 const DEFAULT_STDIO_CALL_TIMEOUT_SECS: u64 = 30;
@@ -19,12 +18,70 @@ const DEFAULT_STDIO_CALL_TIMEOUT_SECS: u64 = 30;
 /// dead servers doesn't blow up file descriptors or socket pool size.
 const MCP_STARTUP_CONCURRENCY: usize = 4;
 
+/// 默认启动 deadline（秒）。到期后 auto/always 模式的慢 server 转后台
+/// 连接（工具迟到挂进披露目录），off 模式跳过并告警。此前无整体上限：
+/// 挂死的 server 每个最多拖满一次 per-RPC call_timeout（默认 30s）。
+const DEFAULT_STARTUP_TIMEOUT_SECS: u64 = 10;
+
+/// 单个 server 的连接结果（带 server 名——迟到结果靠它写日志/挂目录）。
+type ServerResult = (String, Result<(Arc<McpClient>, Vec<Arc<dyn Tool>>), String>);
+
+/// 启动 deadline 到期后仍在后台连接的 server 集合。`drain_into` 把晚到
+/// 的结果挂进按需披露目录（auto/always 模式）；off 模式调用方直接丢弃。
+#[derive(Default)]
+pub struct PendingConnections {
+    /// 仍在连接的 server 名（deadline 时刻快照，仅用于日志展示）。
+    pub names: Vec<String>,
+    rx: Option<mpsc::Receiver<ServerResult>>,
+}
+
+impl PendingConnections {
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
+    /// 后台等全部迟到结果并挂载进目录（deadline 已过，不再限时）。
+    /// 成功的 server 工具条目按名字去重后追加;失败的仅告警——迟到的
+    /// server 不阻塞任何 turn,它只是多了几秒才出现在目录里。
+    pub async fn drain_into(
+        &mut self,
+        disclosure: &dtcloud_code_core::mcp_disclosure::McpDisclosure,
+    ) {
+        let Some(rx) = self.rx.as_mut() else {
+            return;
+        };
+        while let Some((server, result)) = rx.recv().await {
+            match result {
+                Ok((_client, tools)) => {
+                    let entries: Vec<_> = tools
+                        .into_iter()
+                        .map(|tool| {
+                            dtcloud_code_core::mcp_disclosure::McpToolEntry::new(&server, tool)
+                        })
+                        .collect();
+                    let attached = disclosure.attach(entries);
+                    eprintln!(
+                        "[mcp] {server}: connected in background, {attached} tools attached to the mcp_tools catalog"
+                    );
+                }
+                Err(error) => {
+                    tracing::warn!(%error, server = %server, "late MCP server connect failed");
+                    eprintln!("[mcp] late connect failed ({server}): {error}");
+                }
+            }
+        }
+        self.names.clear();
+    }
+}
+
 pub struct ConnectedTools {
     pub tools: Vec<Arc<dyn Tool>>,
     clients: Vec<Arc<McpClient>>,
     /// 每个工具的来源 server 名（与 `tools` 等长同位）——构造 MCP 按需
     /// 披露目录条目用（目录分组展示与引导错误都要原始 server 名）。
     tool_servers: Vec<String>,
+    /// deadline 到期仍未连完的 server（后台继续,见 `PendingConnections`）。
+    pub pending: PendingConnections,
 }
 
 impl ConnectedTools {
@@ -33,7 +90,17 @@ impl ConnectedTools {
             tools: Vec::new(),
             clients: Vec::new(),
             tool_servers: Vec::new(),
+            pending: PendingConnections::default(),
         }
+    }
+
+    /// 强制构造披露目录（允许为空）——「仍有 server 在后台连接」场景：
+    /// 首个 turn 立即拿到 `mcp_tools` 入口,目录由迟到挂载填充。
+    pub fn take_disclosure_forced(
+        &mut self,
+    ) -> Arc<dtcloud_code_core::mcp_disclosure::McpDisclosure> {
+        self.take_disclosure()
+            .unwrap_or_else(|| dtcloud_code_core::mcp_disclosure::McpDisclosure::new(Vec::new()))
     }
 
     /// 把工具移出为按需披露目录（`tools` 清空；stdio 子进程等连接资源
@@ -71,12 +138,22 @@ pub fn should_disclose(config: &Config, mcp_tool_count: usize) -> bool {
 }
 
 pub async fn connect(config: &Config) -> ConnectedTools {
-    connect_inner(configured_servers(config)).await
+    // 0 视为默认值（与「非法取值回落」惯例一致——纯性能开关不报错）。
+    let secs = match config.mcp.startup_timeout_seconds {
+        0 => DEFAULT_STARTUP_TIMEOUT_SECS,
+        n => n,
+    };
+    connect_inner(configured_servers(config), Duration::from_secs(secs)).await
 }
 
 /// Internal entry point that takes the already-merged server list. Tests use
-/// this directly to bypass the `Config` dependency.
-pub async fn connect_inner(servers: Vec<McpServerEntry>) -> ConnectedTools {
+/// this directly to bypass the `Config` dependency. `startup_timeout` 是整体
+/// deadline：到期仍未连完的 server 移入 `pending`（后台继续连接,由调用方
+/// 决定挂载或丢弃），首个 turn 不再被慢 server 拖住。
+pub async fn connect_inner(
+    servers: Vec<McpServerEntry>,
+    startup_timeout: Duration,
+) -> ConnectedTools {
     let mut seen_servers = HashSet::new();
     let semaphore = Arc::new(Semaphore::new(MCP_STARTUP_CONCURRENCY));
 
@@ -85,19 +162,36 @@ pub async fn connect_inner(servers: Vec<McpServerEntry>) -> ConnectedTools {
     // every other one — operators with N MCP servers waited N × startup
     // even when only one was broken. With concurrency, startup time is
     // O(max(server_time)) not O(sum(server_time)).
-    let futures = servers
+    //
+    // 每个 server 起独立 task + mpsc 回传（而非 join_all）：deadline 到期
+    // 时 join_all 会连带丢弃未完成的连接 future（stdio 子进程被 drop），
+    // 通道方案让慢 server 在后台继续连、结果迟到可用。
+    let (tx, mut rx) = mpsc::channel::<ServerResult>(MCP_STARTUP_CONCURRENCY);
+    let mut spawned: Vec<String> = Vec::new();
+    for server in servers
         .into_iter()
         .filter(|server| seen_servers.insert(server.name.clone()))
-        .map(|server| {
-            let sem = semaphore.clone();
-            async move {
-                let _permit = sem.acquire_owned().await.expect("semaphore closed");
-                connect_server(&server).await
-            }
+    {
+        let sem = semaphore.clone();
+        let tx = tx.clone();
+        let name = server.name.clone();
+        spawned.push(name.clone());
+        tokio::spawn(async move {
+            let _permit = sem.acquire_owned().await.expect("semaphore closed");
+            let result = connect_server(&server).await;
+            let _ = tx.send((name, result)).await;
         });
+    }
+    drop(tx);
 
+    let deadline = tokio::time::Instant::now() + startup_timeout;
     let mut connected = ConnectedTools::new();
-    for result in join_all(futures).await {
+    let mut resolved: HashSet<String> = HashSet::new();
+    while resolved.len() < spawned.len() {
+        let Ok(Some((server, result))) = tokio::time::timeout_at(deadline, rx.recv()).await else {
+            break; // 整体 deadline 到期,余下 server 转后台
+        };
+        resolved.insert(server.clone());
         match result {
             Ok((client, tools)) => {
                 eprintln!(
@@ -117,6 +211,16 @@ pub async fn connect_inner(servers: Vec<McpServerEntry>) -> ConnectedTools {
                 eprintln!("[mcp] skipping: {error}");
             }
         }
+    }
+    if resolved.len() < spawned.len() {
+        connected.pending = PendingConnections {
+            names: spawned
+                .iter()
+                .filter(|n| !resolved.contains(*n))
+                .cloned()
+                .collect(),
+            rx: Some(rx),
+        };
     }
 
     // Final pass: tool-level dedupe. `Registry::register` silently overwrites
@@ -450,6 +554,64 @@ mod tests {
         assert_eq!(raw_tool_name(raw), "echo");
     }
 
+    /// 整体 deadline 语义:deadline 内连不上的 server 转入 `pending`
+    /// （后台继续）,快失败者照常报错,connect 本身在 deadline 附近返回——
+    /// 首个 turn 不被慢 server 拖住。「慢 server」用真实子进程模拟:进程
+    /// 起得来但永远不说 MCP 协议,initialize 挂到 per-RPC call_timeout。
+    #[tokio::test]
+    async fn connect_deadline_moves_slow_server_to_pending() {
+        // Windows: ping 的周期输出会污染 stdout 让 initialize 提前失败,
+        // 用 cmd 重定向到 nul 保持静默挂起;Unix: sleep 天然静默。
+        #[cfg(windows)]
+        let hang_command = "cmd";
+        #[cfg(windows)]
+        let hang_args: Vec<String> = vec!["/c".into(), "ping -n 5 127.0.0.1 > nul".into()];
+        #[cfg(not(windows))]
+        let hang_command = "sleep";
+        #[cfg(not(windows))]
+        let hang_args: Vec<String> = vec!["5".into()];
+
+        let make_server = |name: &str, command: String, args: Vec<String>| McpServerEntry {
+            name: name.to_string(),
+            transport: "stdio".to_string(),
+            command,
+            args,
+            env: HashMap::new(),
+            url: String::new(),
+            headers: HashMap::new(),
+            // 慢 server 的 initialize 会在 3s 超时——晚于 1s 的整体 deadline,
+            // 于是转 pending;drain 阶段收到该失败结果并清空 pending。
+            call_timeout_seconds: Some(3),
+            inherit_parent_env: false,
+        };
+        let servers = vec![
+            make_server("dead", "definitely-not-a-real-binary".into(), Vec::new()),
+            make_server("slow", hang_command.into(), hang_args),
+        ];
+
+        let start = std::time::Instant::now();
+        let mut connected = connect_inner(servers, Duration::from_secs(1)).await;
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "connect must return near the 1s deadline, took {elapsed:?}"
+        );
+        assert!(connected.tools.is_empty());
+        assert_eq!(
+            connected.pending.names,
+            vec!["slow".to_string()],
+            "only the hung server is pending; the dead one failed fast"
+        );
+
+        // 后台排空:slow server 的 initialize 在 ~3s 超时失败,pending 清空。
+        let disclosure = connected.take_disclosure_forced();
+        connected.pending.drain_into(&disclosure).await;
+        assert!(
+            connected.pending.is_empty(),
+            "drain must consume all late results"
+        );
+    }
+
     #[tokio::test]
     async fn plugin_connect_in_parallel() {
         // Three synthetic servers with `call_timeout_seconds` set so the
@@ -471,7 +633,7 @@ mod tests {
         let servers: Vec<McpServerEntry> = (0..3).map(|i| make_server(&format!("s{i}"))).collect();
 
         let start = std::time::Instant::now();
-        let connected = connect_inner(servers).await;
+        let connected = connect_inner(servers, Duration::from_secs(5)).await;
         let elapsed = start.elapsed();
 
         // Every connect attempt must fail (bad binary), so the resulting

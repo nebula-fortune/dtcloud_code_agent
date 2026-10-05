@@ -57,6 +57,16 @@ pub struct McpConfig {
     /// 往返的额外轮次成本。
     #[serde(default = "default_mcp_disclosure_threshold")]
     pub disclosure_threshold: usize,
+    /// 启动连接的整体 deadline（秒）。到期仍未连上的 server 不再阻塞
+    /// 首个 turn：auto/always 模式下转后台继续连,工具连上后挂进按需
+    /// 披露目录；off 模式下跳过并告警（对齐 pi v0.99.2「首 prompt 不等
+    /// MCP 连接」语义）。0 视为默认值。
+    #[serde(default = "default_mcp_startup_timeout_secs")]
+    pub startup_timeout_seconds: u64,
+}
+
+fn default_mcp_startup_timeout_secs() -> u64 {
+    10
 }
 
 fn default_mcp_on_demand() -> String {
@@ -72,6 +82,7 @@ impl Default for McpConfig {
         Self {
             on_demand: default_mcp_on_demand(),
             disclosure_threshold: default_mcp_disclosure_threshold(),
+            startup_timeout_seconds: default_mcp_startup_timeout_secs(),
         }
     }
 }
