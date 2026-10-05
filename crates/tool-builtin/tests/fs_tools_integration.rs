@@ -12,6 +12,13 @@ use std::sync::Arc;
 
 /// 从 `all_builtins` 返回的工具集中按名字取出一个工具。
 fn tool(name: &str) -> Arc<dyn Tool> {
+    // 禁用写后 LSP 反馈环：本套件的 .rs fixture 会触发池化 rust-analyzer
+    // 对整个仓库冷启动索引（同步盘上分钟级），其 reader 阻塞任务会卡死
+    // tokio runtime 的 Drop，cargo 等不到进程退出（全量门禁挂死的根因，
+    // 2026-10-05 实测复现）。这里只测 fs 协作；LSP 环路在 crates/lsp 有
+    // 自己的 mock 套件。DTCODE_DISABLE_LSP_DIAG 是 diag_feedback 的显式
+    // 测试逃生门（见该模块文档）。
+    std::env::set_var("DTCODE_DISABLE_LSP_DIAG", "1");
     all_builtins(None, true)
         .into_iter()
         .find(|t| t.name() == name)
