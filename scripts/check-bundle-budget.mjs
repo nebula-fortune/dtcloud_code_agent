@@ -28,7 +28,9 @@ const budgets = [
     // 2026-09-19 审计批次7：SessionList 键盘可达操作/轮询过期提示、ToolsPanel
     // 空态、命令面板快捷键改可拦截组合（canonical i18n 新增 6 条随入口静态
     // 加载），总量 466.8 → 468.4。新基线 470 KiB。
-    maxTotal: 470 * KB,
+    // 2026-10-05 dompurify 3.4.13 → 3.4.16（GHSA-p98j-92pf-mc4p 安全补丁）：
+    // 总量 470.0 → 470.1。无新增功能代码可拆，新基线 472 KiB 留安全补丁余量。
+    maxTotal: 472 * KB,
     chunks: [
       // 2026-08 UI 架构重组（聊天栈与 i18n 上收 @dtcloud/shared-ui）后 entry
       // 静态依赖增加 ~18 KiB：245.4 → 262.9 KiB。新基线 270 KiB 留少量余量。
