@@ -199,6 +199,9 @@ pub struct AgentAssembly<'a> {
     /// MCP 按需披露目录（`[mcp].on_demand` 折叠生效时由 provider_setup 提供）。
     /// None = MCP 工具全量注册的旧行为。
     pub mcp_disclosure: Option<std::sync::Arc<dtcloud_code_core::mcp_disclosure::McpDisclosure>>,
+    /// Code Mode 句柄（[codemode].enabled 时由 provider_setup 提供）。
+    /// assemble_agent 把最终 gate 注入句柄——嵌套工具调用逐个过闸。
+    pub codemode: Option<dtcloud_code_tool_codemode::CodeModeHandle>,
 }
 
 impl<'a> AgentAssembly<'a> {
@@ -222,6 +225,7 @@ impl<'a> AgentAssembly<'a> {
             capabilities: false,
             git_workflow: false,
             mcp_disclosure: None,
+            codemode: None,
         }
     }
 }
@@ -246,6 +250,11 @@ pub fn assemble_agent(
             assembly.sandbox_mode,
         ),
     };
+    // Code Mode 嵌套调用的权限闸与 agent 同源（gate_override 亦被尊重）。
+    // 已知限制：TUI /mode 热切重建的 gate 暂不回灌（见 codemode PR 说明）。
+    if let Some(handle) = &assembly.codemode {
+        handle.set_gate(gate.clone());
+    }
     if let Some(gate) = gate {
         agent = agent.with_permission_gate_arc(Some(gate));
     }

@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/core",
+    "crates/tool-codemode",
     "crates/memory",
     "crates/config",
     "crates/provider-openai",
@@ -56,6 +57,8 @@ redundant_clone = "warn"
 inefficient_to_string = "warn"
 
 [workspace.dependencies]
+# Code Mode 切片 1:QuickJS 沙箱(rquickjs,MSVC 预生成绑定)
+rquickjs = "0.14"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", "process", "io-util", "time", "net", "rt", "test-util"] }
 # OS 沙箱一期：landlock（Linux LSM 文件隔离）、seccompiler（纯 Rust BPF seccomp）、
 # trash（跨平台系统回收站，rm 改写用）、libc（unix 下取 SYS_* 常量）
@@ -125,6 +128,7 @@ axum = "0.8"
 
 # Internal crates (must be in workspace.dependencies for workspace=true to work).
 dtcloud-code-core = { path = "crates/core" }
+dtcloud-code-tool-codemode = { path = "crates/tool-codemode" }
 dtcloud-code-memory = { path = "crates/memory" }
 dtcloud-code-config = { path = "crates/config" }
 dtcloud-code-provider-openai = { path = "crates/provider-openai" }

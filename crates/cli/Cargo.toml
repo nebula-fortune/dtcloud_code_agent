@@ -19,6 +19,7 @@ dtcloud-code-config = { workspace = true }
 dtcloud-code-provider-openai = { workspace = true }
 dtcloud-code-provider-claude = { workspace = true }
 dtcloud-code-tool-builtin = { workspace = true }
+dtcloud-code-tool-codemode = { workspace = true }
 dtcloud-code-tool-codegraph = { workspace = true }
 dtcloud-code-permission = { workspace = true }
 dtcloud-code-memory = { workspace = true }

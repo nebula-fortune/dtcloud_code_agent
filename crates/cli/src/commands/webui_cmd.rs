@@ -59,6 +59,7 @@ pub async fn webui(
         capability_candidates: setup.capability_candidates.clone(),
         capability_log: setup.capability_log.clone(),
         mcp_disclosure: setup.mcp_disclosure.clone(),
+        codemode: setup.codemode.clone(),
     });
     let manager = Arc::new(
         dtcloud_code_core::session_manager::SessionManager::with_max_sessions(factory, 32),

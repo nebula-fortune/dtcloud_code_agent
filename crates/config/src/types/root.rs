@@ -89,6 +89,9 @@ pub struct Config {
     /// MCP 按需披露配置（`[mcp]` 段，见 [`McpConfig`]）。
     #[serde(default)]
     pub mcp: McpConfig,
+    /// `[codemode]`:Code Mode 配置(默认关闭)。
+    #[serde(default)]
+    pub codemode: CodemodeConfig,
 
     /// Hooks 配置段(对标参仓 AtomCode `hook/config_loader::HooksConfig` 軚量子集).
     /// 档A 軚量只接 `hooks` 列表;参仓另有 `webhooks`/`async_webhooks` 段(关联

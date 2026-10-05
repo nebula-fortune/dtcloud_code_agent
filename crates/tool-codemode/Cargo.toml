@@ -1,0 +1,16 @@
+[package]
+name = "dtcloud-code-tool-codemode"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+dtcloud-code-core = { workspace = true }
+dtcloud-code-config = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+async-trait = { workspace = true }
+rquickjs = { workspace = true }

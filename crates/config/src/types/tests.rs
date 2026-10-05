@@ -226,6 +226,21 @@ tokens_per_window = 200_000
 }
 
 #[test]
+fn codemode_disabled_by_default_and_parses() {
+    let cfg: CodemodeConfig = toml::from_str("").unwrap();
+    assert!(!cfg.enabled);
+    assert_eq!(cfg.tools, ["read_file", "ls", "glob", "grep"]);
+
+    let cfg: CodemodeConfig = toml::from_str(
+        "enabled = true
+tools = [\"read_file\", \"repo_map\"]",
+    )
+    .unwrap();
+    assert!(cfg.enabled);
+    assert_eq!(cfg.tools, ["read_file", "repo_map"]);
+}
+
+#[test]
 fn mcp_config_defaults_to_auto_disclosure() {
     let m = McpConfig::default();
     assert_eq!(m.on_demand, "auto");

@@ -47,6 +47,12 @@ circuit_cooldown_secs = 60             # 熔断冷却时长（秒）
 enabled = []                  # omit/empty = all built-ins
 bash_timeout_seconds = 120
 
+# Code Mode（模型写 JavaScript 编排工具,QuickJS 沙箱;默认关闭）。
+# enabled 时只读工具白名单桥进沙箱,嵌套调用逐个过权限闸;详见 README。
+[codemode]
+enabled = false
+tools  = ["read_file", "ls", "glob", "grep"]   # 只接受 registry 中的只读工具
+
 [permissions]
 mode  = "ask"                 # ask|allow|deny
 deny  = ["Bash(rm -rf*)", "Bash(git push*)"]

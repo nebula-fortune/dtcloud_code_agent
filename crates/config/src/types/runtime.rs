@@ -15,6 +15,36 @@ fn default_bash_timeout() -> u64 {
     120
 }
 
+/// `[codemode]`:Code Mode(模型写 JS 编排工具,QuickJS 沙箱)。
+/// 竞品收敛方向(pi codemode / OpenCode v2 execute),切片 1-2 只桥接
+/// 只读工具;默认关闭(opt-in 灰度)。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CodemodeConfig {
+    /// 是否注册 `codemode` 工具(默认 false)。
+    #[serde(default)]
+    pub enabled: bool,
+    /// 桥接进沙箱的工具白名单。只接受 registry 中 `read_only` 的工具,
+    /// 其余名字跳过并告警。默认只读四件套:读文件/列目录/文件名匹配/内容搜索。
+    #[serde(default = "default_codemode_tools")]
+    pub tools: Vec<String>,
+}
+
+fn default_codemode_tools() -> Vec<String> {
+    ["read_file", "ls", "glob", "grep"]
+        .into_iter()
+        .map(String::from)
+        .collect()
+}
+
+impl Default for CodemodeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            tools: default_codemode_tools(),
+        }
+    }
+}
+
 impl Default for ToolsConfig {
     fn default() -> Self {
         Self {

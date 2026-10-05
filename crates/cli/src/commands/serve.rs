@@ -30,6 +30,7 @@ pub struct ServeAgentFactory {
     pub capability_log: Option<Arc<dtcloud_code_core::capability_log::CapabilityLog>>,
     /// MCP 按需披露目录（[mcp].on_demand 折叠生效时 Some）。
     pub mcp_disclosure: Option<Arc<dtcloud_code_core::mcp_disclosure::McpDisclosure>>,
+    pub codemode: Option<dtcloud_code_tool_codemode::CodeModeHandle>,
 }
 
 impl AgentFactory for ServeAgentFactory {
@@ -62,6 +63,7 @@ impl AgentFactory for ServeAgentFactory {
                 capability_candidates: self.capability_candidates.clone(),
                 capability_log: self.capability_log.clone(),
                 mcp_disclosure: self.mcp_disclosure.clone(),
+                codemode: self.codemode.clone(),
                 capabilities: true,
                 ..super::AgentAssembly::new(&self.config)
             },
@@ -427,6 +429,7 @@ pub async fn serve(
         capability_candidates: setup.capability_candidates.clone(),
         capability_log: setup.capability_log.clone(),
         mcp_disclosure: setup.mcp_disclosure.clone(),
+        codemode: setup.codemode.clone(),
     });
     let manager = Arc::new(SessionManager::with_max_sessions(factory, 32));
 
@@ -1812,6 +1815,7 @@ mod tests {
             capability_candidates: Vec::new(),
             capability_log: None,
             mcp_disclosure: None,
+            codemode: None,
         };
         let agent: Agent = factory.build("test-session").expect("build");
         // The agent must carry the same `quota_log` Arc we constructed (not a
