@@ -131,7 +131,8 @@ impl ClaudeProvider {
 
         let mut body = serde_json::json!({
             "model": model,
-            "max_tokens": self.max_tokens,
+            // 单请求覆盖(warming 用 Some(1) 压生成成本);默认回配置值。
+            "max_tokens": request.max_tokens.unwrap_or(self.max_tokens),
             "messages": messages,
             "stream": true,
         });
@@ -500,6 +501,7 @@ mod tests {
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
+            max_tokens: None,
         });
         // cache 断点默认开启:system 升级为带 cache_control 的 block 数组。
         let system = body["system"].as_array().unwrap();
@@ -538,6 +540,7 @@ mod tests {
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
+            max_tokens: None,
         });
         let msgs = body["messages"].as_array().unwrap();
         // user, assistant, user(tool_results) — 3 turns, not 4.
@@ -567,6 +570,7 @@ mod tests {
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
+            max_tokens: None,
         });
         let msgs = body["messages"].as_array().unwrap();
         let content = msgs[1]["content"].as_array().unwrap();
@@ -588,6 +592,7 @@ mod tests {
             }]),
             model: None,
             reasoning_effort: None,
+            max_tokens: None,
         });
         let tools = body["tools"].as_array().unwrap();
         assert_eq!(tools[0]["name"], "ls");
@@ -605,6 +610,7 @@ mod tests {
             tools: Arc::new(vec![]),
             model: Some("claude-3-5-haiku-test".into()),
             reasoning_effort: None,
+            max_tokens: None,
         });
         assert_eq!(body["model"], "claude-3-5-haiku-test");
     }
@@ -617,6 +623,7 @@ mod tests {
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
+            max_tokens: None,
         });
         assert_eq!(body["model"], "claude-sonnet-4-test");
     }
@@ -639,6 +646,7 @@ mod tests {
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
+            max_tokens: None,
         });
         let msgs = body["messages"].as_array().unwrap();
         let block = &msgs[1]["content"][0];
@@ -669,6 +677,7 @@ mod tests {
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
+            max_tokens: None,
         });
         assert_eq!(body["max_tokens"], 4096);
     }
@@ -685,6 +694,7 @@ mod tests {
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
+            max_tokens: None,
         });
         let system = body["system"].as_array().unwrap();
         assert_eq!(
@@ -704,6 +714,7 @@ rule two"
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: Some(ReasoningEffort::High),
+            max_tokens: None,
         });
         assert_eq!(body["thinking"]["type"], "enabled");
         assert_eq!(body["thinking"]["budget_tokens"], 6000);
@@ -723,6 +734,7 @@ rule two"
             tools: Arc::new(vec![]),
             model: None,
             reasoning_effort: None,
+            max_tokens: None,
         });
         assert!(body.get("thinking").is_none());
     }
@@ -788,6 +800,25 @@ rule two"
 
     /// build_body 全链路:默认注入断点;extra.disable_cache_control = true
     /// 时完全不注入(兼容代理逃生门)。
+    /// Request.max_tokens 覆盖优先于 provider 配置值(warming 用 Some(1)
+    /// 压生成成本)。
+    #[test]
+    fn build_body_honors_per_request_max_tokens() {
+        let mut request = Request {
+            messages: Arc::new(vec![Message::user("hi")]),
+            tools: Arc::new(vec![]),
+            model: None,
+            reasoning_effort: None,
+            max_tokens: None,
+        };
+        request.max_tokens = Some(1);
+        let body = test_provider().build_body(&request);
+        assert_eq!(body["max_tokens"], 1);
+        request.max_tokens = None;
+        let body_default = test_provider().build_body(&request);
+        assert_eq!(body_default["max_tokens"], 8192);
+    }
+
     #[test]
     fn build_body_respects_cache_control_flag() {
         let request = Request {
@@ -799,6 +830,7 @@ rule two"
             }]),
             model: None,
             reasoning_effort: None,
+            max_tokens: None,
         };
 
         let provider = test_provider();

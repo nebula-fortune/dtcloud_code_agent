@@ -908,6 +908,7 @@ async fn run_review(
         tools: std::sync::Arc::new(Vec::new()),
         model: None,
         reasoning_effort: None,
+        max_tokens: None,
     };
 
     let _ = tx

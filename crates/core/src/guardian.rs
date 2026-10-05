@@ -125,6 +125,7 @@ pub async fn assess_command(
         tools: Arc::new(vec![]),
         model: None,
         reasoning_effort: None,
+        max_tokens: None,
     };
     // Guardian is bounded by ASSESS_TIMEOUT rather than a caller token; pass
     // a never-cancelled token for the underlying stream.

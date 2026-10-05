@@ -68,6 +68,7 @@ impl AgentFactory for FeishuAgentFactory {
             max_subagent_depth: self.max_subagent_depth,
             context_window: self.context_window,
             auto_mode: self.auto_mode,
+            cache_warming: self.config.agent.cache_warming,
             quota: self.config.quota.clone(),
             guardian: self.config.guardian.clone(),
             verify: self.config.verify.clone(),

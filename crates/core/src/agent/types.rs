@@ -280,6 +280,11 @@ pub struct AgentConfig {
     /// yes/no + reasoning. On "no", agent loops back to LLM for another round.
     /// Default false preserves the original step-by-step behaviour.
     pub auto_mode: bool,
+    /// Prompt-cache 空闲预热(`[agent].cache_warming`,默认关):turn 结束
+    /// 后空闲期间每 4 分钟发一个同前缀、max_tokens=1 的保活请求,把
+    /// Anthropic 显式断点(!114)建立的前缀缓存按 0.1× 读价续命。
+    /// 有真实成本,详见 agent::cache_warming 模块文档。
+    pub cache_warming: bool,
     pub quota: dtcloud_code_config::quota::QuotaConfig,
     /// Guardian（LLM 命令风险审查器）配置；默认关闭。
     pub guardian: dtcloud_code_config::GuardianConfig,
@@ -304,6 +309,7 @@ impl Default for AgentConfig {
             max_subagent_depth: 1,
             context_window: 0,
             auto_mode: false,
+            cache_warming: false,
             quota: dtcloud_code_config::quota::QuotaConfig::default(),
             guardian: dtcloud_code_config::GuardianConfig::default(),
             verify: VerifyConfig::default(),
@@ -369,6 +375,9 @@ pub struct Agent {
     /// (`reasoning_effort` for OpenAI-compatible, `thinking.budget_tokens`
     /// for Anthropic). `None` = provider default behaviour.
     pub(crate) reasoning_effort: Option<crate::provider::ReasoningEffort>,
+    /// turn 代数:每轮 run 开始时 bump。cache-warming 任务核对代数判断
+    /// 「空闲期间没有新 turn」,新 turn(前缀已变)即自灭。
+    pub(crate) turn_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Optional channel to forward stream events (for SSE/web).
     pub(crate) chunk_tx: Option<tokio::sync::mpsc::UnboundedSender<StreamEvent>>,
     /// Git workflow driver: auto-commits each write-tool call so that
@@ -552,6 +561,20 @@ impl Agent {
 
     /// 读取 MCP 披露目录句柄（装配测试断言用）。
     #[must_use]
+    /// 当前轮请求的工具快照(registry schemas + 已启用 MCP 披露 schema)。
+    /// turn 装配与 cache-warming 共用——预热请求必须与真实请求逐字节同
+    /// 前缀,否则预热自身 miss 反而付 1.25× 写入溢价。
+    pub(crate) fn tools_snapshot(&self) -> std::sync::Arc<Vec<crate::provider::ToolSchema>> {
+        match &self.mcp_disclosure {
+            Some(disclosure) if disclosure.enabled_count() > 0 => {
+                let mut merged = (*self.tool_registry.schemas()).clone();
+                merged.extend(disclosure.enabled_schemas());
+                std::sync::Arc::new(merged)
+            }
+            _ => self.tool_registry.schemas(),
+        }
+    }
+
     pub fn mcp_disclosure_arc(
         &self,
     ) -> Option<std::sync::Arc<crate::mcp_disclosure::McpDisclosure>> {

@@ -305,6 +305,8 @@ trusted_read_only_tools = ["echo", "wordcount"]
 
 The CLI connects configured stdio and streamable-HTTP MCP servers at startup, performs the MCP handshake, discovers tools with `tools/list`, and registers live adapters. Failed servers are skipped with a clear startup warning. Tools surface as `mcp__<server>__<tool>`. `${VAR}` / `${VAR:-default}` are expanded in command/args/env/url/headers.
 
+**Idle cache warming (Anthropic).** With `[agent] cache_warming = true` (default off) the agent touches the cached prefix every 4 minutes while idle after a turn — a same-prefix `max_tokens=1` request that costs ~0.1x read price per touch (vs 1.25x full rewrite after the 5-minute TTL lapses). Stops after ~32 idle minutes or the moment a new turn starts; skipped when extended thinking is on.
+
 **Code Mode (experimental).** With `[codemode].enabled = true` the model can write JavaScript that orchestrates whitelisted read-only tools (`tools.read_file(args)`, …) inside a QuickJS sandbox: batch reads, filter and aggregate in code, collapse N round-trips into one. No fs/network/timers; every nested call is permission-checked; memory/deadline/output caps enforced.
 
 **Project-level MCP JSON.** The first of `.dtcloud-code/mcp.json` / `opencode.json` / `mcp.json` in the project directory is picked up and merged by server name: same-named servers from TOML layers are overridden by the project JSON (project wins over global), new names are appended. A `url`-only entry is inferred as `http` transport; `"inheritParentEnv": true` opts in to parent-env inheritance.

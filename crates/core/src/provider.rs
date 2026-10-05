@@ -55,6 +55,11 @@ pub struct Request {
     /// Anthropic gets `thinking.budget_tokens`. `None` = provider default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// 单请求生成上限覆盖。`None` = provider 默认(claude 侧为配置的
+    /// max_tokens)。cache-warming 用 `Some(1)` 把保活请求的生成成本压到
+    /// 最小——provider 默认值不适合逐请求定制,故走 Request 通道。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u32>,
 }
 
 /// How hard the model should think before answering. Mirrors OpenAI's
@@ -522,6 +527,7 @@ mod tests {
             }]),
             model: Some("deepseek-chat".into()),
             reasoning_effort: None,
+            max_tokens: None,
         };
         let json = serde_json::to_string(&req).unwrap();
         let back: Request = serde_json::from_str(&json).unwrap();
@@ -580,6 +586,7 @@ mod tests {
             tools: Arc::new(Vec::new()),
             model: None,
             reasoning_effort: Some(ReasoningEffort::High),
+            max_tokens: None,
         };
         let json = serde_json::to_string(&req).unwrap();
         assert!(

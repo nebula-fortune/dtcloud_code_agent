@@ -77,6 +77,7 @@ async fn stream_text_deltas_are_emitted() {
                 tools: Arc::new(vec![]),
                 model: None,
                 reasoning_effort: None,
+                max_tokens: None,
             },
             CancellationToken::default(),
         )
@@ -149,6 +150,7 @@ async fn stream_accumulates_tool_use_across_json_deltas() {
                 }]),
                 model: None,
                 reasoning_effort: None,
+                max_tokens: None,
             },
             CancellationToken::default(),
         )
@@ -193,6 +195,7 @@ async fn stream_401_returns_provider_error() {
                 tools: Arc::new(vec![]),
                 model: None,
                 reasoning_effort: None,
+                max_tokens: None,
             },
             CancellationToken::default(),
         )
@@ -224,6 +227,7 @@ async fn stream_500_returns_provider_error() {
                 tools: Arc::new(vec![]),
                 model: None,
                 reasoning_effort: None,
+                max_tokens: None,
             },
             CancellationToken::default(),
         )
@@ -264,6 +268,7 @@ async fn stream_reports_cache_read_tokens_when_present() {
                 tools: Arc::new(vec![]),
                 model: None,
                 reasoning_effort: None,
+                max_tokens: None,
             },
             CancellationToken::default(),
         )
@@ -325,6 +330,7 @@ async fn stream_aborts_when_cancel_token_fires() {
                 tools: Arc::new(vec![]),
                 model: None,
                 reasoning_effort: None,
+                max_tokens: None,
             },
             cancel.clone(),
         )

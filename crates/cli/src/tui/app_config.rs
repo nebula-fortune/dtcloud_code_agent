@@ -25,6 +25,7 @@ pub(crate) fn build_background_agent(
         max_subagent_depth: 1,
         context_window: 0,
         auto_mode: false,
+        cache_warming: false,
         quota: (*quota_config).clone(),
         // 后台 distill agent 无 config 在作用域；guardian 默认关闭（非交互场景）。
         guardian: Default::default(),

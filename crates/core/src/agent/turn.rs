@@ -253,20 +253,14 @@ impl Agent {
             // `mcp_tools` enable 增长。启用集为空时直接复用 registry 的缓存
             // 快照（Arc 零拷贝），非空才 clone 合并——启用集小且低频变更，
             // 每轮合并的成本远低于缓存同步的复杂度。
-            let tools = match &self.mcp_disclosure {
-                Some(disclosure) if disclosure.enabled_count() > 0 => {
-                    let mut merged = (*self.tool_registry.schemas()).clone();
-                    merged.extend(disclosure.enabled_schemas());
-                    std::sync::Arc::new(merged)
-                }
-                _ => self.tool_registry.schemas(),
-            };
+            let tools = self.tools_snapshot();
 
             let request = Request {
                 messages: self.session.messages_arc(),
                 tools,
                 model: self.model_override.clone(),
                 reasoning_effort: self.reasoning_effort,
+                max_tokens: None,
             };
 
             let mut rx = self.provider.stream(request, self.cancel.clone()).await?;

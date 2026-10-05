@@ -360,6 +360,7 @@ pub async fn chat_send(
         max_subagent_depth: 1,
         context_window,
         auto_mode: false,
+        cache_warming: false,
         quota: Default::default(),
         guardian: Default::default(),
         verify: Default::default(),

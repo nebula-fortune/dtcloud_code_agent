@@ -436,6 +436,7 @@ async fn summarize(
         tools: std::sync::Arc::new(Vec::new()),
         model: None,
         reasoning_effort: None,
+        max_tokens: None,
     };
 
     let response = provider.complete(request, cancel).await?;

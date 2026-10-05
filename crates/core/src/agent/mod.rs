@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 // `impl Agent` block stays in this file for now; the rest of the agent's
 // per-feature logic is split across the files in this module.
 pub(crate) mod batcher;
+pub(crate) mod cache_warming;
 mod config;
 mod dispatch;
 mod factory;
@@ -339,6 +340,9 @@ impl Agent {
     /// `pre_pushed=true` 时表示带附件的 user 消息已由调用方 push 进 session
     /// （`run_inner_opt` 跳过重复 push）。采集/触发逻辑两者完全一致。
     async fn run_turn_core(&mut self, input: &str, pre_pushed: bool) -> Result<()> {
+        // turn 代数 +1:正在飞的 cache-warming 任务看到代数变化即自灭。
+        self.turn_generation
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // 在 task_local 作用域内执行本轮对话，使 todowrite / skills 等能读到
         // 当前 agent 的 session_id（替代进程级 env var，消除并发竞态）。
         let session_id = self.config.session_id.clone();
@@ -357,6 +361,41 @@ impl Agent {
         let result = crate::SESSION_ID
             .scope(session_id, self.run_inner_opt(input, pre_pushed))
             .await;
+
+        // ── cache 预热([agent].cache_warming,默认关)──
+        // 成功 turn 结束后,空闲期间周期性续命前缀缓存。快照在此刻取
+        // (turn 已结束、session 稳定);extended thinking 开启时跳过
+        // (thinking 参数影响缓存键且 thinking 输出按 budget 计费,预热
+        // 会很贵——后续切片解决)。
+        if result.is_ok()
+            && self.config.cache_warming
+            && self.reasoning_effort.is_none()
+            && self.last_prompt_tokens >= cache_warming::MIN_WARMABLE_PROMPT_TOKENS
+        {
+            let provider = std::sync::Arc::clone(&self.provider);
+            let messages = self.session.messages_arc();
+            let tools = self.tools_snapshot();
+            let model = self.model_override.clone();
+            let generation = std::sync::Arc::clone(&self.turn_generation);
+            let my_generation = generation.load(std::sync::atomic::Ordering::Relaxed);
+            let cancel = self.cancel.clone();
+            tokio::spawn(async move {
+                cache_warming::run_warming(
+                    cache_warming::WarmingInputs {
+                        provider,
+                        messages,
+                        tools,
+                        model,
+                        generation,
+                        my_generation,
+                        cancel,
+                    },
+                    cache_warming::WARM_INTERVAL,
+                    cache_warming::MAX_WARM_ROUNDS,
+                )
+                .await;
+            });
+        }
 
         // ── 能力数据采集（阶段 15）──
         // turn 结束后写一条 CapabilitySample（任务要求 + 实际结果）。
