@@ -42,6 +42,7 @@ const CATALOG_DESC_MAX_CHARS: usize = 100;
 
 /// 目录中单个 MCP 工具的条目：名字、来源 server、一行描述，加上完整
 /// adapter（schema 与 execute 都在它上面，启用即用）。
+#[derive(Clone)]
 pub struct McpToolEntry {
     /// 完整注册名：`mcp__<server>__<tool>`（adapter 自己的名字）。
     name: String,
@@ -112,7 +113,10 @@ pub struct EnableOutcome {
 /// MCP 工具披露目录 + 启用状态。CLI 装配层构造，`Arc` 共享给 agent
 /// （请求装配 / dispatch 回落）与 `mcp_tools` 入口工具（search/enable）。
 pub struct McpDisclosure {
-    entries: Vec<McpToolEntry>,
+    /// `RwLock` 以支持后台迟到挂载：MCP 启动连接带整体 deadline,到期
+    /// 未连上的 server 在 auto/always 模式下转后台继续连,连上后把工具
+    /// 条目 `attach` 进本目录（首个 turn 不被慢 server 阻塞）。
+    entries: std::sync::RwLock<Vec<McpToolEntry>>,
     enabled: Mutex<HashSet<String>>,
 }
 
@@ -126,19 +130,37 @@ impl McpDisclosure {
             .filter(|e| seen.insert(e.name.clone()))
             .collect();
         Arc::new(Self {
-            entries,
+            entries: std::sync::RwLock::new(entries),
             enabled: Mutex::new(HashSet::new()),
         })
     }
 
+    /// 后台迟到挂载：把晚连上的 server 的工具条目追加进目录（按名字
+    /// 去重,首个保留）。返回实际新增条数。挂载后模型经 `mcp_tools`
+    /// list/search 即可发现并启用——启用集在下一轮请求生效。
+    pub fn attach(&self, new_entries: Vec<McpToolEntry>) -> usize {
+        let mut entries = match self.entries.write() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let before = entries.len();
+        let mut seen: HashSet<String> = entries.iter().map(|e| e.name.clone()).collect();
+        entries.extend(
+            new_entries
+                .into_iter()
+                .filter(|e| seen.insert(e.name.clone())),
+        );
+        entries.len() - before
+    }
+
     /// 目录条目数（全部工具，不论启用与否）。
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.entries.read().map(|e| e.len()).unwrap_or(0)
     }
 
     /// 目录是否为空。
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.len() == 0
     }
 
     /// 已启用工具数。
@@ -149,7 +171,11 @@ impl McpDisclosure {
     /// 按完整名查找：已启用返回 adapter，存在但未启用返回 `Undisclosed`
     /// （附一行描述供引导错误引用），不存在返回 `None`。
     pub fn lookup(&self, name: &str) -> Option<McpLookup> {
-        let entry = self.entries.iter().find(|e| e.name == name)?;
+        let entries = match self.entries.read() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let entry = entries.iter().find(|e| e.name == name)?;
         let is_enabled = self
             .enabled
             .lock()
@@ -170,7 +196,11 @@ impl McpDisclosure {
             Ok(s) => s,
             Err(poisoned) => poisoned.into_inner(),
         };
-        self.entries
+        let entries = match self.entries.read() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        entries
             .iter()
             .filter(|e| enabled.contains(&e.name))
             .map(|e| ToolSchema {
@@ -188,8 +218,12 @@ impl McpDisclosure {
             Ok(s) => s,
             Err(poisoned) => poisoned.into_inner(),
         };
+        let entries = match self.entries.read() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
         for name in names {
-            match self.entries.iter().find(|e| &e.name == name) {
+            match entries.iter().find(|e| &e.name == name) {
                 Some(_) => {
                     if enabled.insert(name.clone()) {
                         out.enabled.push(name.clone());
@@ -204,8 +238,9 @@ impl McpDisclosure {
     }
 
     /// 大小写不敏感子串匹配：名字、server 名、描述三者任一命中即算。
-    /// 返回 (条目引用, 是否已启用)，供输出标注状态。
-    fn search_entries<'a>(&'a self, query: &str, limit: usize) -> Vec<(&'a McpToolEntry, bool)> {
+    /// 返回 (条目克隆, 是否已启用)，供输出标注状态。克隆而非引用：目录
+    /// 改 RwLock 后引用无法跨锁存活,且 list/search 是低频工具调用。
+    fn search_entries(&self, query: &str, limit: usize) -> Vec<(McpToolEntry, bool)> {
         let q = query.to_ascii_lowercase();
         if q.is_empty() {
             return Vec::new();
@@ -214,7 +249,11 @@ impl McpDisclosure {
             Ok(s) => s,
             Err(poisoned) => poisoned.into_inner(),
         };
-        self.entries
+        let entries = match self.entries.read() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        entries
             .iter()
             .filter(|e| {
                 e.name.to_ascii_lowercase().contains(&q)
@@ -222,20 +261,33 @@ impl McpDisclosure {
                     || e.description.to_ascii_lowercase().contains(&q)
             })
             .take(limit)
-            .map(|e| (e, enabled.contains(&e.name)))
+            .map(|e| (e.clone(), enabled.contains(&e.name)))
             .collect()
     }
 
     /// 全量目录（按 server 分组顺序保持插入序）。
-    fn all_entries(&self) -> Vec<(&McpToolEntry, bool)> {
+    fn all_entries(&self) -> Vec<(McpToolEntry, bool)> {
         let enabled = match self.enabled.lock() {
             Ok(s) => s,
             Err(poisoned) => poisoned.into_inner(),
         };
-        self.entries
+        let entries = match self.entries.read() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        entries
             .iter()
-            .map(|e| (e, enabled.contains(&e.name)))
+            .map(|e| (e.clone(), enabled.contains(&e.name)))
             .collect()
+    }
+
+    /// 按完整名取条目克隆（enable 输出渲染用）。
+    fn entry(&self, name: &str) -> Option<McpToolEntry> {
+        let entries = match self.entries.read() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        entries.iter().find(|e| e.name == name).cloned()
     }
 }
 
@@ -342,7 +394,7 @@ impl McpTools {
         if !outcome.enabled.is_empty() {
             out.push_str("Enabled (callable from the next round):\n");
             for name in &outcome.enabled {
-                if let Some(entry) = self.disclosure.entries.iter().find(|e| e.name == *name) {
+                if let Some(entry) = self.disclosure.entry(name) {
                     out.push_str(&render_entry(entry.name(), entry.description(), true));
                     out.push_str(&format!(
                         "\n    {}\n",
@@ -582,6 +634,55 @@ mod tests {
             .get("properties")
             .and_then(|p| p.get("path"))
             .is_some());
+    }
+
+    /// 后台迟到挂载:attach 追加条目,list/lookup 立即可见;重名去重
+    /// （首个保留）。慢 server 连上后其工具自然进入目录。
+    #[test]
+    fn attach_appends_late_entries_and_dedupes() {
+        use super::*;
+        use crate::tool::Tool;
+
+        struct StubTool {
+            full_name: String,
+        }
+        #[async_trait::async_trait]
+        impl Tool for StubTool {
+            fn name(&self) -> &str {
+                &self.full_name
+            }
+            fn description(&self) -> &str {
+                "stub"
+            }
+            fn schema(&self) -> serde_json::Value {
+                serde_json::json!({})
+            }
+            fn read_only(&self) -> bool {
+                true
+            }
+            async fn execute(&self, _args: serde_json::Value) -> crate::error::Result<String> {
+                Ok(String::new())
+            }
+        }
+        let stub = |n: &str| {
+            Arc::new(StubTool {
+                full_name: n.to_string(),
+            }) as Arc<dyn Tool>
+        };
+
+        let disclosure = McpDisclosure::new(vec![McpToolEntry::new("fast", stub("mcp__fast__a"))]);
+        assert_eq!(disclosure.len(), 1);
+
+        let added = disclosure.attach(vec![
+            McpToolEntry::new("slow", stub("mcp__slow__b")),
+            McpToolEntry::new("fast2", stub("mcp__fast__a")), // 重名:已有,跳过
+        ]);
+        assert_eq!(added, 1, "duplicate name must not attach twice");
+        assert_eq!(disclosure.len(), 2);
+        assert!(matches!(
+            disclosure.lookup("mcp__slow__b"),
+            Some(McpLookup::Undisclosed(_))
+        ));
     }
 
     #[test]

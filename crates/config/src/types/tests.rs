@@ -226,6 +226,17 @@ tokens_per_window = 200_000
 }
 
 #[test]
+fn mcp_startup_timeout_defaults_and_parses() {
+    let cfg: McpConfig = toml::from_str("").unwrap();
+    assert_eq!(cfg.startup_timeout_seconds, 10);
+    let cfg: McpConfig = toml::from_str("startup_timeout_seconds = 25").unwrap();
+    assert_eq!(cfg.startup_timeout_seconds, 25);
+    // 0 = 回落默认值的语义在 CLI 层处理,解析层原样保留
+    let cfg: McpConfig = toml::from_str("startup_timeout_seconds = 0").unwrap();
+    assert_eq!(cfg.startup_timeout_seconds, 0);
+}
+
+#[test]
 fn mcp_config_defaults_to_auto_disclosure() {
     let m = McpConfig::default();
     assert_eq!(m.on_demand, "auto");
@@ -267,13 +278,15 @@ fn mcp_on_demand_mode_falls_back_to_auto_on_bogus_value() {
     let m = McpConfig {
         on_demand: "yes-please".to_string(),
         disclosure_threshold: 3,
+        startup_timeout_seconds: 10,
     };
     assert_eq!(m.on_demand_mode(), "auto");
     assert_eq!(McpConfig::default().on_demand_mode(), "auto");
     assert_eq!(
         McpConfig {
             on_demand: "always".to_string(),
-            disclosure_threshold: 0
+            disclosure_threshold: 0,
+            startup_timeout_seconds: 10
         }
         .on_demand_mode(),
         "always"
@@ -281,7 +294,8 @@ fn mcp_on_demand_mode_falls_back_to_auto_on_bogus_value() {
     assert_eq!(
         McpConfig {
             on_demand: "off".to_string(),
-            disclosure_threshold: 0
+            disclosure_threshold: 0,
+            startup_timeout_seconds: 10
         }
         .on_demand_mode(),
         "off"

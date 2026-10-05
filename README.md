@@ -311,6 +311,7 @@ The CLI connects configured stdio and streamable-HTTP MCP servers at startup, pe
 [mcp]
 on_demand = "auto"          # auto (default, fold above threshold) | always | off
 disclosure_threshold = 15   # fold when total MCP tools exceed this (auto mode)
+startup_timeout_seconds = 10  # overall connect deadline; slow servers keep connecting in the background and attach to the catalog (auto/always) or are skipped with a warning (off)
 ```
 
 ## Roadmap
