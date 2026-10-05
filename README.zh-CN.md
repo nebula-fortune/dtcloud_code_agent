@@ -15,12 +15,13 @@
 - **Rust 性能。** 内存安全、零成本抽象、tokio 异步 I/O、带背压的流式 SSE。
 - **双模型协作。** Planner + executor 独立会话，前缀缓存稳定。
 - **上下文压缩。** 上下文填满时自动摘要，用户对话原样保留。
+- **Prompt 缓存断点(Anthropic)。** Claude 类 provider 在三个稳定边界注入 `cache_control: ephemeral` 断点——system、最后一个工具(工具只增不减)、最后一条消息——稳定前缀跨轮保活(写入 1.25×、命中 0.1×)。兼容代理不认该字段时:`[providers.<name>.extra] disable_cache_control = true`。
 - **权限与沙箱。** 每次调用门控：拒绝 > 询问 > 允许 > 回退。文件写入限制、禁止读取、Bash 安全。
 - **桌面 GUI。** Tauri v2 + React + Tailwind CSS，VSCode 风格界面（TitleBar/ActivityBar/面板系统）。
 - **多 Provider 管理。** 同时管理多个模型提供商（DeepSeek/GLM/Qwen/Claude/通义等），per-provider 模型选择与切换。
 - **内置技能。** 5 个预装技能（DTCloud 模块开发、开发服务器管理、环境搭建、代码审查、安全审查），Skills 引擎支持自定义扩展。
 - **Code Mode(实验)。** `[codemode].enabled = true` 后模型可写 JavaScript 在 QuickJS 沙箱里编排白名单只读工具(`tools.read_file(args)` 等):批量读、代码内过滤聚合,N 次往返收敛为 1 次;无 fs/网络/timer,嵌套调用逐个过权限闸,内存/超时/输出三重上限。
-- **MCP 集成。** 自动加载 `opencode.json` / `mcp.json` 插件，MCP 工具注册到 Agent。
+- **MCP 集成。** 自动加载 `.dtcloud-code/mcp.json` / `opencode.json` / `mcp.json` 插件（同名服务器项目级覆盖全局），MCP 工具注册到 Agent。
 - **SSH 管理。** 密码/密钥双认证，多连接保存/切换/删除，支持 SSH 远程执行。
 - **DTCloud 面板。** 独立模块管理面板，支持创建/删除/详情查看，chat 命令驱动。
 - **多会话并发。** 每个运行时按 session id 经 `SessionManager` 路由（每会话一把锁）：serve 多标签独立服务（`X-Session-Id` 头 + `POST /api/session/new`）、feishu 按 `chat_id` 路由（多群并发）、REPL 的 `/bg` 跑独立会话。不同会话的 turn 真并行，同会话内串行。`Agent::run` 全程未改——纯锁粒度解耦。
@@ -293,6 +294,7 @@ CLI 会在启动时连接已配置的 stdio 与 streamable-HTTP MCP 服务，完
 [mcp]
 on_demand = "auto"          # auto（默认，超过阈值才折叠）| always | off
 disclosure_threshold = 15   # auto 模式的折叠阈值（工具总数大于该值才折叠）
+startup_timeout_seconds = 10  # 启动连接整体 deadline；超时的 server 后台续连并挂进目录（auto/always），off 模式跳过并告警
 ```
 
 ## 路线图

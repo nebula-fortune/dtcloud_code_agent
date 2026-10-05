@@ -180,10 +180,27 @@ pub async fn setup_provider_and_registry(
     // ── MCP 按需披露分支（[mcp].on_demand）──
     // 折叠：MCP 工具不进 registry，收进披露目录；registry 只注册内置
     // `mcp_tools` 入口（search/list/enable）。未折叠：保持全量注册。
-    let mcp_disclosure = if plugin_tools::should_disclose(config, mcp_runtime.tools.len()) {
-        let disclosure = mcp_runtime
-            .take_disclosure()
-            .expect("should_disclose only folds non-empty tool lists");
+    //
+    // 慢 server（deadline 内未连上）：auto/always 强制折叠——目录允许
+    // 迟到挂载,首个 turn 不被阻塞（对齐 pi v0.99.2「首 prompt 不等 MCP
+    // 连接」）；off 保持严格全量注册语义,迟到者跳过并告警。
+    let has_pending = !mcp_runtime.pending.is_empty();
+    let fold = plugin_tools::should_disclose(config, mcp_runtime.tools.len())
+        || (has_pending && config.mcp.on_demand_mode() != "off");
+    let mcp_disclosure = if fold {
+        let disclosure = mcp_runtime.take_disclosure_forced();
+        if has_pending {
+            let names = mcp_runtime.pending.names.join(", ");
+            eprintln!(
+                "[mcp] server(s) still connecting after {}s ({}); continuing in background — tools attach to the mcp_tools catalog when ready",
+                config.mcp.startup_timeout_seconds, names
+            );
+            let mut pending = std::mem::take(&mut mcp_runtime.pending);
+            let late_disclosure = std::sync::Arc::clone(&disclosure);
+            tokio::spawn(async move {
+                pending.drain_into(&late_disclosure).await;
+            });
+        }
         eprintln!(
             "[mcp] on-demand disclosure: {} tools folded behind `mcp_tools` ([mcp].on_demand = {})",
             disclosure.len(),
@@ -194,6 +211,12 @@ pub async fn setup_provider_and_registry(
         ));
         Some(disclosure)
     } else {
+        if has_pending {
+            eprintln!(
+                "[mcp] slow server(s) skipped: {} ([mcp].on_demand=off keeps eager registration; switch to auto/always for background attach)",
+                mcp_runtime.pending.names.join(", ")
+            );
+        }
         for tool in &mcp_runtime.tools {
             registry.register(tool.clone());
         }

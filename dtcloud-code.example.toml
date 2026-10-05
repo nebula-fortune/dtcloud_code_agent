@@ -58,7 +58,10 @@ mode  = "ask"                 # ask|allow|deny
 deny  = ["Bash(rm -rf*)", "Bash(git push*)"]
 allow = []
 # 注: 交互中批准"始终允许"会自动把命令前缀规则（如 "Bash(npm test:*)"）
-# 追加到本文件的 allow 列表，下次启动即生效。
+# 追加到 allow 列表，下次启动即生效。默认写入用户配置
+# ~/.dtcloud-code/config.toml；设 persist_target = "project" 则写入项目目录
+# 的 dtcloud-code.toml（规则随项目走、可入库共享，对齐 OpenCode 语义）。
+# persist_target = "project"     # AllowAlways 规则持久化目标: user(默认)|project
 #
 # bash_safe_env = true           # Bash 工具子进程是否应用 env 隔离（默认 true）：
 #                               # env_clear() + 仅透传 PATH/HOME/LANG/LC_*/TMPDIR/USER/

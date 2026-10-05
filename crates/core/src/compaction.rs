@@ -1,9 +1,12 @@
 //! Context compaction: summarize old turns when context window fills up.
 //!
 //! When `prompt_tokens` reach compactRatio × `context_window`, fold the session:
-//! - User turns and prior digests are kept verbatim
-//! - The remaining assistant/tool work is summarized in-place
-//! - Dropped originals are archived to `~/.dtcloud-code/archive/{timestamp}.jsonl`
+//! - User turns are kept verbatim
+//! - The remaining assistant/tool work (including **prior digests** outside the
+//!   recent window — 增量合并,防 digest 逐次堆叠) is summarized in-place
+//! - The compacted projection is persisted back to the sessions table
+//!   (originals archived to `archived_messages`, audit in `compaction_events`),
+//!   so resume loads the compacted view instead of bouncing back
 
 use crate::error::Result;
 use crate::message::{Message, Role};
@@ -141,7 +144,7 @@ pub async fn compact(
     config: &CompactionConfig,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<u32> {
-    compact_with_session_id(session, provider, config, None, cancel).await
+    compact_with_session_id(session, provider, config, None, None, cancel).await
 }
 
 /// Configuration used by the manual `/compact` slash command: forces
@@ -211,7 +214,11 @@ pub async fn plan_and_archive(
                 kept.push(msg.clone());
             }
             Role::Assistant => {
-                if is_digest(msg) || is_recent {
+                // 非最近窗口内的旧 digest 一并折叠进下一次摘要（增量合并，
+                // 对标 OpenCode「增量更新旧摘要而非重来」）——否则多次压缩
+                // 后 digest 逐条堆叠，摘要区越长越占上下文。旧 digest 的
+                // 原文仍留 archived_messages，不丢信息。
+                if is_recent {
                     kept.push(msg.clone());
                 } else {
                     to_fold.push(msg.clone());
@@ -286,11 +293,19 @@ pub async fn summarize_folded(
 /// Messages appended by concurrent writers after
 /// [`CompactionPlan::partition_len`] are preserved verbatim after the digest,
 /// so the lock-free summarize window never causes data loss.
-pub fn apply_plan(
+///
+/// 2026-10 起投影同时落盘：`sessions` 表整体重写为压缩后视图（原件在
+/// `archived_messages`、审计在 `compaction_events`），resume 加载的即压缩
+/// 后上下文——此前仅改内存,resume 会把上下文「回弹」到压缩前。
+///
+/// `tokens_before` 记录触发时的 prompt token 数（自动压缩路径有值；手动
+/// `/compact` 可传 `None`），随事件入库供阈值调优与审计。
+pub async fn apply_plan(
     session: &mut Session,
     plan: &CompactionPlan,
     summary: String,
     session_id: Option<&str>,
+    tokens_before: Option<u32>,
 ) -> u32 {
     // journal 化（omp 吸收）：digest 带轻量锚点（折叠数/分区边界），
     // 事件全量记录到 SQLite——压缩从「破坏性改写」变为「可审计的投影」。
@@ -316,14 +331,36 @@ pub fn apply_plan(
     }
     *session = Session::from_messages(final_msgs);
 
-    // journal：压缩事件落 SQLite（best-effort——审计增强，不阻塞主路径）。
-    if let Some(sid) = session_id {
+    let active_sid = session_id.filter(|sid| !sid.is_empty());
+    if let Some(sid) = active_sid {
+        // 投影落盘：先屏障刷净 batcher 的滞后队列（否则重写后迟到的消息
+        // 会在尾部重复），再单事务整体重写会话行。失败仅告警——内存态
+        // 仍是权威，损失的只是 resume 时的压缩视图（回退到旧行为）。
+        crate::agent::batcher::flush_barrier().await;
+        let msgs = session.messages().to_vec();
+        let sid_owned = sid.to_string();
+        let rewrite = move || crate::session_store::rewrite_session(&sid_owned, &msgs);
+        let rewrite_result = if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::task::spawn_blocking(rewrite).await
+        } else {
+            Ok(rewrite())
+        };
+        if let Err(e) = rewrite_result.unwrap_or_else(|join_err| {
+            Err(std::io::Error::other(format!(
+                "rewrite join failed: {join_err}"
+            )))
+        }) {
+            tracing::warn!(error = %e, "compaction projection rewrite failed (resume will see pre-compaction view)");
+        }
+
+        // journal：压缩事件落 SQLite（best-effort——审计增强，不阻塞主路径）。
         if let Err(e) = crate::session_store::record_compaction_event(
             sid,
             plan.to_fold.len(),
             plan.partition_len,
             plan.kept.len(),
             &summary,
+            tokens_before,
         ) {
             tracing::warn!(error = %e, "compaction event journal write failed (non-fatal)");
         }
@@ -344,13 +381,14 @@ pub async fn compact_with_session_id(
     provider: &dyn Provider,
     config: &CompactionConfig,
     session_id: Option<&str>,
+    tokens_before: Option<u32>,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<u32> {
     let Some(plan) = plan_and_archive(session, config, session_id).await? else {
         return Ok(0);
     };
     let summary = summarize_folded(&plan, provider, cancel).await?;
-    Ok(apply_plan(session, &plan, summary, session_id))
+    Ok(apply_plan(session, &plan, summary, session_id, tokens_before).await)
 }
 
 /// Check if an assistant message is a digest from prior compaction.
@@ -362,10 +400,6 @@ pub fn default_archive_dir() -> PathBuf {
     } else {
         PathBuf::from(".dtcloud-code").join("archive")
     }
-}
-
-fn is_digest(msg: &Message) -> bool {
-    msg.content.starts_with("[Compacted]")
 }
 
 /// Summarize folded messages using the provider.
@@ -520,7 +554,7 @@ mod lock_split_tests {
         session.messages_mut().push(Message::user("concurrent-1"));
         session.messages_mut().push(Message::user("concurrent-2"));
 
-        let folded = apply_plan(&mut session, &plan, "SUM".to_string(), None);
+        let folded = apply_plan(&mut session, &plan, "SUM".to_string(), None, None).await;
         assert_eq!(folded, 2);
 
         let msgs = session.messages();
@@ -550,6 +584,67 @@ mod lock_split_tests {
             .await
             .unwrap()
             .is_none());
+        let _ = std::fs::remove_dir_all(&cfg.archive_dir);
+    }
+
+    /// 增量摘要:二次压缩时非最近窗口内的旧 digest 折叠进新摘要——最终
+    /// 会话只保留一条 digest,而不是逐次堆叠(对标 OpenCode 的增量更新)。
+    #[tokio::test]
+    async fn second_compaction_folds_prior_digest_into_single_summary() {
+        let cfg = temp_config();
+        let mut session = alt_session(10);
+        let plan1 = plan_and_archive(&session, &cfg, None)
+            .await
+            .unwrap()
+            .expect("first fold");
+        apply_plan(&mut session, &plan1, "SUM1".into(), None, None).await;
+        assert_eq!(
+            session
+                .messages()
+                .iter()
+                .filter(|m| m.content.starts_with("[Compacted"))
+                .count(),
+            1,
+            "one digest after first compaction"
+        );
+
+        // 追加更多轮次,把第一次的 digest 挤出 keep_recent 窗口。
+        for i in 0..8 {
+            let m = if i % 2 == 0 {
+                Message::user(format!("extra-u{i}"))
+            } else {
+                Message::assistant(format!("extra-a{i}"))
+            };
+            session.messages_mut().push(m);
+        }
+        let plan2 = plan_and_archive(&session, &cfg, None)
+            .await
+            .unwrap()
+            .expect("second fold");
+        assert!(
+            plan2
+                .to_fold
+                .iter()
+                .any(|m| m.content.starts_with("[Compacted")),
+            "prior digest outside the recent window must fold into the next summary"
+        );
+        apply_plan(&mut session, &plan2, "SUM2".into(), None, None).await;
+        assert_eq!(
+            session
+                .messages()
+                .iter()
+                .filter(|m| m.content.starts_with("[Compacted"))
+                .count(),
+            1,
+            "digests must merge, not stack"
+        );
+        let digest = session
+            .messages()
+            .iter()
+            .find(|m| m.content.starts_with("[Compacted"))
+            .unwrap();
+        assert!(digest.content.contains("SUM2"));
+
         let _ = std::fs::remove_dir_all(&cfg.archive_dir);
     }
 }

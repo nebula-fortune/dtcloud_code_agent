@@ -484,18 +484,32 @@ fn build_permission_gate(
             policy,
             Some(std::sync::Arc::new(dtcloud_code_permission::StdinApprover)),
         )
-        .with_persist_hook(persist_amendment_hook()),
+        .with_persist_hook(persist_amendment_hook(&config.permissions.persist_target)),
     ))
 }
 
 /// `AllowAlways` 持久化 hook：把批准的前缀规则写入用户配置
 /// `[permissions].allow`。失败仅告警（会话内授权不受影响）。
-fn persist_amendment_hook() -> std::sync::Arc<dyn Fn(&str) + Send + Sync> {
-    std::sync::Arc::new(|rule: &str| {
-        if let Err(e) = dtcloud_code_config::append_permission_allow_rule(rule) {
-            tracing::warn!(rule, error = %e, "persist AllowAlways rule failed");
+fn persist_amendment_hook(target: &str) -> std::sync::Arc<dyn Fn(&str) + Send + Sync> {
+    // 项目级持久化([permissions].persist_target = "project"):规则随项目
+    // 走、可入库共享;默认仍写用户配置,历史行为不变。
+    let to_project = target == "project";
+    std::sync::Arc::new(move |rule: &str| {
+        let result = if to_project {
+            dtcloud_code_config::append_permission_allow_rule_to_project(rule)
         } else {
-            eprintln!("\x1b[90m  已持久化规则到用户配置: {rule}\x1b[0m");
+            dtcloud_code_config::append_permission_allow_rule(rule)
+        };
+        match result {
+            Err(e) => {
+                tracing::warn!(rule, error = %e, "persist AllowAlways rule failed");
+            }
+            Ok(()) if to_project => {
+                eprintln!("[90m  已持久化规则到项目配置 dtcloud-code.toml: {rule}[0m");
+            }
+            Ok(()) => {
+                eprintln!("[90m  已持久化规则到用户配置: {rule}[0m");
+            }
         }
     })
 }

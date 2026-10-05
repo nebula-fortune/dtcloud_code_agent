@@ -172,6 +172,8 @@ pub struct CompactionEvent {
     pub partition_len: i64,
     pub kept_count: i64,
     pub summary: String,
+    /// 触发压缩时的 prompt token 数；NULL = 手动 /compact 或旧数据。
+    pub tokens_before: Option<i64>,
     pub created_at: String,
 }
 
@@ -182,12 +184,20 @@ pub fn record_compaction_event(
     partition_len: usize,
     kept_count: usize,
     summary: &str,
+    tokens_before: Option<u32>,
 ) -> std::io::Result<()> {
     super::schema::with_db(|conn| {
         conn.execute(
-            "INSERT INTO compaction_events (session_id, folded_count, partition_len, kept_count, summary)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![session_id, folded_count, partition_len, kept_count, summary],
+            "INSERT INTO compaction_events (session_id, folded_count, partition_len, kept_count, summary, tokens_before)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![
+                session_id,
+                folded_count,
+                partition_len,
+                kept_count,
+                summary,
+                tokens_before
+            ],
         )
         .map(|_| ())
     })
@@ -198,7 +208,7 @@ pub fn record_compaction_event(
 pub fn list_compaction_events(session_id: &str) -> std::io::Result<Vec<CompactionEvent>> {
     super::schema::with_db(|conn| {
         let mut stmt = conn.prepare(
-            "SELECT id, session_id, folded_count, partition_len, kept_count, summary, created_at
+            "SELECT id, session_id, folded_count, partition_len, kept_count, summary, tokens_before, created_at
              FROM compaction_events WHERE session_id = ?1 ORDER BY id ASC",
         )?;
         let rows = stmt.query_map(rusqlite::params![session_id], |row| {
@@ -209,7 +219,8 @@ pub fn list_compaction_events(session_id: &str) -> std::io::Result<Vec<Compactio
                 partition_len: row.get(3)?,
                 kept_count: row.get(4)?,
                 summary: row.get(5)?,
-                created_at: row.get(6)?,
+                tokens_before: row.get(6)?,
+                created_at: row.get(7)?,
             })
         })?;
         rows.collect()

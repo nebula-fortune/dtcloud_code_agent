@@ -400,6 +400,7 @@ pub(crate) fn build_gate(
         &config.permissions.allow,
         &config.permissions.ask,
     );
+    let to_project = config.permissions.persist_target == "project";
     Some(std::sync::Arc::new(
         dtcloud_code_permission::Gate::with_approver(
             policy,
@@ -407,10 +408,17 @@ pub(crate) fn build_gate(
                 pause,
             ))),
         )
-        .with_persist_hook(std::sync::Arc::new(|rule: &str| {
-            // AllowAlways 持久化：写入用户配置 [permissions].allow；
-            // 失败仅告警（会话内授权不受影响）。
-            if let Err(e) = dtcloud_code_config::append_permission_allow_rule(rule) {
+        .with_persist_hook(std::sync::Arc::new(move |rule: &str| {
+            // AllowAlways 持久化：默认写用户配置 [permissions].allow；
+            // [permissions].persist_target = "project" 时写项目配置
+            // dtcloud-code.toml（规则随项目走、可入库共享）。失败仅告警
+            // （会话内授权不受影响）。
+            let result = if to_project {
+                dtcloud_code_config::append_permission_allow_rule_to_project(rule)
+            } else {
+                dtcloud_code_config::append_permission_allow_rule(rule)
+            };
+            if let Err(e) = result {
                 tracing::warn!(rule, error = %e, "persist AllowAlways rule failed");
             }
         })),
