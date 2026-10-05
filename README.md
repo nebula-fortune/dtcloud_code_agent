@@ -301,6 +301,8 @@ type    = "stdio"              # or "http" with url = "..."
 trusted_read_only_tools = ["echo", "wordcount"]
 ```
 
+**Prompt-cache breakpoints (Anthropic).** Claude-kind providers inject `cache_control: ephemeral` breakpoints at three stable boundaries — the system prompt, the last tool (tools only ever grow), and the last message — so the stable prefix stays cached across turns (1.25× write, 0.1× read). Proxy that rejects the field? Set `[providers.<name>.extra] disable_cache_control = true`.
+
 The CLI connects configured stdio and streamable-HTTP MCP servers at startup, performs the MCP handshake, discovers tools with `tools/list`, and registers live adapters. Failed servers are skipped with a clear startup warning. Tools surface as `mcp__<server>__<tool>`. `${VAR}` / `${VAR:-default}` are expanded in command/args/env/url/headers.
 
 **Project-level MCP JSON.** The first of `.dtcloud-code/mcp.json` / `opencode.json` / `mcp.json` in the project directory is picked up and merged by server name: same-named servers from TOML layers are overridden by the project JSON (project wins over global), new names are appended. A `url`-only entry is inferred as `http` transport; `"inheritParentEnv": true` opts in to parent-env inheritance.
