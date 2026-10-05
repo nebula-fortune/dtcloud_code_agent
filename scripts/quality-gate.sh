@@ -9,6 +9,8 @@ fi
 
 node scripts/check-release-version.mjs
 node --test scripts/*.test.mjs
+# 棘轮门禁：unwrap/TODO 等债务指标只许减少（基线 scripts/ratchet-baseline.json）。
+node scripts/check-ratchet.mjs
 cargo fmt --all --check
 # desktop/src-tauri 是独立 workspace，根 fmt/clippy 覆盖不到，需单独跑。
 cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --all --check
