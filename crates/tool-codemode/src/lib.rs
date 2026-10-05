@@ -29,6 +29,10 @@ const FINAL_TAIL_CHARS: usize = 16 * 1024;
 const DEFAULT_TIMEOUT_MS: u64 = 60_000;
 const MAX_TIMEOUT_MS: u64 = 600_000;
 
+/// 目录字符预算(约 3000 token,chars/4,对齐 pi codemode 的 inlineBudget):
+/// 白名单大时目录截断并诚实标注 PARTIAL——未列出的工具仍可按精确名调用。
+const CATALOG_BUDGET_CHARS: usize = 12_000;
+
 struct BridgedTool {
     name: String,
     tool: Arc<dyn Tool>,
@@ -117,7 +121,24 @@ impl CodeModeTool {
     /// 脚本返回值进入),此处无 output pipeline,仅 1 MiB 上限。
     async fn run_nested(inner: &Inner, name: &str, args_json: &str) -> engine::ToolResponse {
         let Some(bridged) = inner.tools.iter().find(|t| t.name == name) else {
-            return Err(format!("codemode: tool '{name}' is not in the whitelist"));
+            // pi 同款错误恢复:不存在的工具名给出近名提示,让脚本一次改对
+            // 而不是试错循环。
+            let mut hint = String::new();
+            let close = suggest_close(
+                name,
+                inner
+                    .tools
+                    .iter()
+                    .map(|t| t.name.as_str())
+                    .collect::<Vec<_>>()
+                    .as_slice(),
+            );
+            if !close.is_empty() {
+                hint = format!(" Closest: {}", close.join(", "));
+            }
+            return Err(format!(
+                "codemode: tool '{name}' is not in the whitelist.{hint}"
+            ));
         };
         let args: serde_json::Value = match serde_json::from_str(args_json) {
             Ok(v) => v,
@@ -151,15 +172,30 @@ impl Tool for CodeModeTool {
 
     fn schema(&self) -> serde_json::Value {
         // 桥接工具签名动态渲染进 schema 描述(pi 的 inline catalog 思路):
-        // 名字 + 一行描述 + 参数 schema,模型据此写调用代码。
+        // 名字 + 一行描述 + 参数 schema,模型据此写调用代码。目录受
+        // CATALOG_BUDGET_CHARS 预算约束,超出截断并标注 PARTIAL N of M
+        // (OpenCode 的诚实标注语义)——未列出的工具仍可按精确名调用。
         let mut catalog = String::from("Bridged tools (call as tools.<name>(argsObject)):\n");
+        let mut listed = 0usize;
         for t in &self.inner.tools {
             let schema = t.tool.schema();
-            catalog.push_str(&format!(
+            let entry = format!(
                 "- tools.{}(args) — {}\n  args schema: {}\n",
                 t.name,
                 t.tool.description(),
                 serde_json::to_string(&schema).unwrap_or_default()
+            );
+            // 至少列一个(空目录对模型毫无指导意义),此后按预算截断。
+            if listed > 0 && catalog.len() + entry.len() > CATALOG_BUDGET_CHARS {
+                break;
+            }
+            catalog.push_str(&entry);
+            listed += 1;
+        }
+        if listed < self.inner.tools.len() {
+            catalog.push_str(&format!(
+                "\n[PARTIAL catalog: {listed} of {} shown (budget {CATALOG_BUDGET_CHARS} chars). Unlisted tools are still callable by exact name.]",
+                self.inner.tools.len()
             ));
         }
         serde_json::json!({
@@ -197,12 +233,10 @@ impl Tool for CodeModeTool {
         let console = Arc::new(Mutex::new(String::new()));
         let console_after = Arc::clone(&console);
 
-        let names = self.inner.tools.iter().map(|t| t.name.clone()).collect();
         let script = code.to_string();
         let mut js_handle = tokio::task::spawn_blocking(move || {
             engine::run_js(
                 script,
-                names,
                 Duration::from_millis(timeout_ms),
                 req_tx,
                 rsp_rx,
@@ -238,6 +272,34 @@ impl Tool for CodeModeTool {
         }
         Ok(engine::cap_chars(&out, FINAL_HEAD_CHARS, FINAL_TAIL_CHARS))
     }
+}
+
+/// 近名提示打分:公共前缀为主、字符重叠与包含关系为辅,取前 3。
+/// 简单启发式够用——目的是把 read_files 笔误纠正到 read_file,不是
+/// 完整模糊匹配。
+fn suggest_close(name: &str, candidates: &[&str]) -> Vec<String> {
+    let target = name.to_ascii_lowercase();
+    let mut scored: Vec<(usize, &str)> = candidates
+        .iter()
+        .map(|c| {
+            let lc = c.to_ascii_lowercase();
+            let prefix = lc
+                .chars()
+                .zip(target.chars())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let overlap = target.chars().filter(|ch| lc.contains(*ch)).count();
+            let contains = lc.contains(&target) || target.contains(&lc);
+            (prefix * 4 + overlap + usize::from(contains) * 8, *c)
+        })
+        .filter(|(score, _)| *score >= 6)
+        .collect();
+    scored.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+    scored
+        .into_iter()
+        .take(3)
+        .map(|(_, c)| c.to_string())
+        .collect()
 }
 
 #[cfg(test)]
@@ -384,6 +446,81 @@ mod tests {
             out.len()
         );
         assert!(out.contains("truncated"));
+    }
+
+    #[tokio::test]
+    async fn unknown_tool_error_suggests_close_matches() {
+        let registry = registry_with(&["read_file", "ls", "glob", "grep"]);
+        let (tool, handle) = CodeModeTool::build(
+            &registry,
+            &test_config(&["read_file", "ls", "glob", "grep"]),
+        )
+        .unwrap();
+        handle.set_gate(None);
+        let out = tool
+            .execute(serde_json::json!({
+                "code": "try { tools.read_files({}); } catch (e) { return e.message; }"
+            }))
+            .await
+            .unwrap();
+        assert!(
+            out.contains("read_files") && out.contains("read_file"),
+            "error should name the typo and the closest match: {out}"
+        );
+    }
+
+    struct FatDescTool {
+        name: String,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for FatDescTool {
+        fn name(&self) -> &str {
+            &self.name
+        }
+        fn description(&self) -> &str {
+            "x".repeat(8000).leak()
+        }
+        fn schema(&self) -> serde_json::Value {
+            serde_json::json!({"type": "object"})
+        }
+        fn read_only(&self) -> bool {
+            true
+        }
+        async fn execute(&self, _args: serde_json::Value) -> Result<String> {
+            Ok(String::new())
+        }
+    }
+
+    #[test]
+    fn catalog_truncates_with_partial_marker() {
+        // 3 个超长描述工具:第 2 个起必然超预算 → 目录只列 1 个并标注
+        // PARTIAL 1 of 3。
+        let mut registry = Registry::new();
+        for n in ["alpha", "beta", "gamma"] {
+            registry.register(Arc::new(FatDescTool {
+                name: n.to_string(),
+            }));
+        }
+        let config = CodemodeConfig {
+            enabled: true,
+            tools: ["alpha", "beta", "gamma"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        };
+        let (tool, _handle) = CodeModeTool::build(&registry, &config).unwrap();
+        let schema = tool.schema();
+        let desc = schema["description"].as_str().unwrap();
+        assert!(
+            desc.contains("tools.alpha(args)"),
+            "first tool listed: {desc}"
+        );
+        assert!(!desc.contains("tools.beta("), "over-budget tool omitted");
+        assert!(
+            desc.contains("PARTIAL catalog: 1 of 3 shown"),
+            "honesty marker: {desc}"
+        );
     }
 
     #[tokio::test]
