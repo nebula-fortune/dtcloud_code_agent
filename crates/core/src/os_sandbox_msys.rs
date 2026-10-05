@@ -362,7 +362,9 @@ mod tests {
     use super::*;
 
     /// 发现测试：打印本机 msys 对象布局并放行（跨机名称/数量不定，
-    /// 只断言至少放行了 msys 目录本身）。
+    /// 只断言至少放行了 msys 目录本身）。仅装 Git for Windows（无 MSYS2）
+    /// 的机器上 `\BaseNamedObjects` 没有 msys-* 对象可放行——此时退化为
+    /// 环境探测输出并跳过，不算失败。
     #[test]
     fn discover_and_relax_msys_objects() {
         let _ = std::process::Command::new("bash")
@@ -378,6 +380,12 @@ mod tests {
                 "MSYS {name} ({ty}) children: {:?}",
                 list_directory_objects(&full)
             );
+        }
+        if msys.is_empty() {
+            eprintln!(
+                "no msys-* named objects on this machine (Git-for-Windows-only install?); skipping relax assertions"
+            );
+            return;
         }
         let labeled = relax_msys_named_objects();
         eprintln!("MSYS objects labeled low: {labeled}");

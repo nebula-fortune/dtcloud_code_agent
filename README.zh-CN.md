@@ -19,7 +19,7 @@
 - **桌面 GUI。** Tauri v2 + React + Tailwind CSS，VSCode 风格界面（TitleBar/ActivityBar/面板系统）。
 - **多 Provider 管理。** 同时管理多个模型提供商（DeepSeek/GLM/Qwen/Claude/通义等），per-provider 模型选择与切换。
 - **内置技能。** 5 个预装技能（DTCloud 模块开发、开发服务器管理、环境搭建、代码审查、安全审查），Skills 引擎支持自定义扩展。
-- **MCP 集成。** 自动加载 `opencode.json` / `mcp.json` 插件，MCP 工具注册到 Agent。
+- **MCP 集成。** 自动加载 `.dtcloud-code/mcp.json` / `opencode.json` / `mcp.json` 插件（同名服务器项目级覆盖全局），MCP 工具注册到 Agent。
 - **SSH 管理。** 密码/密钥双认证，多连接保存/切换/删除，支持 SSH 远程执行。
 - **DTCloud 面板。** 独立模块管理面板，支持创建/删除/详情查看，chat 命令驱动。
 - **多会话并发。** 每个运行时按 session id 经 `SessionManager` 路由（每会话一把锁）：serve 多标签独立服务（`X-Session-Id` 头 + `POST /api/session/new`）、feishu 按 `chat_id` 路由（多群并发）、REPL 的 `/bg` 跑独立会话。不同会话的 turn 真并行，同会话内串行。`Agent::run` 全程未改——纯锁粒度解耦。
