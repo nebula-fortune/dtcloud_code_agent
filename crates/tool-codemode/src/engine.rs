@@ -29,7 +29,6 @@ const TOOL_RESULT_MAX_CHARS: usize = 1024 * 1024;
 /// `console` 缓冲由 async 侧持有(`Arc<Mutex<String>>`,追加侧 8 KiB 截断)。
 pub(crate) fn run_js(
     script: String,
-    tool_names: Vec<String>,
     timeout: Duration,
     req_tx: tokio::sync::mpsc::UnboundedSender<ToolRequest>,
     rsp_rx: std::sync::mpsc::Receiver<ToolResponse>,
@@ -82,24 +81,24 @@ pub(crate) fn run_js(
 
         // prelude:tools 对象 + console。所有参数/返回经 JSON 编解码,
         // 工具错误抛为 JS Error(附 tool 名)供脚本 try/catch。
-        let names_json = serde_json::to_string(&tool_names).map_err(|e| e.to_string())?;
-        let prelude = format!(
-            r#"
-globalThis.tools = {{}};
-for (const n of {names_json}) {{
-  tools[n] = function (args) {{
-    const env = JSON.parse(__dt_call(n, JSON.stringify(args === undefined ? {{}} : args)));
-    if (env.ok) {{ return env.result; }}
-    const e = new Error(env.error);
-    e.tool = n;
-    throw e;
-  }};
-}}
-globalThis.console = {{ log: function () {{
+        let prelude = r#"
+globalThis.tools = new Proxy({}, {
+  get(_target, prop) {
+    return function (args) {
+      const n = String(prop);
+      const env = JSON.parse(__dt_call(n, JSON.stringify(args === undefined ? {} : args)));
+      if (env.ok) { return env.result; }
+      const e = new Error(env.error);
+      e.tool = n;
+      throw e;
+    };
+  }
+});
+globalThis.console = { log: function () {
   __dt_log(Array.prototype.map.call(arguments, String).join(" "));
-}} }};
+} };
 "#
-        );
+        .to_string();
         ctx.eval::<rquickjs::Value, _>(prelude.as_str())
             .map_err(|e| e.to_string())?;
 
@@ -179,7 +178,6 @@ mod tests {
         let (req_tx, rsp_rx, console) = channels();
         let out = run_js(
             "const a = tools.read_file({path: \"x\"});\nreturn { got: a };".to_string(),
-            vec!["read_file".to_string()],
             Duration::from_secs(5),
             req_tx,
             rsp_rx,
@@ -205,7 +203,6 @@ mod tests {
         let r = run_js(
             "try { tools.read_file({}); } catch (e) { return \"caught:\" + e.message; }"
                 .to_string(),
-            vec!["read_file".to_string()],
             Duration::from_secs(5),
             req_tx,
             rsp_rx,
@@ -222,7 +219,6 @@ mod tests {
         let (_rsp_tx, rsp_rx) = std::sync::mpsc::channel();
         let r = run_js(
             "while (true) {}".to_string(),
-            vec![],
             Duration::from_millis(150),
             req_tx,
             rsp_rx,
@@ -236,7 +232,6 @@ mod tests {
         let (req_tx, rsp_rx, console) = channels();
         let _ = run_js(
             "console.log(\"hello\", \"world\"); return \"done\";".to_string(),
-            vec![],
             Duration::from_secs(5),
             req_tx,
             rsp_rx,
