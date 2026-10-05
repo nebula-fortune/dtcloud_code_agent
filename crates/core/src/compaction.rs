@@ -345,9 +345,11 @@ pub async fn apply_plan(
         } else {
             Ok(rewrite())
         };
-        if let Err(e) = rewrite_result.unwrap_or_else(|join_err| Err(std::io::Error::other(
-            format!("rewrite join failed: {join_err}"),
-        ))) {
+        if let Err(e) = rewrite_result.unwrap_or_else(|join_err| {
+            Err(std::io::Error::other(format!(
+                "rewrite join failed: {join_err}"
+            )))
+        }) {
             tracing::warn!(error = %e, "compaction projection rewrite failed (resume will see pre-compaction view)");
         }
 

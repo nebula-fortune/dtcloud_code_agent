@@ -727,16 +727,28 @@ async fn apply_plan_persists_projection_and_resume_sees_compacted_view() {
         .iter()
         .map(|m| m.content.as_str())
         .collect::<Vec<_>>()
-        .join("
-");
+        .join(
+            "
+",
+        );
     assert!(joined.contains("[Compacted folded="), "digest persisted");
-    assert!(!joined.contains("foldable a"), "folded content must be gone from the view");
-    assert!(joined.contains("q1") && joined.contains("q3"), "user turns kept verbatim");
+    assert!(
+        !joined.contains("foldable a"),
+        "folded content must be gone from the view"
+    );
+    assert!(
+        joined.contains("q1") && joined.contains("q3"),
+        "user turns kept verbatim"
+    );
     // seq 单调且全部大于历史最大值（8）——重写不重置编号。
     let with_seq = crate::session_store::load_session_with_seq(&sid).unwrap();
     assert_eq!(with_seq.len(), persisted.len());
     for w in &with_seq {
-        assert!(w.seq > 8, "rewritten seq must continue after historical max, got {}", w.seq);
+        assert!(
+            w.seq > 8,
+            "rewritten seq must continue after historical max, got {}",
+            w.seq
+        );
     }
     let _ = crate::session_store::delete_session(&sid);
 }
@@ -754,14 +766,21 @@ fn rewrite_session_continues_seqs_after_historical_max() {
         is_error: None,
         attachments: Vec::new(),
     };
-    for m in [mk(Role::System, "sys"), mk(Role::User, "a"), mk(Role::User, "b")] {
+    for m in [
+        mk(Role::System, "sys"),
+        mk(Role::User, "a"),
+        mk(Role::User, "b"),
+    ] {
         crate::session_store::append_message(&sid, &m).unwrap();
     }
     crate::session_store::rewrite_session(&sid, &[mk(Role::System, "sys"), mk(Role::User, "z")])
         .unwrap();
     let rows = crate::session_store::load_session_with_seq(&sid).unwrap();
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].seq, 4, "first rewritten row continues after max seq 3");
+    assert_eq!(
+        rows[0].seq, 4,
+        "first rewritten row continues after max seq 3"
+    );
     assert_eq!(rows[1].seq, 5);
     assert_eq!(rows[1].message.content, "z");
     let _ = crate::session_store::delete_session(&sid);
@@ -803,7 +822,14 @@ async fn apply_plan_digest_carries_anchor_and_records_event() {
         partition_len: 6,
         max_summary_tokens: 100,
     };
-    let folded = apply_plan(&mut session, &plan, "test summary".into(), Some(&sid), Some(65_536)).await;
+    let folded = apply_plan(
+        &mut session,
+        &plan,
+        "test summary".into(),
+        Some(&sid),
+        Some(65_536),
+    )
+    .await;
     assert_eq!(folded, 2);
     // digest 带锚点。
     let digest_msg = session
