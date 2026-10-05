@@ -48,6 +48,10 @@ pub struct ClaudeProvider {
     api_key: String,
     /// `max_tokens` is required by Anthropic. Default 8192.
     max_tokens: u32,
+    /// 是否注入 prompt-cache 断点(默认 true)。个别 Claude 兼容代理对
+    /// `cache_control` 字段报错时的逃生门:`[providers.xxx.extra]
+    /// disable_cache_control = true`。
+    cache_control: bool,
     client: Client,
 }
 
@@ -81,6 +85,13 @@ impl ClaudeProvider {
             .model_alias
             .unwrap_or_else(|| strip_model_date_suffix(&cfg.model).into_owned());
 
+        let cache_control = cfg
+            .extra
+            .get("disable_cache_control")
+            .and_then(|v| v.as_bool())
+            .map(|v| !v)
+            .unwrap_or(true);
+
         Ok(Self {
             name: cfg.name,
             model: cfg.model,
@@ -88,6 +99,7 @@ impl ClaudeProvider {
             base_url,
             api_key,
             max_tokens,
+            cache_control,
             client,
         })
     }
@@ -154,7 +166,61 @@ impl ClaudeProvider {
                 .collect();
             body["tools"] = serde_json::json!(tools);
         }
+        if self.cache_control {
+            apply_cache_breakpoints(&mut body);
+        }
         body
+    }
+}
+
+/// Prompt-cache 断点注入(对标 pi/omp 的 cache_control 策略;Anthropic
+/// 上限 4 个,此处用 3 个):
+/// 断点 1 是 system 块(system 会话内稳定,钉住最大稳定前缀);断点 2 是
+/// 最后一个 tool(tools 只增不减——MCP 按需披露——且顺序稳定,工具段
+/// 增长时旧前缀仍可复用);断点 3 是最后一条消息的最后一个 content
+/// block(滚动断点,增量对话复用)。
+/// 写入溢价 1.25×(5min TTL),读命中 0.1×;断点低于最小可缓存长度时
+/// Anthropic 静默不建缓存,无害。system 从字符串升级为 blocks 数组是
+/// API 明确支持的形式(cache_control 只能挂在 block 上)。
+fn apply_cache_breakpoints(body: &mut serde_json::Value) {
+    let marker = || serde_json::json!({"type": "ephemeral"});
+    // 1) system
+    if let Some(system) = body.get("system") {
+        if let Some(text) = system.as_str() {
+            body["system"] = serde_json::json!([{
+                "type": "text",
+                "text": text,
+                "cache_control": marker(),
+            }]);
+        }
+    }
+    // 2) 最后一个 tool
+    if let Some(tools) = body.get_mut("tools").and_then(|t| t.as_array_mut()) {
+        if let Some(last) = tools.last_mut() {
+            last["cache_control"] = marker();
+        }
+    }
+    // 3) 最后一条消息的最后一个 content block。content 为字符串时升级为
+    //    blocks 数组(单 text block + 标记),与正常多 block 路径一致。
+    if let Some(messages) = body.get_mut("messages").and_then(|m| m.as_array_mut()) {
+        if let Some(last_msg) = messages.last_mut() {
+            match last_msg.get_mut("content") {
+                Some(serde_json::Value::String(text)) => {
+                    let text = text.clone();
+                    last_msg["content"] = serde_json::json!([{
+                        "type": "text",
+                        "text": text,
+                        "cache_control": marker(),
+                    }]);
+                }
+                Some(serde_json::Value::Array(blocks)) => {
+                    if let Some(last_block) = blocks.last_mut() {
+                        last_block["cache_control"] = marker();
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 }
 
@@ -374,6 +440,7 @@ mod tests {
             base_url: "https://api.anthropic.com/v1".into(),
             api_key: "sk-ant-test".into(),
             max_tokens: 8192,
+            cache_control: true,
             client: Client::new(),
         }
     }
@@ -434,7 +501,10 @@ mod tests {
             model: None,
             reasoning_effort: None,
         });
-        assert_eq!(body["system"], "you are helpful");
+        // cache 断点默认开启:system 升级为带 cache_control 的 block 数组。
+        let system = body["system"].as_array().unwrap();
+        assert_eq!(system[0]["text"], "you are helpful");
+        assert_eq!(system[0]["cache_control"]["type"], "ephemeral");
         // System must not appear as a message.
         let msgs = body["messages"].as_array().unwrap();
         assert_eq!(msgs.len(), 1);
@@ -616,7 +686,13 @@ mod tests {
             model: None,
             reasoning_effort: None,
         });
-        assert_eq!(body["system"], "rule one\n\nrule two");
+        let system = body["system"].as_array().unwrap();
+        assert_eq!(
+            system[0]["text"],
+            "rule one
+
+rule two"
+        );
     }
 
     #[test]
@@ -649,5 +725,110 @@ mod tests {
             reasoning_effort: None,
         });
         assert!(body.get("thinking").is_none());
+    }
+
+    /// 断点三连:system 升级为带标记的 block、最后一个 tool 挂标记、
+    /// 最后一条消息(字符串 content)升级为 blocks 数组并标记尾块。
+    #[test]
+    fn cache_breakpoints_mark_system_tools_and_last_message() {
+        let mut body = serde_json::json!({
+            "model": "m",
+            "system": "you are an agent",
+            "messages": [
+                {"role": "user", "content": "hello"},
+                {"role": "assistant", "content": [
+                    {"type": "text", "text": "hi"},
+                    {"type": "tool_use", "id": "t1", "name": "bash", "input": {}}
+                ]}
+            ],
+            "tools": [
+                {"name": "bash", "input_schema": {}},
+                {"name": "read", "input_schema": {}}
+            ]
+        });
+        apply_cache_breakpoints(&mut body);
+
+        let system = body["system"].as_array().unwrap();
+        assert_eq!(system.len(), 1);
+        assert_eq!(system[0]["cache_control"]["type"], "ephemeral");
+        assert_eq!(system[0]["text"], "you are an agent");
+
+        let tools = body["tools"].as_array().unwrap();
+        assert!(
+            tools[0].get("cache_control").is_none(),
+            "only the last tool carries the marker"
+        );
+        assert_eq!(tools[1]["cache_control"]["type"], "ephemeral");
+
+        let messages = body["messages"].as_array().unwrap();
+        // 字符串 content 的首条消息不标记;末条多 block 消息只标尾块。
+        assert!(messages[0]["content"].is_string());
+        let last_blocks = messages[1]["content"].as_array().unwrap();
+        assert!(last_blocks[0].get("cache_control").is_none());
+        assert_eq!(last_blocks[1]["cache_control"]["type"], "ephemeral");
+    }
+
+    /// 末条消息为纯文本(字符串 content)时升级为单 text block 数组并标记。
+    #[test]
+    fn cache_breakpoint_upgrades_string_content_of_last_message() {
+        let mut body = serde_json::json!({
+            "messages": [
+                {"role": "assistant", "content": [{"type": "text", "text": "old"}]},
+                {"role": "user", "content": "latest question"}
+            ]
+        });
+        apply_cache_breakpoints(&mut body);
+        let messages = body["messages"].as_array().unwrap();
+        let blocks = messages[1]["content"].as_array().unwrap();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0]["type"], "text");
+        assert_eq!(blocks[0]["text"], "latest question");
+        assert_eq!(blocks[0]["cache_control"]["type"], "ephemeral");
+    }
+
+    /// build_body 全链路:默认注入断点;extra.disable_cache_control = true
+    /// 时完全不注入(兼容代理逃生门)。
+    #[test]
+    fn build_body_respects_cache_control_flag() {
+        let request = Request {
+            messages: Arc::new(vec![Message::system("sys"), Message::user("hi")]),
+            tools: Arc::new(vec![ToolSchema {
+                name: "bash".into(),
+                description: "run".into(),
+                parameters: serde_json::json!({}),
+            }]),
+            model: None,
+            reasoning_effort: None,
+        };
+
+        let provider = test_provider();
+        let body = provider.build_body(&request);
+        assert_eq!(
+            body["system"].as_array().unwrap()[0]["cache_control"]["type"],
+            "ephemeral"
+        );
+        assert_eq!(
+            body["tools"].as_array().unwrap()[0]["cache_control"]["type"],
+            "ephemeral"
+        );
+
+        // 末条消息(此处是唯一的 user 消息)content 升级为带标记的 block。
+        let blocks = body["messages"].as_array().unwrap()[0]["content"]
+            .as_array()
+            .unwrap();
+        assert_eq!(blocks[0]["cache_control"]["type"], "ephemeral");
+
+        let mut disabled = test_provider();
+        disabled.cache_control = false;
+        let body = disabled.build_body(&request);
+        assert!(body["system"].is_string(), "system stays a plain string");
+        assert!(body["tools"].as_array().unwrap()[0]
+            .get("cache_control")
+            .is_none());
+        let messages = body["messages"].as_array().unwrap();
+        assert!(
+            messages[0]["content"].is_string(),
+            "message content stays a plain string"
+        );
     }
 }

@@ -186,7 +186,7 @@ async fn process_sse_stream(
                         .send(Ok(Chunk::Usage {
                             prompt_tokens: usage.prompt_tokens,
                             completion_tokens: usage.completion_tokens,
-                            cached_tokens: usage.prompt_cache_hit_tokens,
+                            cached_tokens: usage.cached_tokens(),
                         }))
                         .await;
                 }
@@ -288,6 +288,31 @@ struct SseUsage {
     /// Absent on plain OpenAI; defaults to 0.
     #[serde(default)]
     prompt_cache_hit_tokens: u32,
+    /// OpenAI 标准(2024+ 自动缓存):`usage.prompt_tokens_details.cached_tokens`。
+    /// 与 DeepSeek 私有字段并存时优先取 DeepSeek 显式值,缺失时回落标准字段
+    /// ——此前只认私有字段,OpenAI/兼容端的缓存命中在 "X% cached" 统计里
+    /// 恒为 0。
+    #[serde(default)]
+    prompt_tokens_details: Option<SsePromptTokensDetails>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SsePromptTokensDetails {
+    #[serde(default)]
+    cached_tokens: u32,
+}
+
+impl SseUsage {
+    fn cached_tokens(&self) -> u32 {
+        if self.prompt_cache_hit_tokens > 0 {
+            self.prompt_cache_hit_tokens
+        } else {
+            self.prompt_tokens_details
+                .as_ref()
+                .map(|d| d.cached_tokens)
+                .unwrap_or(0)
+        }
+    }
 }
 
 /// Mistral 工具 id 规范化：截/补到恰好 9 位字母数字。
@@ -500,6 +525,34 @@ mod tests {
                 .unwrap();
         assert!(chunk.choices.is_empty());
         assert_eq!(chunk.usage.as_ref().unwrap().prompt_tokens, 10);
+    }
+
+    #[test]
+    fn standard_prompt_tokens_details_cached_tokens_parsed() {
+        // OpenAI 标准自动缓存字段:此前只认 DeepSeek 私有字段,标准端点
+        // 的缓存命中在统计里恒为 0。
+        let chunk: SseChunk = serde_json::from_str(
+            r#"{"usage":{"prompt_tokens":100,"completion_tokens":5,
+                 "prompt_tokens_details":{"cached_tokens":60}}}"#,
+        )
+        .unwrap();
+        let usage = chunk.usage.as_ref().unwrap();
+        assert_eq!(usage.cached_tokens(), 60);
+
+        // DeepSeek 显式字段优先;两者并存时不双算。
+        let chunk: SseChunk = serde_json::from_str(
+            r#"{"usage":{"prompt_tokens":100,"completion_tokens":5,
+                 "prompt_cache_hit_tokens":80,
+                 "prompt_tokens_details":{"cached_tokens":60}}}"#,
+        )
+        .unwrap();
+        assert_eq!(chunk.usage.as_ref().unwrap().cached_tokens(), 80);
+
+        // 都缺失 → 0(保持旧行为)。
+        let chunk: SseChunk =
+            serde_json::from_str(r#"{"usage":{"prompt_tokens":10,"completion_tokens":5}}"#)
+                .unwrap();
+        assert_eq!(chunk.usage.as_ref().unwrap().cached_tokens(), 0);
     }
 
     #[test]

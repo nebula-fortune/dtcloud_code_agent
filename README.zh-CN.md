@@ -15,6 +15,7 @@
 - **Rust 性能。** 内存安全、零成本抽象、tokio 异步 I/O、带背压的流式 SSE。
 - **双模型协作。** Planner + executor 独立会话，前缀缓存稳定。
 - **上下文压缩。** 上下文填满时自动摘要，用户对话原样保留。
+- **Prompt 缓存断点(Anthropic)。** Claude 类 provider 在三个稳定边界注入 `cache_control: ephemeral` 断点——system、最后一个工具(工具只增不减)、最后一条消息——稳定前缀跨轮保活(写入 1.25×、命中 0.1×)。兼容代理不认该字段时:`[providers.<name>.extra] disable_cache_control = true`。
 - **权限与沙箱。** 每次调用门控：拒绝 > 询问 > 允许 > 回退。文件写入限制、禁止读取、Bash 安全。
 - **桌面 GUI。** Tauri v2 + React + Tailwind CSS，VSCode 风格界面（TitleBar/ActivityBar/面板系统）。
 - **多 Provider 管理。** 同时管理多个模型提供商（DeepSeek/GLM/Qwen/Claude/通义等），per-provider 模型选择与切换。
