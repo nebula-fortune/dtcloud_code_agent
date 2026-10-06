@@ -84,22 +84,24 @@ pub fn load_or_auto(model_override: Option<&str>) -> Config {
     // interactive prompt or `setup` is picked up. Real env vars always win.
     crate::credentials::apply_to_env();
 
-    // Try the standard load chain first. 注意：`load()` 现在会常驻注入
-    // DT-AI-Free 免费通道，所以"非空"必须排除该内置条目——否则配了
-    // DEEPSEEK_API_KEY 但没写 config.toml 的用户会被免费通道抢先返回，
-    // env 自动探测永远走不到（2026-09-12 移植时修掉的回归）。
-    if let Ok(cfg) = load(None, model_override) {
-        let has_real_provider = cfg
-            .providers
-            .iter()
-            .any(|p| !crate::free_gateway::is_builtin_free(p));
-        if has_real_provider {
-            return cfg;
-        }
+    // 用户/项目配置层是基线：即使没配真实 provider（比如只用免费通道、
+    // 或只配了 [[mcp_servers]]），文件里的 mcp_servers / hooks / sandbox
+    // 等非 provider 字段也必须保留。回归修复（2026-10）：auto 分支此前
+    // 从 `Config::default()` 重建，"有配置文件但无真实 provider"的用户
+    // 整个用户配置层被静默丢弃——首个现场是只配 MCP server 的用户发现
+    // MCP 全部未生效。
+    // 注意：`load()` 会常驻注入 DT-AI-Free 免费通道，所以"非空"必须排除
+    // 该内置条目——否则配了 DEEPSEEK_API_KEY 但没写 config.toml 的用户
+    // 会被免费通道抢先返回，env 自动探测永远走不到（2026-09-12 移植时
+    // 修掉的回归，本轮重构保持该语义）。
+    let mut config = load(None, model_override).unwrap_or_default();
+    let has_real_provider = config
+        .providers
+        .iter()
+        .any(|p| !crate::free_gateway::is_builtin_free(p));
+    if has_real_provider {
+        return config;
     }
-
-    // No config found — try auto-config from environment.
-    let mut config = Config::default();
 
     // Try common API key env vars. The 4th tuple element is the provider
     // `kind`: OpenAI-compatible endpoints use "openai", while Anthropic's
@@ -167,8 +169,11 @@ pub fn load_or_auto(model_override: Option<&str>) -> Config {
     // 打开设置面板就能看到 deepseek/openai/glm/qwen 等选项，只需补 key 即可，
     // 不必从零开始手动添加 baseUrl/model。api_key_env 字段同时给出，配合前端
     // 的"环境变量识别"提示，用户配了系统 env 就能直接用。
+    // 模板追加在用户配置之上（同名去重）——配置文件里已有的条目不被覆盖。
     for tpl in default_provider_templates() {
-        config.providers.push(tpl);
+        if !config.providers.iter().any(|p| p.name == tpl.name) {
+            config.providers.push(tpl);
+        }
     }
 
     // 免费通道注入 + 兜底默认模型：零配置（无 config、无 env key）的首启
@@ -286,7 +291,7 @@ fn default_provider_templates() -> Vec<crate::types::ProviderEntry> {
 pub fn home_dir() -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
     if let Ok(home) = std::env::var("HOME") {
-        if !home.is_empty() {
+        if !home.is_empty() && !is_msys_style_home(&home) {
             return Some(PathBuf::from(home));
         }
     }
@@ -301,6 +306,21 @@ pub fn home_dir() -> Option<std::path::PathBuf> {
         }
     }
     None
+}
+
+/// Git Bash / MSYS2 在 Windows 上导出的 HOME 是 `/c/Users/x` 这类 POSIX 形式
+/// （WSL 导出的 `/home/x` 同理）。Rust 的 `Path` 会把 `/c/Users/x` 解析成
+/// "当前盘根下的 c\Users\x"，导致整个用户配置层（config.toml、credentials、
+/// usage 日志）静默指向不存在的路径。识别为这种形式时跳过 HOME，回落
+/// USERPROFILE。仅 Windows 生效；Unix 上 HOME 以 `/` 开头是常态。
+#[cfg(windows)]
+fn is_msys_style_home(home: &str) -> bool {
+    home.starts_with('/')
+}
+
+#[cfg(not(windows))]
+fn is_msys_style_home(_home: &str) -> bool {
+    false
 }
 
 /// Get the user config path (`~/.dtcloud-code/config.toml` on Unix,
@@ -1137,8 +1157,13 @@ command = "keep-me"
             !result.providers.is_empty(),
             "expected at least one provider"
         );
-        let p = &result.providers[0];
-        assert!(p.api_key.contains("sk-test"), "got: {}", p.api_key);
+        // 按内容找而非按序号：load() 常驻注入的免费通道排第一位，
+        // env 探测的 provider 追加其后（2026-10 用户配置保留修复后的顺序）。
+        let p = result
+            .providers
+            .iter()
+            .find(|p| p.api_key.contains("sk-test"))
+            .expect("env-detected provider present");
         assert_eq!(result.default_model, p.name);
         drop(env);
     }
@@ -1245,5 +1270,105 @@ command = "keep-me"
         let stripped = strip_builtin_free(providers);
         assert_eq!(stripped.len(), 1);
         assert_eq!(stripped[0].name, "deepseek-chat");
+    }
+
+    // ── load_or_auto 用户配置保留回归（2026-10 修复）──────────────────────
+
+    /// 在 ScopedCleanEnv 的 HOME 下写一份"只有 [[mcp_servers]]、没有真实
+    /// provider"的用户配置——回归现场：auto 分支曾从 Config::default()
+    /// 重建，这类用户的 MCP 配置被整体静默丢弃。
+    fn write_user_config_with_only_mcp() {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let dir = std::path::Path::new(&home).join(".dtcloud-code");
+        std::fs::create_dir_all(&dir).expect("create user config dir");
+        std::fs::write(
+            dir.join("config.toml"),
+            r#"
+[[mcp_servers]]
+name = "meeting"
+transport = "http"
+url = "https://example.com/mcp"
+"#,
+        )
+        .expect("write user config");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn load_or_auto_preserves_user_mcp_without_real_provider() {
+        let _env = ScopedCleanEnv::enter();
+        write_user_config_with_only_mcp();
+
+        let cfg = load_or_auto(None);
+
+        // 非 provider 字段必须穿透 auto 分支保留下来。
+        assert_eq!(
+            cfg.mcp_servers.len(),
+            1,
+            "user mcp_servers must survive the auto branch"
+        );
+        assert_eq!(cfg.mcp_servers[0].name, "meeting");
+        assert_eq!(cfg.mcp_servers[0].transport, "http");
+        // provider 兜底行为不变：预置模板 + 免费通道 + 默认模型落免费。
+        assert!(
+            cfg.providers.iter().any(|p| p.name == "deepseek"),
+            "provider templates appended, got: {:?}",
+            cfg.providers
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>()
+        );
+        assert!(cfg
+            .providers
+            .iter()
+            .any(crate::free_gateway::is_builtin_free));
+        assert_eq!(
+            cfg.default_model,
+            crate::free_gateway::BUILTIN_FREE_PROVIDER_NAME
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn load_or_auto_env_key_keeps_user_config() {
+        let _env = ScopedCleanEnv::enter();
+        write_user_config_with_only_mcp();
+        std::env::set_var("DEEPSEEK_API_KEY", "sk-test-only");
+
+        let cfg = load_or_auto(None);
+
+        // env 探测到的 provider 正常注入……
+        assert!(
+            cfg.providers
+                .iter()
+                .any(|p| p.base_url.contains("deepseek")),
+            "env-detected provider appended"
+        );
+        // ……且用户配置的其他字段同时保留。
+        assert_eq!(
+            cfg.mcp_servers.len(),
+            1,
+            "user mcp_servers must survive the env auto-detect branch"
+        );
+    }
+
+    /// Windows 上 Git Bash 导出的 HOME 是 `/c/Users/x` 这类 POSIX 形式，
+    /// 原生路径解析会指向当前盘根下的 `c\Users\x`——用户配置层静默失效。
+    /// 修复后识别为 MSYS 风格并回落 USERPROFILE。
+    #[cfg(windows)]
+    #[test]
+    #[serial_test::serial]
+    fn home_dir_ignores_msys_style_home_on_windows() {
+        let _env = ScopedCleanEnv::enter();
+        std::env::set_var("HOME", "/c/Users/someone");
+
+        let resolved = home_dir();
+        assert_ne!(
+            resolved,
+            Some(std::path::PathBuf::from("/c/Users/someone")),
+            "MSYS-style HOME must not be used verbatim"
+        );
+        let up = std::env::var("USERPROFILE").expect("USERPROFILE set on Windows test host");
+        assert_eq!(resolved, Some(std::path::PathBuf::from(up)));
     }
 }
