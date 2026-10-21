@@ -12,7 +12,9 @@ use crate::error::Result;
 use crate::message::{Message, Role};
 use crate::provider::{Provider, Request};
 use crate::session::Session;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 use tracing;
 
 /// Compaction configuration.
@@ -62,6 +64,109 @@ impl CompactionConfig {
     pub fn should_compact(&self, prompt_tokens: u32) -> bool {
         self.enabled() && prompt_tokens >= self.threshold()
     }
+}
+
+/// Per-session usage calibration（Batch 7.5）：真实上报 prompt tokens 与本地
+/// 字符估算的滚动比值，用于缩放摘要预算与 keep 窗口预算。按 session_id 存储；
+/// 超容量整体清空自愈（校准是可再生的诊断状态，丢掉只损失一次精度）。
+#[derive(Debug, Default, Clone)]
+struct SessionCalibration {
+    ema_ratio: Option<f64>,
+    last_actual: u32,
+}
+
+static CALIBRATION: LazyLock<Mutex<HashMap<String, SessionCalibration>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// 校准表容量上限；HashMap::new 非 const，故 LazyLock 内构造。
+const CALIBRATION_CAPACITY: usize = 1024;
+/// EMA 平滑系数：新样本权重 0.3（约 7 个样本收敛到 95%）。
+const RATIO_EMA_ALPHA: f64 = 0.3;
+/// 样本 clamp：估算与真实差出 4 倍以上视为异常样本（首轮附件/超大 tool
+/// result 等），钳制防止单点把 ratio 带飞。
+const RATIO_CLAMP_MIN: f64 = 0.25;
+const RATIO_CLAMP_MAX: f64 = 4.0;
+
+/// 本地上下文 token 估算——逐字复刻 `Agent::context_stats` 的口径
+/// （content chars + tool_calls name/arguments 字节，总和 / 4，附件不计）。
+/// 估算与统计两处必须同源，否则校准 ratio 会系统性漂移。
+#[must_use]
+pub fn estimate_context_tokens(messages: &[Message]) -> u32 {
+    let mut chars: usize = 0;
+    for msg in messages {
+        chars += msg.content.chars().count();
+        for tc in &msg.tool_calls {
+            chars += tc.name.len() + tc.arguments.len();
+        }
+    }
+    (chars / 4) as u32
+}
+
+/// 单条消息的估算（按 session 校准 ratio 缩放）。
+fn estimate_message_tokens(msg: &Message, ratio: f64) -> f64 {
+    let mut chars = msg.content.chars().count();
+    for tc in &msg.tool_calls {
+        chars += tc.name.len() + tc.arguments.len();
+    }
+    (chars as f64 / 4.0) * ratio
+}
+
+/// 记录一次「本地估算 vs 真实 usage」样本，滚动更新 EMA ratio。
+/// 空 session_id / 任一为零只记 last_actual，不进 EMA。
+pub fn record_usage_sample(session_id: &str, char_estimate: u32, actual: u32) {
+    let mut map = CALIBRATION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let entry = map.entry(session_id.to_string()).or_default();
+    entry.last_actual = actual;
+    if session_id.is_empty() || char_estimate == 0 || actual == 0 {
+        return;
+    }
+    let raw = f64::from(actual) / f64::from(char_estimate);
+    let sample = raw.clamp(RATIO_CLAMP_MIN, RATIO_CLAMP_MAX);
+    entry.ema_ratio = Some(match entry.ema_ratio {
+        Some(prev) => prev.mul_add(1.0 - RATIO_EMA_ALPHA, sample * RATIO_EMA_ALPHA),
+        None => sample,
+    });
+    if map.len() > CALIBRATION_CAPACITY {
+        map.clear();
+    }
+}
+
+/// 该会话的校准 ratio；无样本 = 1.0（本地估算原样生效）。
+fn calibration_ratio(session_id: Option<&str>) -> f64 {
+    session_id
+        .filter(|sid| !sid.is_empty())
+        .and_then(|sid| {
+            CALIBRATION
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(sid)
+                .and_then(|c| c.ema_ratio)
+        })
+        .unwrap_or(1.0)
+}
+
+/// 该会话最近一次真实上报的 prompt tokens（无则 0）。
+fn last_reported_usage(session_id: Option<&str>) -> u32 {
+    session_id
+        .filter(|sid| !sid.is_empty())
+        .and_then(|sid| {
+            CALIBRATION
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(sid)
+                .map(|c| c.last_actual)
+        })
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+pub(crate) fn clear_calibration() {
+    CALIBRATION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
 }
 
 #[cfg(test)]
@@ -201,11 +306,49 @@ pub async fn plan_and_archive(
 
     tracing::info!(messages = messages.len(), "starting context compaction");
 
+    let ratio = calibration_ratio(session_id);
+
+    // Keep-window 预算（Batch 7.5）：threshold − basis 的余量用于把 recent
+    // 窗口向更早的 Assistant/Tool 消息扩展，keep_recent 是保底下限，预算只
+    // 约束下限之外的扩展。basis 优先真实 usage；端点不回 Usage 时退回本地
+    // 估算。真实 usage 触发（actual ≥ threshold）时 budget=0 → 窗口 =
+    // keep_recent，与 7.5 之前行为完全一致。
+    let basis = match last_reported_usage(session_id) {
+        0 => estimate_context_tokens(messages),
+        actual => actual,
+    };
+    let keep_budget = config.threshold().saturating_sub(basis);
+
     // Partition: keep system/user/digest messages verbatim + keep_recent most
     // recent messages regardless of role (preserves active context).
     let mut kept = Vec::new();
     let mut to_fold = Vec::new();
-    let recent_start = messages.len().saturating_sub(config.keep_recent);
+    let count = messages.len();
+    let mut recent_start = count.saturating_sub(config.keep_recent);
+    if keep_budget > 0 {
+        // 保底窗口成本先计入 used；预算内尽量把窗口向前扩（仅 Assistant/Tool——
+        // System/User 本就 verbatim 保留，扩到它们不改变分区，直接跳过不计数）。
+        let mut used: f64 = messages[recent_start..]
+            .iter()
+            .map(|m| estimate_message_tokens(m, ratio))
+            .sum();
+        let budget_f = f64::from(keep_budget);
+        let mut i = recent_start;
+        while i > 0 {
+            let msg = &messages[i - 1];
+            if !matches!(msg.role, Role::Assistant | Role::Tool) {
+                i -= 1;
+                continue;
+            }
+            let cost = estimate_message_tokens(msg, ratio);
+            if used + cost > budget_f {
+                break;
+            }
+            used += cost;
+            i -= 1;
+        }
+        recent_start = i;
+    }
 
     for (i, msg) in messages.iter().enumerate() {
         let is_recent = i >= recent_start;
@@ -267,11 +410,19 @@ pub async fn plan_and_archive(
         archive_messages(&to_fold, &config.archive_dir).await?;
     }
 
+    // 摘要预算按校准 ratio 缩放（EMA 平滑后的实际压缩率）；0=不限语义保留，
+    // 缩放结果钳到 ≥1（缩到 0 会变成无界摘要）。
+    let max_summary_tokens = if config.max_summary_tokens == 0 {
+        0
+    } else {
+        ((f64::from(config.max_summary_tokens) * ratio).round() as u32).max(1)
+    };
+
     Ok(Some(CompactionPlan {
         kept,
         to_fold,
         partition_len,
-        max_summary_tokens: config.max_summary_tokens,
+        max_summary_tokens,
     }))
 }
 
@@ -307,6 +458,9 @@ pub async fn apply_plan(
     session_id: Option<&str>,
     tokens_before: Option<u32>,
 ) -> u32 {
+    // 校准诊断：压缩前的本地估算（对照 tokens_before 的真实值，可 diff 出
+    // ratio 漂移）。必须在 *session 重写前取——之后就是压缩后视图了。
+    let pre_estimate = estimate_context_tokens(session.messages());
     // journal 化（omp 吸收）：digest 带轻量锚点（折叠数/分区边界），
     // 事件全量记录到 SQLite——压缩从「破坏性改写」变为「可审计的投影」。
     let digest = Message {
@@ -354,12 +508,16 @@ pub async fn apply_plan(
         }
 
         // journal：压缩事件落 SQLite（best-effort——审计增强，不阻塞主路径）。
+        let journal_summary = format!(
+            "{summary}\n[calibration estimate={pre_estimate} ratio={:.3}]",
+            calibration_ratio(session_id)
+        );
         if let Err(e) = crate::session_store::record_compaction_event(
             sid,
             plan.to_fold.len(),
             plan.partition_len,
             plan.kept.len(),
-            &summary,
+            &journal_summary,
             tokens_before,
         ) {
             tracing::warn!(error = %e, "compaction event journal write failed (non-fatal)");

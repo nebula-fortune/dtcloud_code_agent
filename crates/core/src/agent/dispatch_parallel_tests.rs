@@ -255,8 +255,10 @@ async fn non_parallel_tool_breaks_the_batch() {
     );
 }
 
-/// `read_only=true` 但未 opt-in `parallel_safe` 的工具（ask_user/use_skill
-/// 形态）必须保持串行——这是"并行分类独立于权限分类"的保护性断言。
+/// `read_only=true` 但未 opt-in `parallel_safe` 的工具（ask_user 形态）必须
+/// 保持串行——这是"并行分类独立于权限分类"的保护性断言。use_skill 曾列于
+/// 此类，Batch 7.4 起纯读论证成立改为 opt-in（见 tool-builtin/use_skill.rs），
+/// 其形态的批内行为由下方专属用例确证。
 #[tokio::test]
 async fn read_only_without_opt_in_stays_serialized() {
     let shared = Arc::new(ProbeShared::default());
@@ -274,6 +276,37 @@ async fn read_only_without_opt_in_stays_serialized() {
     assert_eq!(
         tool_contents(&agent),
         vec!["ia:done".to_string(), "ib:done".to_string()]
+    );
+}
+
+// ── Batch 7.4：use_skill 形态 opt-in ──
+
+/// use_skill 形态（read_only=true + parallel_safe=true，分类与
+/// tool-builtin/use_skill.rs 一致，本体单测另钉分类）与 read_file 形态同批：
+/// 并发确证（max_started==2，串行恒为 1）+ finalize 严格按调用原序落账。
+/// skill-acl 尾注的提取写点在 dispatch finalize（Phase C 顺序执行），不属
+/// Tool trait，探针不复现；本用例钉的是批内并发与原序语义。
+#[tokio::test]
+async fn use_skill_shape_runs_concurrently_with_read_file() {
+    let shared = Arc::new(ProbeShared::default());
+    let tools = vec![
+        probe("use_skill", true, shared.clone()),
+        probe("read_file", true, shared.clone()),
+    ];
+    let mut agent = agent_with_tools(tools);
+    agent
+        .handle_tool_calls(&[tc("1", "use_skill"), tc("2", "read_file")])
+        .await
+        .expect("use_skill + read_file parallel batch");
+
+    assert_eq!(
+        shared.max_started(),
+        2,
+        "use_skill shape must overlap with read_file"
+    );
+    assert_eq!(
+        tool_contents(&agent),
+        vec!["use_skill:done".to_string(), "read_file:done".to_string()]
     );
 }
 
