@@ -76,6 +76,7 @@ pub(crate) fn empty_state(
         webhooks: Vec::new(),
         webhook_client: once_cell::sync::OnceCell::new(),
         auto_eval_injected: false,
+        truncation_retries: 0,
         // quota
         quota_log: None,
         quota_enforcer: None,

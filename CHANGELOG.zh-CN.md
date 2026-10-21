@@ -4,6 +4,38 @@
 
 ## [未发布]
 
+### 对标 Batch 6：韧性、截断续写、MCP OAuth 与工作区信任（6.1–6.5）
+
+- **MCP OAuth 基础**（6.1，WIP——CLI 接线待完成）：core `mcp_auth` 凭据存储
+  （`~/.dtcloud-code/mcp-credentials.json`，原子写，unix 0600，含余量的过期
+  判断）+ `HttpTransport` OAuth bearer 支持（401 恰好一次刷新重试，wiremock
+  覆盖）。`McpTokenSource` 接线落地前，远程 MCP server 暂按匿名/静态头工作
+  （`token_source: None`）。
+- **输出截断检测 + corrective nudge**（6.2，对标 Pi #10799 print 截断检测 /
+  OpenHands #17864 corrective nudge——无同行做全自动续答）：新增
+  `Chunk::OutputTruncated` 信号，双 provider 归一化（OpenAI
+  `finish_reason=length`、Anthropic `stop_reason=max_tokens`，流式与收集式
+  `complete()` 都覆盖）；agent 循环保留部分文本、注入非持久化的
+  `[SYSTEM: ...]` user 角色 nudge（「从截断处继续，不要重复已输出内容」），
+  有界重试最多 2 次——第 3 次截断改为在尾部追加可见注记，不再循环。续跑
+  消息只追加不重排（prompt cache 友好）。
+- **工作区信任模型**（6.3，WIP）：新增 `config::trust`——不受信目录的
+  fail-closed 门控（不可信目录无权启用 MCP server 或放宽权限）。
+- **sessions.db 损坏自恢复**（6.4，对标 Codex 0.161 SQLite 损坏检测 #49701 /
+  gemini-cli 状态原子持久化 #29499）：打开会话库时先跑 `PRAGMA integrity_check`；
+  检出损坏时把库文件连同 `-wal`/`-shm` 一并改名为
+  `sessions.db.corrupt-<unix时间戳>`（绝不覆盖，同秒冲突追加 `-<n>` 后缀），
+  再经 `init_db()` 重建空库并一次性 `tracing::warn!` 告警。硬性 I/O 失败
+  （busy/cantopen）仍原样报错，不会被「恢复」吞掉。幂等：对同一损坏文件
+  重复启动不堆积备份。
+- **工具循环副作用 fail-fast**（6.5，对标 MiMo v0.1.15 串行门禁）：副作用工具
+  （`read_only() == false`，如 bash/写文件族/subagent）真正执行且失败后，同一轮
+  后续副作用调用直接跳过并落账合成拒绝（指明失败工具与错误摘要），不再在
+  不一致状态上盲写空转；只读调用保留供诊断。执行前拒绝（权限门、文件/网络
+  沙箱、guardian、注册表过期、文件锁冲突、工具不存在、参数不可解析）一律
+  不武装跳过——状态未变，后续调用保留各自的门控裁决。跳过状态仅限单次
+  `handle_tool_calls` 调用，不跨轮泄漏。新增 4 个 dispatch 回归测试。
+
 ### 修复：桌面端切换模型立即生效 + 配置写回卫生
 
 - **切换立即生效**（根因修复）：`switch_model` 此前只写 config.toml +

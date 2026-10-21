@@ -33,6 +33,13 @@ pub enum Chunk {
         /// (DeepSeek's `prompt_cache_hit_tokens`). 0 when unreported.
         cached_tokens: u32,
     },
+    /// Output hit the provider's max-token ceiling and was cut off
+    /// (OpenAI `finish_reason == "length"`, Anthropic
+    /// `stop_reason == "max_tokens"`). Normal completion state, NOT an
+    /// error - the agent loop keeps the partial text and nudges the model
+    /// to continue (bounded retries); never route into retry/failover
+    /// error classification.
+    OutputTruncated,
 }
 
 /// A request to send to a provider.
@@ -258,6 +265,7 @@ pub trait Provider: Send + Sync {
         let mut text = String::new();
         let mut tool_calls = Vec::new();
         let mut usage = (0u32, 0u32, 0u32);
+        let mut truncated = false;
         while let Some(chunk) = rx.recv().await {
             match chunk? {
                 Chunk::TextDelta(delta) => text.push_str(&delta),
@@ -266,6 +274,7 @@ pub trait Provider: Send + Sync {
                 // discard it here (callers wanting reasoning use `stream`).
                 Chunk::ReasoningDelta(_) => {}
                 Chunk::ToolCall(tc) => tool_calls.push(tc),
+                Chunk::OutputTruncated => truncated = true,
                 Chunk::Usage {
                     prompt_tokens,
                     completion_tokens,
@@ -281,6 +290,7 @@ pub trait Provider: Send + Sync {
             prompt_tokens: usage.0,
             completion_tokens: usage.1,
             cached_tokens: usage.2,
+            output_truncated: truncated,
         })
     }
 }
@@ -293,6 +303,10 @@ pub struct CompleteResponse {
     pub prompt_tokens: u32,
     pub completion_tokens: u32,
     pub cached_tokens: u32,
+    /// True when the provider cut the output at the max-token ceiling
+    /// (`finish_reason=length` / `stop_reason=max_tokens`). Callers decide
+    /// how to surface it (agent loop nudges a bounded continuation).
+    pub output_truncated: bool,
 }
 
 // --- Provider factory registry ---
@@ -544,6 +558,7 @@ mod tests {
             prompt_tokens: 10,
             completion_tokens: 20,
             cached_tokens: 0,
+            output_truncated: false,
         };
         assert_eq!(resp.text, "hello");
         assert_eq!(resp.prompt_tokens, 10);

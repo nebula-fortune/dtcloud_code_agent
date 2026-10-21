@@ -290,6 +290,11 @@ async fn connect_server(
                 url: server.url.clone(),
                 headers: server.headers.clone(),
                 timeout: server.call_timeout_seconds.map(Duration::from_secs),
+                // MCP OAuth（Batch 6.1）接线未完成：mcp_auth 凭据存储已就绪，
+                // 但 McpTokenSource 实现与 CLI 装配尚未编写，先传 None 保持
+                // 匿名/静态头行为；transport 侧 401→刷新一次的重试已就绪，
+                // 接入 token source 后即可生效。
+                token_source: None,
             })?)
         }
         other => return Err(format!("unsupported transport '{other}'")),

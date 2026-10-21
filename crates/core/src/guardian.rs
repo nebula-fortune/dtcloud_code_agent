@@ -228,6 +228,7 @@ mod tests {
             prompt_tokens: 0,
             completion_tokens: 0,
             cached_tokens: 0,
+            output_truncated: false,
         };
         assert_eq!(RiskLevel::from_response(&r.text), Some(RiskLevel::Low));
     }

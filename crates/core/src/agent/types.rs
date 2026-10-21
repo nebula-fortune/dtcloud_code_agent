@@ -456,6 +456,12 @@ pub struct Agent {
     /// round inspects the model's YES/NO answer instead of re-injecting forever.
     /// Cleared at every user-message boundary (like `verify_injected`).
     pub(crate) auto_eval_injected: bool,
+    /// Count of corrective nudges injected this turn after the provider
+    /// signalled output truncation (OpenAI `finish_reason=length` /
+    /// Anthropic `stop_reason=max_tokens`). Capped at 2; a third truncated
+    /// round ends the turn with a tail note instead of another nudge.
+    /// Reset at every user-message boundary (like `verify_injected`).
+    pub(crate) truncation_retries: u32,
     /// Optional persistent usage log. When `Some`, every `Chunk::Usage` is
     /// appended as one JSON line for later aggregation by `check_quota` and
     /// `/usage`. `None` = quota tracking disabled (existing default). Injected

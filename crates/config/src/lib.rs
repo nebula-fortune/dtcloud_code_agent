@@ -5,6 +5,7 @@ pub mod device;
 pub mod free_gateway;
 pub mod loader;
 pub mod quota;
+pub mod trust;
 mod types;
 
 pub use device::{device_id, effective_device_name};

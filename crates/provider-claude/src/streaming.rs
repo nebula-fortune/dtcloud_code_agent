@@ -183,6 +183,15 @@ async fn process_sse_stream(
                 }
             }
             "message_delta" => {
+                // Truncation signal: `stop_reason == "max_tokens"` means the
+                // generation hit the max_tokens ceiling and the output was
+                // cut. Emit the marker before usage so the agent loop can
+                // nudge the model to continue.
+                if let Some(delta) = &ev.delta {
+                    if delta.stop_reason.as_deref() == Some("max_tokens") {
+                        let _ = tx.send(Ok(Chunk::OutputTruncated)).await;
+                    }
+                }
                 if let Some(usage) = ev.usage {
                     output_tokens = usage.output_tokens;
                 }
@@ -308,6 +317,11 @@ struct Delta {
     thinking: String,
     #[serde(default)]
     partial_json: String,
+    /// Present on `message_delta` events: `"end_turn"` on a normal finish,
+    /// `"max_tokens"` when the generation hit the output ceiling (truncated),
+    /// `"tool_use"` when the model asked for tools.
+    #[serde(default)]
+    stop_reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

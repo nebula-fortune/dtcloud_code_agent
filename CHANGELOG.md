@@ -4,6 +4,47 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Benchmark Batch 6: resilience, truncation nudge, MCP OAuth & workspace trust (6.1–6.5)
+
+- **MCP OAuth foundation** (6.1, WIP — CLI wiring pending): core `mcp_auth`
+  credential store (`~/.dtcloud-code/mcp-credentials.json`, atomic write, 0600
+  on unix, expiry with skew) + `HttpTransport` OAuth bearer support with
+  exactly-one refresh-and-retry on 401 (wiremock-covered). Remote MCP servers
+  run anonymous/static-header until the `McpTokenSource` wiring lands
+  (`token_source: None` for now).
+- **Output truncation detection + corrective nudge** (6.2, benchmarked against
+  Pi #10799 print-mode truncation detection / OpenHands #17864 corrective
+  nudge — no peer ships full auto-continue): new `Chunk::OutputTruncated`
+  signal normalized across providers (OpenAI `finish_reason=length`, Anthropic
+  `stop_reason=max_tokens`, streaming and collected `complete()`); the agent
+  loop keeps the partial text, injects a non-persisted `[SYSTEM: ...]`
+  user-role nudge ("continue from the cut, don't repeat"), and retries at
+  most twice — the third truncation appends a visible tail note instead of
+  looping. Message assembly is append-only (prompt-cache friendly).
+- **Workspace trust model** (6.3, WIP): new `config::trust` — fail-closed
+  trust gating for workspace settings (untrusted directories don't get to
+  enable MCP servers or relax permissions).
+- **sessions.db corruption self-recovery** (6.4, benchmarked against Codex 0.161 SQLite
+  corruption detection #49701 / gemini-cli atomic state persistence #29499):
+  opening the session store now runs `PRAGMA integrity_check`; a corrupt database
+  (plus `-wal`/`-shm` sidecars) is renamed to `sessions.db.corrupt-<unix_ts>` —
+  never overwritten, same-second collisions get `-<n>` suffixes — before a fresh
+  store is rebuilt via `init_db()`, with a one-shot `tracing::warn!`. Hard I/O
+  failures (busy/cantopen) still surface as errors instead of being
+  "recovered" away. Idempotent: re-opening an already-backed-up corrupt file
+  does not stack backups.
+- **Side-effect fail-fast in the tool loop** (6.5, benchmarked against MiMo v0.1.15
+  serial gating): when a side-effecting tool (`read_only() == false`, e.g. bash /
+  write family / subagent) actually executes and fails, later side-effecting calls
+  in the same turn are skipped with a synthetic rejection naming the failed tool
+  and its error digest — no more blind chain-spinning on inconsistent state.
+  Read-only calls still run for diagnosis. Pre-execution denials (permission
+  gate, file/network sandbox, guardian, stale registry, file-lock conflict,
+  tool-not-found, unparseable args) never arm the skip — state is untouched and
+  each later call keeps its own gate decision. Skip state is scoped to one
+  `handle_tool_calls` invocation and cannot leak across turns. 4 new dispatch
+  regression tests.
+
 ### Fix: desktop model switching takes effect immediately + persist hygiene
 
 - **Immediate effect** (root cause): `switch_model` used to only write

@@ -17,6 +17,34 @@ use crate::message::Message;
 use crate::provider::Chunk;
 use crate::tool::RegistryVersion;
 
+/// 执行前拒绝识别：这些失败发生在 `tool.execute()` 之前，未产生任何状态
+/// 变更（权限门、网络/文件沙箱、guardian 评估、注册表过期、文件锁冲突、
+/// 工具不存在/未启用、参数不可解析），因此不武装副作用 fail-fast——尤其
+/// 权限拒绝后模型可能改用其他工具再次请求批准，必须保留逐次裁决。
+/// 消息文本与 `execute_tool`/`check_network`/`check_sandbox`/`file_locks`
+/// 各产生点一一对应；新增执行前拒绝点时必须同步此表。
+fn rejected_before_execution(e: &CoreError) -> bool {
+    const PREFIX_MARKERS: [&str; 4] = [
+        "Permission denied: ",
+        "Network sandbox denied",
+        "Sandbox denied ",
+        "blocked by guardian assessment",
+    ];
+    const CONTAINS_MARKERS: [&str; 3] = [
+        "' call rejected: registry was modified",
+        "' is an MCP tool that is not enabled",
+        "正被另一会话/任务修改",
+    ];
+    match e {
+        CoreError::ToolNotFound(_) | CoreError::JsonError(_) => true,
+        CoreError::ToolError(msg) => {
+            PREFIX_MARKERS.iter().any(|m| msg.starts_with(m))
+                || CONTAINS_MARKERS.iter().any(|m| msg.contains(m))
+        }
+        _ => false,
+    }
+}
+
 /// 准入判定结果：放行执行（参数可能被 pre-hook 改写）或拒绝。
 enum ToolAdmission {
     Admitted(crate::message::ToolCall),
@@ -30,6 +58,12 @@ impl Agent {
     ) -> Result<()> {
         let render = self.chunk_tx.is_none();
         let mut i = 0;
+        // 副作用 fail-fast（对标 MiMo v0.1.15 串行门禁）：同一轮工具数组内，
+        // 副作用工具真正执行且失败后，后续副作用调用不再执行，直接落账跳过
+        // 原因——失败意味着文件/进程状态与模型预期不一致，继续盲写只会连环
+        // 空转；只读调用保留，供模型诊断。仅覆盖串行路径：并行批次按构造只
+        // 收 parallel_safe（只读）工具，见 handle_tool_calls 上方注释。
+        let mut side_effect_failure: Option<(String, String)> = None;
         while i < tool_calls.len() {
             if self.cancel.is_cancelled() {
                 return Err(CoreError::Cancelled);
@@ -51,10 +85,38 @@ impl Agent {
             if batch.len() >= 2 {
                 self.dispatch_parallel_batch(batch, render).await?;
             } else {
-                // 普通工具错误已由 finalize_tool_result 记录到 session；取消不是
-                // 工具失败，必须立即终止本轮，避免继续执行批次中的后续工具。
-                if let Err(CoreError::Cancelled) = self.dispatch_tool_call(&batch[0]).await {
-                    return Err(CoreError::Cancelled);
+                let tc = &batch[0];
+                if let Some((failed_name, brief)) = &side_effect_failure {
+                    if self.tool_is_side_effecting(&tc.name) {
+                        // 跳过也走 reject_tool 统一落账：ToolResult 事件 +
+                        // is_error Tool 消息 + loop_guard 记录，三端协议一致。
+                        self.total_tool_calls = self.total_tool_calls.saturating_add(1);
+                        let reason = format!(
+                            "skipped: side-effecting tool '{failed_name}' failed earlier \
+                             this turn ({brief}); state may be inconsistent — resolve it \
+                             and re-issue side-effecting calls in a later round"
+                        );
+                        if render {
+                            eprintln!("  \x1b[33m⏭ skipped\x1b[0m {}", tc.name);
+                        }
+                        self.reject_tool(tc, &reason, render).await;
+                        i = batch_end;
+                        continue;
+                    }
+                }
+                match self.dispatch_tool_call(tc).await {
+                    // 取消不是工具失败，必须立即终止本轮，避免继续执行后续工具。
+                    Err(CoreError::Cancelled) => return Err(CoreError::Cancelled),
+                    // 非取消错误维持既有语义：已由 finalize_tool_result 落账为
+                    // 工具失败结果，本轮继续处理后续调用；副作用工具的执行期
+                    // 失败会武装跳过（执行前拒绝不算，见 rejected_before_execution）。
+                    Err(e) => {
+                        if self.tool_is_side_effecting(&tc.name) && !rejected_before_execution(&e) {
+                            let brief: String = e.to_string().chars().take(160).collect();
+                            side_effect_failure = Some((tc.name.clone(), brief));
+                        }
+                    }
+                    Ok(_) => {}
                 }
             }
             i = batch_end;
@@ -214,6 +276,19 @@ impl Agent {
                 crate::mcp_disclosure::McpLookup::Enabled(tool) => tool.parallel_safe(),
                 crate::mcp_disclosure::McpLookup::Undisclosed(_) => false,
             })
+    }
+
+    /// 副作用判定：注册表/已启用 MCP 工具中 `read_only() == false` 的调用
+    /// （bash、写文件族、subagent 等）视为副作用工具；查不到的工具（将
+    /// ToolNotFound）不算。与 `parallel_safe`（并发分类）相互独立。
+    fn tool_is_side_effecting(&self, name: &str) -> bool {
+        if let Some(tool) = self.tool_registry.get(name) {
+            return !tool.read_only();
+        }
+        matches!(
+            self.mcp_disclosure.as_ref().and_then(|d| d.lookup(name)),
+            Some(crate::mcp_disclosure::McpLookup::Enabled(tool)) if !tool.read_only()
+        )
     }
 
     pub(crate) async fn dispatch_tool_call(
@@ -399,9 +474,13 @@ impl Agent {
     pub(crate) async fn drain_stream(
         &mut self,
         rx: &mut tokio::sync::mpsc::Receiver<Result<Chunk>>,
-    ) -> Result<(String, Vec<crate::message::ToolCall>)> {
+    ) -> Result<(String, Vec<crate::message::ToolCall>, bool)> {
         let mut text = String::new();
         let mut tool_calls = Vec::new();
+        // Output-truncation flag (finish_reason=length / stop_reason=max_tokens).
+        // Returned to the turn loop so it can nudge a continuation instead of
+        // finishing the turn on a partial answer.
+        let mut truncated = false;
         // Cache provider identity strings — they are &str returners that may
         // touch behind-the-scenes state (e.g. Anthropic model resolution);
         // Chunk::Usage arrives once per LLM call, so caching here avoids
@@ -466,6 +545,7 @@ impl Agent {
                                     log.append_quiet(&entry);
                                 }
                             }
+                            Chunk::OutputTruncated => truncated = true,
                         },
                         None => break,
                     }
@@ -475,7 +555,7 @@ impl Agent {
                 }
             }
         }
-        Ok((text, tool_calls))
+        Ok((text, tool_calls, truncated))
     }
 
     pub(crate) async fn maybe_compact(&mut self) -> Result<bool> {

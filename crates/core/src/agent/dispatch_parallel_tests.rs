@@ -33,10 +33,14 @@ impl ProbeShared {
     }
 }
 
-/// 可配置探针工具：记录 start/end 事件与并发重叠度。
+/// 可配置探针工具：记录 start/end 事件与并发重叠度；`read_only` 可配
+/// （并行分类独立于权限分类的既有保护仍由 probe() 保持 read_only=true），
+/// `fail` 用于副作用 fail-fast（6.5）场景。
 struct ProbeTool {
     name: &'static str,
     parallel: bool,
+    read_only: bool,
+    fail: bool,
     delay: Duration,
     shared: Arc<ProbeShared>,
 }
@@ -45,6 +49,32 @@ fn probe(name: &'static str, parallel: bool, shared: Arc<ProbeShared>) -> Arc<Pr
     Arc::new(ProbeTool {
         name,
         parallel,
+        read_only: true,
+        fail: false,
+        delay: Duration::from_millis(60),
+        shared,
+    })
+}
+
+/// 只读但会失败的探针（验证只读失败不武装跳过）。
+fn failing_probe(name: &'static str, parallel: bool, shared: Arc<ProbeShared>) -> Arc<ProbeTool> {
+    Arc::new(ProbeTool {
+        name,
+        parallel,
+        read_only: true,
+        fail: true,
+        delay: Duration::from_millis(60),
+        shared,
+    })
+}
+
+/// 副作用（read_only=false）探针：走串行路径，可配置执行失败。
+fn write_probe(name: &'static str, shared: Arc<ProbeShared>, fail: bool) -> Arc<ProbeTool> {
+    Arc::new(ProbeTool {
+        name,
+        parallel: false,
+        read_only: false,
+        fail,
         delay: Duration::from_millis(60),
         shared,
     })
@@ -61,9 +91,10 @@ impl Tool for ProbeTool {
     fn schema(&self) -> serde_json::Value {
         serde_json::json!({"type": "object", "properties": {}})
     }
-    // read_only 恒为 true：验证并行分类独立于权限分类（即使只读也默认串行）。
+    // read_only 可配：probe() 恒为 true（保持“并行分类独立于权限分类”的
+    // 既有验证语义），write_probe() 置 false 供副作用 fail-fast 测试。
     fn read_only(&self) -> bool {
-        true
+        self.read_only
     }
     fn parallel_safe(&self) -> bool {
         self.parallel
@@ -83,6 +114,9 @@ impl Tool for ProbeTool {
             .lock()
             .expect("events lock")
             .push(format!("{}-end", self.name));
+        if self.fail {
+            return Err(CoreError::ToolError(format!("{} exploded", self.name)));
+        }
         Ok(format!("{}:done", self.name))
     }
 }
@@ -310,4 +344,126 @@ async fn single_parallel_tool_runs_via_sequential_path() {
         .await
         .expect("single dispatch");
     assert_eq!(tool_contents(&agent), vec!["solo:done".to_string()]);
+}
+
+// ── 副作用 fail-fast（Batch 6.5，串行路径）──
+
+/// 记录调用但恒拒绝的 gate：模拟用户逐次拒绝。
+struct DenyGate;
+
+#[async_trait::async_trait]
+impl PermissionGate for DenyGate {
+    async fn check(
+        &self,
+        _tool_name: &str,
+        _read_only: bool,
+        _args: &serde_json::Value,
+    ) -> std::result::Result<(), String> {
+        Err("denied by test gate".to_string())
+    }
+}
+
+#[tokio::test]
+async fn side_effect_failure_skips_later_side_effects_but_keeps_reads() {
+    let shared = Arc::new(ProbeShared::default());
+    let tools = vec![
+        write_probe("w1", shared.clone(), true),
+        probe("r1", true, shared.clone()),
+        write_probe("w2", shared.clone(), false),
+    ];
+    let mut agent = agent_with_tools(tools);
+    agent
+        .handle_tool_calls(&[tc("1", "w1"), tc("2", "r1"), tc("3", "w2")])
+        .await
+        .expect("mixed dispatch");
+
+    let log = shared.log();
+    assert!(
+        log.contains(&"w1-start".to_string()) && log.contains(&"w1-end".to_string()),
+        "failing tool must actually execute: {log:?}"
+    );
+    assert!(
+        log.contains(&"r1-start".to_string()),
+        "read-only call must still run after a side-effect failure"
+    );
+    assert!(
+        !log.iter().any(|e| e.starts_with("w2-")),
+        "w2 must not execute after w1 failed: {log:?}"
+    );
+
+    let contents = tool_contents(&agent);
+    assert_eq!(contents.len(), 3, "w1 error + r1 result + w2 skip note");
+    assert!(contents[0].starts_with("Tool error:"), "{}", contents[0]);
+    assert_eq!(contents[1], "r1:done");
+    assert!(
+        contents[2].contains("skipped") && contents[2].contains("w1"),
+        "w2 must carry a skip note naming the failed tool: {}",
+        contents[2]
+    );
+}
+
+#[tokio::test]
+async fn read_only_failure_does_not_arm_skip() {
+    let shared = Arc::new(ProbeShared::default());
+    let tools = vec![
+        failing_probe("r1", true, shared.clone()),
+        write_probe("w2", shared.clone(), false),
+    ];
+    let mut agent = agent_with_tools(tools);
+    agent
+        .handle_tool_calls(&[tc("1", "r1"), tc("2", "w2")])
+        .await
+        .expect("dispatch");
+    assert!(
+        shared.log().contains(&"w2-start".to_string()),
+        "a read-only failure must not skip later side effects"
+    );
+    assert!(!tool_contents(&agent).iter().any(|c| c.contains("skipped")));
+}
+
+#[tokio::test]
+async fn pre_execution_denial_does_not_arm_skip() {
+    // 权限拒绝发生在执行前、未改状态：w1 被拒后 w2 仍要拿到自己的裁决
+    // 机会（用户可能放行第二个），不得被跳过。
+    let shared = Arc::new(ProbeShared::default());
+    let mut agent = agent_with_tools(vec![
+        write_probe("w1", shared.clone(), false),
+        write_probe("w2", shared.clone(), false),
+    ])
+    .with_permission_gate(Arc::new(DenyGate));
+    agent
+        .handle_tool_calls(&[tc("1", "w1"), tc("2", "w2")])
+        .await
+        .expect("dispatch");
+    let contents = tool_contents(&agent);
+    assert_eq!(contents.len(), 2, "both calls attempted, none skipped");
+    assert!(contents[0].contains("Permission denied"), "{}", contents[0]);
+    assert!(
+        contents[1].contains("Permission denied"),
+        "w2 must be attempted (own gate decision), not skipped: {}",
+        contents[1]
+    );
+    assert!(!contents.iter().any(|c| c.contains("skipped")));
+}
+
+#[tokio::test]
+async fn skip_armed_state_does_not_leak_across_turns() {
+    let shared = Arc::new(ProbeShared::default());
+    let mut agent = agent_with_tools(vec![
+        write_probe("w1", shared.clone(), true),
+        write_probe("w2", shared.clone(), false),
+        write_probe("w3", shared.clone(), false),
+    ]);
+    agent
+        .handle_tool_calls(&[tc("1", "w1"), tc("2", "w2")])
+        .await
+        .expect("turn 1");
+    agent
+        .handle_tool_calls(&[tc("3", "w3")])
+        .await
+        .expect("turn 2");
+    assert!(
+        shared.log().contains(&"w3-start".to_string()),
+        "skip state is per-handle_tool_calls and must not leak into the next turn"
+    );
 }

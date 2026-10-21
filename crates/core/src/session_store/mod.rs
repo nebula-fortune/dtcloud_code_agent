@@ -3,7 +3,7 @@
 //! Uses `SQLite` (rusqlite) for structured storage with indexing.
 //! DB: `~/.dtcloud-code/sessions.db`
 //!
-//! 模块划分：[`schema`]（连接/迁移/保留期清理）、[`persistence`]（写路径）、
+//! 模块划分：[`schema`]（连接/损坏自愈/迁移/保留期清理）、[`persistence`]（写路径）、
 //! [`query`]（读路径）。本文件只做门面 re-export，公开 API 保持不变。
 
 mod persistence;
