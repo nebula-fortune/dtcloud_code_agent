@@ -1,6 +1,9 @@
 //! session_store 单元测试：会话追加/加载/列表/归档/清理/迁移。
 
-use super::schema::{effective_db_path, migrate_add_column, purge_old_sessions, set_test_db_path};
+use super::schema::{
+    effective_db_path, migrate_add_column, open_with_recovery, pick_backup_base,
+    purge_old_sessions, set_test_db_path,
+};
 use super::*;
 use crate::message::{Message, Role};
 
@@ -847,4 +850,214 @@ async fn apply_plan_digest_carries_anchor_and_records_event() {
     assert_eq!(events[0].partition_len, 6);
     assert_eq!(events[0].kept_count, 4);
     assert_eq!(events[0].tokens_before, Some(65_536));
+}
+
+// ---- Batch 6.4: sessions.db 损坏自检自愈 ----
+
+/// 列出目录下所有 `*.corrupt-*` 备份文件名（排序后）。
+fn corrupt_backups_in(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .expect("list temp dir")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains(".corrupt-"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// 完好库的打开路径必须原样工作（含首次 integrity_check），且绝不产生备份。
+#[test]
+fn healthy_db_opens_without_recovery_backups() {
+    let _db = temp_db();
+    let sid = format!("healthy-{}", new_session_id());
+    append_message(&sid, &Message::user("survives")).unwrap();
+    assert_eq!(load_session(&sid).unwrap().len(), 1);
+    let db_file = effective_db_path();
+    let dir = db_file.parent().expect("db path has parent");
+    assert!(
+        corrupt_backups_in(dir).is_empty(),
+        "healthy db must never produce corrupt-* backups"
+    );
+}
+
+/// 损坏库首次打开（走完整 with_db 路径）：主库文件被改名备份且字节原样
+/// 保留，原路径重建为可正常读写的空库。
+///
+/// 注意：这里不断言 sidecar 备份——SQLite 打开无效主库时会自行吸收/删除
+/// 它认为陈旧的 -wal/-shm（库自身行为，见 backup_corrupt_db 文档注释），
+/// 依赖它会陷入版本相关的不确定性。sidecar 一并改名的行为由
+/// backup_renames_main_and_sidecars_without_deleting 直测 backup_corrupt_db
+/// 锁定。
+#[test]
+fn corrupt_db_is_backed_up_and_rebuilt() {
+    let dir = tempfile::TempDir::new().expect("create per-test temp dir");
+    let db_path = dir.path().join("sessions.db");
+    std::fs::write(&db_path, b"not a sqlite database at all").expect("write corrupt db");
+    set_test_db_path(Some(db_path));
+    let _reset = TestDb { _dir: dir };
+
+    // 首次打开：自愈路径接管，返回重建后的可用库。
+    assert!(
+        !session_exists("probe").unwrap(),
+        "rebuilt database must be empty and usable"
+    );
+
+    let dir = _reset._dir.path();
+    let backups = corrupt_backups_in(dir);
+    assert!(
+        !backups.is_empty(),
+        "corrupt db must produce at least one backup"
+    );
+    let main_backup = backups
+        .iter()
+        .find(|n| !n.ends_with("-wal") && !n.ends_with("-shm"))
+        .expect("main db backup");
+    assert!(
+        main_backup.starts_with("sessions.db.corrupt-"),
+        "unexpected backup name {main_backup}"
+    );
+    assert_eq!(
+        std::fs::read(dir.join(main_backup)).unwrap(),
+        &b"not a sqlite database at all"[..],
+        "corrupt main file must be preserved verbatim"
+    );
+
+    // 重建后的新库可正常读写，且旧损坏内容不在其中。
+    let sid = format!("rebuilt-{}", new_session_id());
+    append_message(&sid, &Message::user("after recovery")).unwrap();
+    let loaded = load_session(&sid).unwrap();
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].content, "after recovery");
+    assert!(!session_exists("probe").unwrap());
+}
+
+/// sidecar 一并改名的行为直测 backup_corrupt_db（不经 SQLite 打开路径，
+/// 避免 SQLite 自身对陈旧 sidecar 的清理干扰夹具）：主库 + -wal + -shm
+/// 三个文件全部改名备份、字节原样保留，原位置不再留任何同名文件。
+#[test]
+fn backup_renames_main_and_sidecars_without_deleting() {
+    let dir = tempfile::TempDir::new().expect("create per-test temp dir");
+    std::fs::write(dir.path().join("sessions.db"), b"corrupt main bytes").expect("write main");
+    std::fs::write(dir.path().join("sessions.db-wal"), b"stale wal frames").expect("write wal");
+    std::fs::write(dir.path().join("sessions.db-shm"), b"stale shm index").expect("write shm");
+
+    let backup =
+        super::schema::backup_corrupt_db(&dir.path().join("sessions.db"), "test corruption")
+            .expect("backup must succeed");
+
+    let backup_name = backup
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("backup name");
+    assert!(
+        backup_name.starts_with("sessions.db.corrupt-"),
+        "backup name must carry the corrupt- timestamp marker, got {backup_name}"
+    );
+    assert_eq!(
+        std::fs::read(&backup).unwrap(),
+        &b"corrupt main bytes"[..],
+        "main bytes preserved verbatim"
+    );
+    let wal_backup = backup.with_file_name(format!("{backup_name}-wal"));
+    let shm_backup = backup.with_file_name(format!("{backup_name}-shm"));
+    assert_eq!(
+        std::fs::read(&wal_backup).unwrap(),
+        &b"stale wal frames"[..],
+        "wal sidecar renamed and preserved verbatim"
+    );
+    assert_eq!(
+        std::fs::read(&shm_backup).unwrap(),
+        &b"stale shm index"[..],
+        "shm sidecar renamed and preserved verbatim"
+    );
+    // 原位置不再有残留（只改名，不删除也不复制）。
+    assert!(!dir.path().join("sessions.db").exists());
+    assert!(!dir.path().join("sessions.db-wal").exists());
+    assert!(!dir.path().join("sessions.db-shm").exists());
+}
+
+/// 备份名含 unix 时间戳；同一损坏库经首次自愈后，第二次启动（绕过
+/// per-path 连接缓存直接走打开路径，模拟新进程）不得再堆积备份。
+#[test]
+fn recovery_backup_name_carries_timestamp_and_is_not_duplicated_on_second_start() {
+    let dir = tempfile::TempDir::new().expect("create per-test temp dir");
+    let db_path = dir.path().join("sessions.db");
+    std::fs::write(&db_path, b"garbage").expect("write corrupt db");
+    set_test_db_path(Some(db_path.clone()));
+    let _reset = TestDb { _dir: dir };
+
+    // 第一次启动：损坏 → 备份 + 重建。
+    session_exists("probe").unwrap();
+    let dir = _reset._dir.path();
+    let backups = corrupt_backups_in(dir);
+    assert_eq!(
+        backups.len(),
+        1,
+        "exactly one backup after first start, got {backups:?}"
+    );
+    let ts = backups[0]
+        .strip_prefix("sessions.db.corrupt-")
+        .and_then(|ts| ts.parse::<u64>().ok())
+        .expect("backup name must embed a unix timestamp");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system time before unix epoch")
+        .as_secs();
+    assert!(ts <= now, "backup timestamp {ts} must not be in the future");
+    assert!(
+        ts > 1_700_000_000,
+        "backup timestamp {ts} must be a plausible epoch second"
+    );
+
+    // 第二次启动：库已重建完好，不得再产生备份。
+    let _ = open_with_recovery(&db_path).expect("second start on rebuilt db");
+    assert_eq!(
+        corrupt_backups_in(dir).len(),
+        1,
+        "second start on the same recovered path must not stack another backup"
+    );
+}
+
+/// 备份名冲突时按 -<n> 递增跳过被占用名字，绝不复用既有备份名。
+#[test]
+fn backup_base_name_skips_taken_names_without_overwriting() {
+    let dir = tempfile::TempDir::new().expect("create per-test temp dir");
+    for name in [
+        "sessions.db.corrupt-42",
+        "sessions.db.corrupt-42-1",
+        "sessions.db.corrupt-42-2",
+    ] {
+        std::fs::write(dir.path().join(name), b"existing backup").expect("pre-create backup");
+    }
+    let base = pick_backup_base(dir.path(), "sessions.db", 42).expect("must find a free name");
+    assert_eq!(base, "sessions.db.corrupt-42-3");
+}
+
+/// 恢复绝不覆盖既有备份：预先存在的历史备份必须原样保留。
+#[test]
+fn recovery_preserves_preexisting_backups() {
+    let dir = tempfile::TempDir::new().expect("create per-test temp dir");
+    std::fs::write(
+        dir.path().join("sessions.db.corrupt-1000000000"),
+        b"old backup kept",
+    )
+    .expect("write stale backup");
+    let db_path = dir.path().join("sessions.db");
+    std::fs::write(&db_path, b"new garbage").expect("write corrupt db");
+    set_test_db_path(Some(db_path));
+    let _reset = TestDb { _dir: dir };
+
+    session_exists("probe").unwrap();
+    let dir = _reset._dir.path();
+    assert_eq!(
+        corrupt_backups_in(dir).len(),
+        2,
+        "stale backup + fresh backup must coexist"
+    );
+    assert_eq!(
+        std::fs::read(dir.join("sessions.db.corrupt-1000000000")).unwrap(),
+        &b"old backup kept"[..],
+        "pre-existing backup must never be overwritten"
+    );
 }
