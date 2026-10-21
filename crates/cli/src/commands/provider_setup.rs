@@ -263,27 +263,6 @@ pub async fn setup_provider_and_registry(
         let n = handle.attach_mcp(disclosure.catalog());
         eprintln!("[codemode] attached {n} MCP tools from the on-demand catalog");
     }
-    // ── Code Mode（[codemode].enabled，默认关）──
-    // 只读工具白名单桥进 QuickJS 沙箱（reports/codemode-research 切片 1-2）。
-    let codemode = if config.codemode.enabled {
-        match dtcloud_code_tool_codemode::CodeModeTool::build(&registry, &config.codemode) {
-            Some((tool, handle)) => {
-                registry.register(tool);
-                eprintln!(
-                    "[codemode] enabled: {} read-only tools bridged ({})",
-                    handle.bridged_count(),
-                    handle.bridged_names().join(", ")
-                );
-                Some(handle)
-            }
-            None => {
-                eprintln!("[codemode] enabled but no whitelisted read-only tools found in registry; skipping");
-                None
-            }
-        }
-    } else {
-        None
-    };
 
     // 档B: 注册 check_quota (需要真实 config + log, 不属于通用 all_builtins).
     // HOME 未设置时 fall back 到 /dev/null, 工具此时返回空结果但不报错.
