@@ -76,6 +76,7 @@ async fn register_mcp_tools(
                 headers: plugin.headers.clone(),
                 call_timeout_seconds: plugin.call_timeout_seconds,
                 inherit_parent_env: plugin.inherit_parent_env,
+                oauth_client_id: None,
             });
         }
     }

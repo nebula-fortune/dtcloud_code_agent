@@ -247,6 +247,16 @@ enum Commands {
         #[command(subcommand)]
         action: commands::plugin::PluginAction,
     },
+    /// Manage MCP server OAuth credentials (login/status/logout).
+    Mcp {
+        #[command(subcommand)]
+        action: commands::mcp_cmd::McpAction,
+    },
+    /// Manage trusted workspace directories (add/list).
+    Trust {
+        #[command(subcommand)]
+        action: commands::trust_cmd::TrustAction,
+    },
     /// Start a Feishu (Lark) webhook server to receive messages from a Feishu
     /// Bot and relay them through the Agent. Configure via `FEISHU_APP_ID` and
     /// `FEISHU_APP_SECRET` env vars or the `[feishu]` config section.
@@ -696,6 +706,8 @@ async fn main() -> anyhow::Result<()> {
             .await?
         }
         Some(Commands::Plugin { action }) => commands::plugin::run(action)?,
+        Some(Commands::Mcp { action }) => commands::mcp_cmd::run(action).await?,
+        Some(Commands::Trust { action }) => commands::trust_cmd::run(action)?,
         Some(Commands::Feishu {
             addr,
             model,

@@ -123,6 +123,8 @@ tempfile = "3"
 glob = "0.3"
 # 仅 provider 单测使用（dev-dependencies）
 wiremock = "0.6"
+# MCP OAuth PKCE 的 S256 challenge 编码（core 引入；cli 已直接依赖同版本）
+base64 = "0.22"
 # serve/WebUI HTTP 层（仅 cli 使用；路由全部为静态路径，无 :param 语法）
 axum = "0.8"
 

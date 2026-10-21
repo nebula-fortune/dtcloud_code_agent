@@ -1001,6 +1001,7 @@ name = "dtcloud-code-core"
 version = "0.8.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "chrono",
  "dtcloud-code-config",
  "futures",
@@ -1016,6 +1017,7 @@ dependencies = [
  "seccompiler",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.18",
  "tokio",
  "tokio-util",

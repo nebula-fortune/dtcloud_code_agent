@@ -6,11 +6,14 @@
 
 ### 对标 Batch 6：韧性、截断续写、MCP OAuth 与工作区信任（6.1–6.5）
 
-- **MCP OAuth 基础**（6.1，WIP——CLI 接线待完成）：core `mcp_auth` 凭据存储
+- **MCP OAuth**（6.1）：core `mcp_oauth` 客户端（RFC 9728 401 提示 + well-known
+  的 issuer 发现、PKCE(S256) 授权码交换、刷新、DCR 动态注册）+ 凭据存储
   （`~/.dtcloud-code/mcp-credentials.json`，原子写，unix 0600，含余量的过期
-  判断）+ `HttpTransport` OAuth bearer 支持（401 恰好一次刷新重试，wiremock
-  覆盖）。`McpTokenSource` 接线落地前，远程 MCP server 暂按匿名/静态头工作
-  （`token_source: None`）。
+  判断）+ `CredentialTokenSource` 适配器（每次调用读盘，多进程 login/logout
+  即时生效；刷新串行化防双花；过期自动刷新回写）+ `HttpTransport` OAuth
+  bearer 支持（401 恰好一次刷新重试，wiremock 覆盖）。新 CLI：`dtcode mcp
+  login <server>` / `status` / `logout <server>`；有凭据的 http server 发
+  OAuth bearer，其余保持匿名/静态头。
 - **输出截断检测 + corrective nudge**（6.2，对标 Pi #10799 print 截断检测 /
   OpenHands #17864 corrective nudge——无同行做全自动续答）：新增
   `Chunk::OutputTruncated` 信号，双 provider 归一化（OpenAI
@@ -19,8 +22,13 @@
   `[SYSTEM: ...]` user 角色 nudge（「从截断处继续，不要重复已输出内容」），
   有界重试最多 2 次——第 3 次截断改为在尾部追加可见注记，不再循环。续跑
   消息只追加不重排（prompt cache 友好）。
-- **工作区信任模型**（6.3，WIP）：新增 `config::trust`——不受信目录的
-  fail-closed 门控（不可信目录无权启用 MCP server 或放宽权限）。
+- **工作区信任模型**（6.3）：新增 `config::trust`——fail-closed 门控已接线：
+  不受信工作区丢弃项目级 MCP server（回落用户层条目）且不加载项目 hooks，
+  并一次性提示；`[workspace].trusted_paths` + 新 CLI `dtcode workspace
+  trust [path]` / `list`。
+- **token 端点错误加固**：token 端点失败只回显 HTTP 状态码与标准 `error`
+  短码，响应体绝不进错误文本（OAuth 错误体可能回显 code/token 片段；共享
+  脱敏启发式的长度阈值盖不住所有真实密钥形态，如短尾段 `sk-live-…`）。
 - **sessions.db 损坏自恢复**（6.4，对标 Codex 0.161 SQLite 损坏检测 #49701 /
   gemini-cli 状态原子持久化 #29499）：打开会话库时先跑 `PRAGMA integrity_check`；
   检出损坏时把库文件连同 `-wal`/`-shm` 一并改名为

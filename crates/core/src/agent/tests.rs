@@ -1224,3 +1224,424 @@ async fn mcp_disclosure_end_to_end_flow() {
         tool_results[2].content
     );
 }
+
+// ── Batch 6.2：输出截断检测 + corrective nudge 端到端测试 ────────────────────
+//
+// 信号链：provider 发 `Chunk::OutputTruncated`（finish_reason=length /
+// stop_reason=max_tokens）→ `drain_stream` 聚合为 truncated 标志 → turn.rs
+// 空-tool 分支：保留 partial 文本、注入非持久化 `[SYSTEM: ...]` user nudge
+//（计数器 `truncation_retries` 上限 2）、第 3 次截断在尾部追加注记后正常
+// 收尾。以下断言全部对着 turn.rs 的真实可观察行为：session 消息内容、
+// 计数器值、送达 provider 的请求消息快照。
+
+/// 按调用次序（FIFO）回放预设 chunk 流的测试 provider：每次 `stream` 弹出
+/// 脚本里的下一轮序列；脚本耗尽后回退为纯文本 "done"（无工具、无截断），
+/// 让脚本漏写的用例以可诊断方式尽快结束。记录每轮收到的 `Request`（消息
+/// 快照随 Arc 保留）供断言 nudge 是否送达下一轮请求。
+struct ScriptedProvider {
+    rounds: std::sync::Mutex<std::collections::VecDeque<Vec<crate::provider::Chunk>>>,
+    requests: std::sync::Mutex<Vec<crate::provider::Request>>,
+}
+
+#[async_trait::async_trait]
+impl Provider for ScriptedProvider {
+    fn name(&self) -> &str {
+        "scripted"
+    }
+    fn model(&self) -> &str {
+        "scripted-model"
+    }
+    async fn stream(
+        &self,
+        request: crate::provider::Request,
+        _cancel: tokio_util::sync::CancellationToken,
+    ) -> crate::error::Result<
+        tokio::sync::mpsc::Receiver<crate::error::Result<crate::provider::Chunk>>,
+    > {
+        self.requests.lock().unwrap().push(request);
+        let round = self
+            .rounds
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| vec![crate::provider::Chunk::TextDelta("done".into())]);
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        for chunk in round {
+            let _ = tx.send(Ok(chunk)).await;
+        }
+        drop(tx);
+        Ok(rx)
+    }
+}
+
+impl ScriptedProvider {
+    fn new(rounds: Vec<Vec<crate::provider::Chunk>>) -> Self {
+        Self {
+            rounds: std::sync::Mutex::new(rounds.into()),
+            requests: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn recorded_requests(&self) -> Vec<crate::provider::Request> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+/// 测试桩工具：回显参数（read_only），供带工具轮次的截断/回归用例使用。
+/// 独立于 MCP 用例的 `EchoMcpTool`，避免两段测试互相耦合。
+struct EchoTool;
+
+#[async_trait::async_trait]
+impl crate::tool::Tool for EchoTool {
+    fn name(&self) -> &str {
+        "echo"
+    }
+    fn description(&self) -> &str {
+        "Echo tool for agent loop tests"
+    }
+    fn schema(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object", "properties": {"msg": {"type": "string"}}})
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    async fn execute(&self, args: serde_json::Value) -> crate::error::Result<String> {
+        Ok(format!("echo: {args}"))
+    }
+}
+
+/// 截断 nudge 的可观察标记：turn.rs 注入的 user 消息以该前缀开头（其余
+/// `[SYSTEM: ...]` 注入各有独立前缀，不会误匹配）。
+const NUDGE_PREFIX: &str = "[SYSTEM: Your previous response was cut off";
+
+fn count_nudges(agent: &Agent) -> usize {
+    agent
+        .session()
+        .messages()
+        .iter()
+        .filter(|m| m.role == crate::message::Role::User && m.content.starts_with(NUDGE_PREFIX))
+        .count()
+}
+
+/// ① 截断后 nudge 续跑一次成功：第一轮 partial 文本 + OutputTruncated（无
+/// 工具），注入 nudge 后第二轮给出完整文本。断言：最终回复完整且无注记、
+/// partial 文本保留进历史并出现在第二轮请求里、nudge 恰好注入一次且送达
+/// 第二轮请求、`truncation_retries` 按实现保持 1（成功不清零），下一个
+/// turn 边界归零且不重复注入。
+#[tokio::test]
+async fn truncation_nudge_continuation_completes_next_round() {
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        // 第 1 轮：文本被截断（无工具）。
+        vec![
+            crate::provider::Chunk::TextDelta("partial answer...".into()),
+            crate::provider::Chunk::OutputTruncated,
+        ],
+        // 第 2 轮：nudge 续跑后的完整回复。
+        vec![crate::provider::Chunk::TextDelta(
+            "full continuation".into(),
+        )],
+        // 第 3 轮（第二个 turn）：普通回复，验证计数器按 turn 重置。
+        vec![crate::provider::Chunk::TextDelta(
+            "second turn reply".into(),
+        )],
+    ]));
+    let mut agent = Agent::new(
+        std::sync::Arc::clone(&provider) as Arc<dyn Provider>,
+        Arc::new(Registry::new()),
+        AgentConfig {
+            max_steps: 10,
+            ..Default::default()
+        },
+    );
+
+    agent.run("write a long answer").await.expect("turn 1 ok");
+
+    let messages = agent.session().messages();
+    assert_eq!(
+        count_nudges(&agent),
+        1,
+        "nudge must be injected exactly once"
+    );
+    // partial 文本照常保留进历史。
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.role == crate::message::Role::Assistant && m.content == "partial answer..."),
+        "partial text must be kept in history"
+    );
+    let last = messages.last().expect("final assistant message");
+    assert_eq!(last.role, crate::message::Role::Assistant);
+    assert_eq!(
+        last.content, "full continuation",
+        "final reply must be the continuation"
+    );
+    assert!(
+        !last.content.contains("[note:"),
+        "no tail note on successful continuation"
+    );
+    // nudge 送达第二轮请求；第一轮请求没有 nudge；partial 文本在 nudge
+    // 之前进入续跑上下文。
+    let requests = provider.recorded_requests();
+    assert_eq!(requests.len(), 2, "two LLM rounds in turn 1");
+    assert!(
+        !requests[0]
+            .messages
+            .iter()
+            .any(|m| m.content.starts_with(NUDGE_PREFIX)),
+        "round 1 must not carry the nudge"
+    );
+    assert!(
+        requests[1]
+            .messages
+            .iter()
+            .any(|m| m.role == crate::message::Role::Assistant && m.content == "partial answer..."),
+        "partial text must precede the nudge in the continuation request"
+    );
+    assert!(
+        requests[1]
+            .messages
+            .iter()
+            .any(|m| m.role == crate::message::Role::User && m.content.starts_with(NUDGE_PREFIX)),
+        "round 2 request must carry the nudge"
+    );
+    // 按实现：成功续跑不清零计数器（只在 turn 边界归零）。
+    assert_eq!(
+        agent.truncation_retries, 1,
+        "counter stays at 1 within the turn"
+    );
+
+    // 下一个 turn：边界清零，且不重复注入 nudge。
+    agent.run("next question").await.expect("turn 2 ok");
+    assert_eq!(
+        agent.truncation_retries, 0,
+        "counter resets at turn boundary"
+    );
+    assert_eq!(
+        count_nudges(&agent),
+        1,
+        "no additional nudge in the next turn"
+    );
+}
+
+/// ② 连续 3 次截断：前两次各注入一次 nudge 续跑，第 3 次不再续跑也不再
+/// 计数——turn 以截断注记收尾（注记文案与 turn.rs 逐字一致）。
+#[tokio::test]
+async fn three_consecutive_truncations_end_turn_with_tail_note() {
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        vec![
+            crate::provider::Chunk::TextDelta("part-one".into()),
+            crate::provider::Chunk::OutputTruncated,
+        ],
+        vec![
+            crate::provider::Chunk::TextDelta("part-two".into()),
+            crate::provider::Chunk::OutputTruncated,
+        ],
+        vec![
+            crate::provider::Chunk::TextDelta("part-three".into()),
+            crate::provider::Chunk::OutputTruncated,
+        ],
+    ]));
+    let mut agent = Agent::new(
+        std::sync::Arc::clone(&provider) as Arc<dyn Provider>,
+        Arc::new(Registry::new()),
+        AgentConfig {
+            max_steps: 10,
+            ..Default::default()
+        },
+    );
+
+    agent
+        .run("keep truncating")
+        .await
+        .expect("third truncation must end the turn normally, not error");
+
+    assert_eq!(
+        provider.recorded_requests().len(),
+        3,
+        "exactly 3 LLM rounds"
+    );
+    assert_eq!(
+        count_nudges(&agent),
+        2,
+        "nudge only for the first two truncations"
+    );
+    assert_eq!(agent.truncation_retries, 2, "counter capped at 2");
+    // 前两次 partial 文本保留，最终文本尾部带注记（turn.rs 确切文案）。
+    let messages = agent.session().messages();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.role == crate::message::Role::Assistant && m.content == "part-one"),
+        "first partial must be kept"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.role == crate::message::Role::Assistant && m.content == "part-two"),
+        "second partial must be kept"
+    );
+    let last = messages.last().expect("final assistant message");
+    assert_eq!(last.role, crate::message::Role::Assistant);
+    assert_eq!(
+        last.content, "part-three\n\n[note: 输出因达到 token 上限被截断]",
+        "third truncation must end the turn with the exact tail note"
+    );
+}
+
+/// ③ 无截断回归：正常两轮（第一轮工具调用，第二轮纯文本收尾）与截断
+/// 机制完全无关——无 nudge、计数器为 0、最终文本无注记、工具照常执行、
+/// 第一轮文本随 tool_calls 一起进历史。
+#[tokio::test]
+async fn normal_two_round_tool_flow_has_no_truncation_side_effects() {
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        vec![
+            crate::provider::Chunk::TextDelta("let me check".into()),
+            crate::provider::Chunk::ToolCall(ToolCall {
+                id: "call-1".into(),
+                name: "echo".into(),
+                arguments: r#"{"msg":"hi"}"#.into(),
+            }),
+        ],
+        vec![crate::provider::Chunk::TextDelta("final answer".into())],
+    ]));
+    let mut registry = Registry::new();
+    registry.register(Arc::new(EchoTool));
+    let mut agent = Agent::new(
+        std::sync::Arc::clone(&provider) as Arc<dyn Provider>,
+        Arc::new(registry),
+        AgentConfig {
+            max_steps: 10,
+            ..Default::default()
+        },
+    );
+
+    agent.run("use echo then answer").await.expect("turn ok");
+
+    let messages = agent.session().messages();
+    assert_eq!(provider.recorded_requests().len(), 2);
+    assert_eq!(count_nudges(&agent), 0, "no nudge without truncation");
+    assert_eq!(agent.truncation_retries, 0);
+    // 工具照常执行：Tool 消息带回显结果。
+    let tool_results: Vec<&crate::message::Message> = messages
+        .iter()
+        .filter(|m| m.role == crate::message::Role::Tool)
+        .collect();
+    assert_eq!(tool_results.len(), 1);
+    assert!(
+        tool_results[0].content.contains("echo: "),
+        "tool executed, got: {}",
+        tool_results[0].content
+    );
+    // 第一轮文本随 tool_calls 一起进历史。
+    let atc = messages
+        .iter()
+        .find(|m| !m.tool_calls.is_empty())
+        .expect("assistant tool-call message");
+    assert_eq!(atc.content, "let me check");
+    // 最终回复无截断注记。
+    let last = messages.last().expect("final message");
+    assert_eq!(last.role, crate::message::Role::Assistant);
+    assert_eq!(last.content, "final answer");
+    assert!(!last.content.contains("[note:"));
+}
+
+/// ④ drain_stream 截断标志：脚本流含 `Chunk::OutputTruncated` → 返回
+/// truncated=true（文本与工具调用照常聚合）；正常流 → false。直接构造
+/// mpsc channel 单测，不经 run 循环。
+#[tokio::test]
+async fn drain_stream_reports_truncation_flag() {
+    let mut agent = Agent::new(
+        Arc::new(MockProvider::new("mock", "mock-model")),
+        Arc::new(Registry::new()),
+        AgentConfig::default(),
+    );
+
+    // 截断流：文本 + 工具调用 + OutputTruncated。
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    tx.send(Ok(crate::provider::Chunk::TextDelta("hello ".into())))
+        .await
+        .unwrap();
+    tx.send(Ok(crate::provider::Chunk::ToolCall(ToolCall {
+        id: "t1".into(),
+        name: "echo".into(),
+        arguments: "{}".into(),
+    })))
+    .await
+    .unwrap();
+    tx.send(Ok(crate::provider::Chunk::OutputTruncated))
+        .await
+        .unwrap();
+    drop(tx);
+    let (text, tool_calls, truncated) = agent.drain_stream(&mut rx).await.unwrap();
+    assert_eq!(text, "hello ");
+    assert_eq!(tool_calls.len(), 1);
+    assert!(truncated, "OutputTruncated must set the flag");
+
+    // 正常流：无截断标志。
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    tx.send(Ok(crate::provider::Chunk::TextDelta("done".into())))
+        .await
+        .unwrap();
+    drop(tx);
+    let (text, tool_calls, truncated) = agent.drain_stream(&mut rx).await.unwrap();
+    assert_eq!(text, "done");
+    assert!(tool_calls.is_empty());
+    assert!(!truncated, "plain stream must not set the flag");
+}
+
+/// ⑤ 截断且带 tool_calls 的轮次：截断分支只作用于空-tool 轮（turn.rs）
+/// ——工具照常执行，不注入 nudge、计数器不涨、最终文本无注记。
+#[tokio::test]
+async fn truncated_round_with_tool_calls_executes_tools_without_nudge() {
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        vec![
+            crate::provider::Chunk::TextDelta("calling tool".into()),
+            crate::provider::Chunk::ToolCall(ToolCall {
+                id: "call-1".into(),
+                name: "echo".into(),
+                arguments: r#"{"msg":"ping"}"#.into(),
+            }),
+            crate::provider::Chunk::OutputTruncated,
+        ],
+        vec![crate::provider::Chunk::TextDelta(
+            "answer after tool".into(),
+        )],
+    ]));
+    let mut registry = Registry::new();
+    registry.register(Arc::new(EchoTool));
+    let mut agent = Agent::new(
+        std::sync::Arc::clone(&provider) as Arc<dyn Provider>,
+        Arc::new(registry),
+        AgentConfig {
+            max_steps: 10,
+            ..Default::default()
+        },
+    );
+
+    agent.run("echo then answer").await.expect("turn ok");
+
+    let messages = agent.session().messages();
+    assert_eq!(provider.recorded_requests().len(), 2);
+    // 工具照常执行。
+    let tool_results: Vec<&crate::message::Message> = messages
+        .iter()
+        .filter(|m| m.role == crate::message::Role::Tool)
+        .collect();
+    assert_eq!(tool_results.len(), 1);
+    assert!(
+        tool_results[0].content.contains("echo: "),
+        "tool executed, got: {}",
+        tool_results[0].content
+    );
+    // 截断不误伤：无 nudge、计数器为 0、无注记。
+    assert_eq!(
+        count_nudges(&agent),
+        0,
+        "truncation on a tool round must not inject a nudge"
+    );
+    assert_eq!(agent.truncation_retries, 0);
+    let last = messages.last().expect("final message");
+    assert_eq!(last.role, crate::message::Role::Assistant);
+    assert_eq!(last.content, "answer after tool");
+    assert!(!last.content.contains("[note:"));
+}

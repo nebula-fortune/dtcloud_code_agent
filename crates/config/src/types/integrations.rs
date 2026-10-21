@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// MCP 服务器配置（兼容 opencode.json / cursor / mcp.json 格式）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// `PartialEq` 供信任门控比较「合并结果 vs 用户层」，判定项目层是否贡献了条目。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct McpServerEntry {
     pub name: String,
     /// Transport type: "stdio" (default) or "http".
@@ -32,6 +33,10 @@ pub struct McpServerEntry {
     /// 极少数插件依赖大量父环境时显式置 true 作为逃生门。
     #[serde(default)]
     pub inherit_parent_env: bool,
+    /// 预注册 OAuth client id（http transport 的 OAuth 登录用）。缺省时
+    /// `mcp login` 尝试对 issuer 做动态客户端注册（DCR），失败则报错。
+    #[serde(default)]
+    pub oauth_client_id: Option<String>,
 }
 
 fn default_mcp_transport() -> String {

@@ -409,6 +409,116 @@ mod tests {
         assert!(load_executor_from(&[f]).is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    // ── 信任门控（Batch 6.3）：项目级 hooks 的加载门控 ──────────────
+
+    /// 在 `dir/hooks.json` 写入单条 hook，返回文件路径。
+    fn write_hooks_file(dir: &std::path::Path, event: &str, command: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            dir.join("hooks.json"),
+            format!(r#"{{"hooks":[{{"event":"{event}","command":"{command}"}}]}}"#),
+        )
+        .unwrap();
+    }
+
+    fn count_event(exe: &HookExecutor, event: HookEvent) -> usize {
+        exe.hooks().iter().filter(|h| h.event == event).count()
+    }
+
+    #[test]
+    fn untrusted_workspace_skips_project_hooks_but_keeps_global() {
+        let root =
+            std::env::temp_dir().join(format!("dtcloud-hooks-trust-u-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let global_dir = root.join("home").join(".dtcloud-code");
+        let ws = root.join("ws");
+        write_hooks_file(&global_dir, "pre_tool_use", "echo global");
+        write_hooks_file(
+            &ws.join(".dtcloud-code"),
+            "user_prompt_submit",
+            "echo project",
+        );
+
+        // 空受信列表 = 不受信：项目级被拦，全局层保留。
+        let exe = load_executor_gated(Some(global_dir), Some(&ws), &[])
+            .expect("global hook should build an executor");
+        assert_eq!(
+            count_event(&exe, HookEvent::PreToolUse),
+            1,
+            "global hook survives the gate"
+        );
+        assert_eq!(
+            count_event(&exe, HookEvent::UserPromptSubmit),
+            0,
+            "project hook must not load in an untrusted workspace"
+        );
+        // 门控已触发过一次性提示 → 再次调用必须返回 false（「至多一次」
+        // 不变量；若并行用例抢先置位过全局 OnceLock，本断言同样成立）。
+        assert!(!dtcloud_code_config::trust::note_untrusted_once());
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn trusted_workspace_loads_project_and_global_hooks() {
+        let root =
+            std::env::temp_dir().join(format!("dtcloud-hooks-trust-t-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let global_dir = root.join("home").join(".dtcloud-code");
+        let ws = root.join("ws");
+        write_hooks_file(&global_dir, "pre_tool_use", "echo global");
+        write_hooks_file(
+            &ws.join(".dtcloud-code"),
+            "user_prompt_submit",
+            "echo project",
+        );
+
+        let entries = vec![ws.to_string_lossy().to_string()];
+        let exe = load_executor_gated(Some(global_dir), Some(&ws), &entries)
+            .expect("trusted workspace loads both layers");
+        assert_eq!(count_event(&exe, HookEvent::PreToolUse), 1);
+        assert_eq!(count_event(&exe, HookEvent::UserPromptSubmit), 1);
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn single_star_trusted_entry_fails_closed() {
+        // 单 `*` 不是受支持的通配形态：宁可整层拦截，也不放大信任面。
+        let root =
+            std::env::temp_dir().join(format!("dtcloud-hooks-trust-w-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let ws = root.join("ws");
+        write_hooks_file(&ws.join(".dtcloud-code"), "pre_tool_use", "echo project");
+
+        let pattern = format!("{}/*", root.to_string_lossy().replace('\\', "/"));
+        let exe = load_executor_gated(None, Some(&ws), &[pattern]);
+        assert!(
+            exe.is_none(),
+            "project hook must not load when the only entry is a single-star pattern"
+        );
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn missing_project_file_does_not_trigger_the_gate() {
+        // 项目级文件不存在时无内容可拦：行为与受信时一致，也不应提示。
+        let root =
+            std::env::temp_dir().join(format!("dtcloud-hooks-trust-m-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let global_dir = root.join("home").join(".dtcloud-code");
+        write_hooks_file(&global_dir, "pre_tool_use", "echo global");
+        let ws = root.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let exe = load_executor_gated(Some(global_dir), Some(&ws), &[])
+            .expect("global hook should build an executor");
+        assert_eq!(count_event(&exe, HookEvent::PreToolUse), 1);
+
+        std::fs::remove_dir_all(&root).ok();
+    }
 }
 
 /// Hooks 配置段(对标参仓 `config_loader::HooksConfig` 軚量子集).
@@ -428,21 +538,54 @@ pub struct HooksConfig {
 /// 1. `~/.dtcloud-code/hooks.json`（用户全局）
 /// 2. `<cwd>/.dtcloud-code/hooks.json`（项目级，追加在全局之后）
 ///
-/// 文件缺失静默跳过；JSON 非法仅 `tracing::warn!`（不让坏配置崩掉 agent
-/// 启动）。没有任何 hook 时返回 `None`，调用方零开销。
+/// 信任门控（Batch 6.3）：工作区不受信时项目级 hooks.json 不加载（用户全局
+/// 层不受影响），并经 [`dtcloud_code_config::trust::note_untrusted_once`]
+/// 触发一次性提示（与 MCP 过滤点共用，进程内至多一行）。文件缺失静默跳过；
+/// JSON 非法仅 `tracing::warn!`（不让坏配置崩掉 agent 启动）。没有任何 hook
+/// 时返回 `None`，调用方零开销。
 ///
 /// 由 `AgentFactory::build_agent` 统一调用——chat / serve / feishu / TUI
 /// 所有运行时经 SessionManager 建 agent 时自动获得 hooks，无需逐点接线。
 #[must_use]
 pub fn load_default_executor() -> Option<std::sync::Arc<HookExecutor>> {
+    let global_dir = crate::util::dtcloud_data_dir();
+    match std::env::current_dir() {
+        Ok(cwd) => {
+            let entries = dtcloud_code_config::trust::trusted_paths();
+            load_executor_gated(global_dir, Some(&cwd), &entries)
+        }
+        // cwd 不可读时没有可判定的项目层：沿用旧行为只挂全局候选。
+        Err(_) => load_executor_gated(global_dir, None, &[]),
+    }
+}
+
+/// 信任门控后的候选装配（[`load_default_executor`] 的可测内核）：
+/// `entries` 是用户级受信路径快照（生产 = `trust::trusted_paths()`，测试直接
+/// 注入，避免耦合进程 HOME / cwd）。项目级文件存在但工作区不受信 → 跳过
+/// 项目层并在末尾触发一次性提示；文件不存在时无内容可拦，不提示。
+fn load_executor_gated(
+    global_dir: Option<std::path::PathBuf>,
+    workspace: Option<&std::path::Path>,
+    entries: &[String],
+) -> Option<std::sync::Arc<HookExecutor>> {
     let mut candidates: Vec<std::path::PathBuf> = Vec::new();
-    if let Some(data_dir) = crate::util::dtcloud_data_dir() {
+    if let Some(data_dir) = global_dir {
         candidates.push(data_dir.join("hooks.json"));
     }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join(".dtcloud-code").join("hooks.json"));
+    let mut project_gated = false;
+    if let Some(ws) = workspace {
+        let project = ws.join(".dtcloud-code").join("hooks.json");
+        if project.exists() && !dtcloud_code_config::trust::path_is_trusted(ws, entries) {
+            project_gated = true;
+        } else {
+            candidates.push(project);
+        }
     }
-    load_executor_from(&candidates)
+    let executor = load_executor_from(&candidates);
+    if project_gated {
+        dtcloud_code_config::trust::note_untrusted_once();
+    }
+    executor
 }
 
 /// 从给定候选文件列表加载 hooks（`load_default_executor` 的可测试内核）。
