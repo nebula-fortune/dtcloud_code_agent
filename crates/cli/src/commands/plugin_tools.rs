@@ -149,7 +149,43 @@ pub async fn connect(config: &Config) -> ConnectedTools {
         0 => DEFAULT_STARTUP_TIMEOUT_SECS,
         n => n,
     };
-    connect_inner(configured_servers(config), Duration::from_secs(secs)).await
+    // MCP 信任门控（Batch 6.3）：不受信工作区且项目层贡献过条目时，启用
+    // 列表回落用户文件层；一次性提示由 trust::gate_project_mcp_servers
+    // 内部触发（与 hooks 过滤点共用，进程内至多一行）。所有走
+    // `connect` 的调用方（provider_setup 装配面）自动获得门控。
+    let servers = gated_servers(config).await;
+    connect_inner(servers, Duration::from_secs(secs)).await
+}
+
+/// MCP 信任门控装配（Batch 6.3）：mcp_servers 过 [`trust::gate_project_mcp_servers`]，
+/// plugins 段不在门控范围（gate 语义只覆盖 mcp_servers）。cwd 不可读时无
+/// 可判定的项目层，沿用旧行为（对齐 hooks 过滤点的降级语义）；用户层
+/// 读取失败同样跳过门控——门控是安全增强，不让它的基础设施故障拖死启动。
+async fn gated_servers(config: &Config) -> Vec<McpServerEntry> {
+    let Ok(cwd) = std::env::current_dir() else {
+        return configured_servers(config);
+    };
+    // 异步路径不直接做阻塞文件 I/O：用户层读放 spawn_blocking。
+    let user_layer =
+        match tokio::task::spawn_blocking(dtcloud_code_config::loader::load_user_layer).await {
+            Ok(layer) => layer,
+            Err(error) => {
+                tracing::warn!(%error, "MCP 信任门控读取用户层失败；本次跳过门控");
+                return configured_servers(config);
+            }
+        };
+    match dtcloud_code_config::trust::gate_project_mcp_servers(
+        &cwd,
+        &config.mcp_servers,
+        &user_layer.mcp_servers,
+    ) {
+        Some(fallback) => {
+            let mut servers = fallback;
+            servers.extend(config.plugins.iter().map(plugin_server));
+            servers
+        }
+        None => configured_servers(config),
+    }
 }
 
 /// Internal entry point that takes the already-merged server list. Tests use
@@ -290,11 +326,11 @@ async fn connect_server(
                 url: server.url.clone(),
                 headers: server.headers.clone(),
                 timeout: server.call_timeout_seconds.map(Duration::from_secs),
-                // MCP OAuth（Batch 6.1）接线未完成：mcp_auth 凭据存储已就绪，
-                // 但 McpTokenSource 实现与 CLI 装配尚未编写，先传 None 保持
-                // 匿名/静态头行为；transport 侧 401→刷新一次的重试已就绪，
-                // 接入 token source 后即可生效。
-                token_source: None,
+                // MCP OAuth（Batch 6.1）已接线：磁盘命中该 server 的 OAuth
+                // 凭据则挂 CredentialTokenSource（过期自动刷新并回写），
+                // 未登录保持匿名/静态头；transport 侧 401→刷新一次的重试
+                // 随凭据源生效。登录入口：`dtcode mcp login <server>`。
+                token_source: super::mcp_token_source::credential_token_source(&server.name).await,
             })?)
         }
         other => return Err(format!("unsupported transport '{other}'")),
@@ -371,6 +407,7 @@ fn plugin_server(plugin: &PluginEntry) -> McpServerEntry {
         headers: plugin.headers.clone(),
         call_timeout_seconds: plugin.call_timeout_seconds,
         inherit_parent_env: plugin.inherit_parent_env,
+        oauth_client_id: None,
     }
 }
 
@@ -421,6 +458,7 @@ mod tests {
                 headers: HashMap::new(),
                 call_timeout_seconds: Some(5),
                 inherit_parent_env: false,
+                oauth_client_id: None,
             }],
             plugins: vec![plugin("plugin", "plugin-server")],
             ..Default::default()
@@ -594,6 +632,7 @@ mod tests {
             // 于是转 pending;drain 阶段收到该失败结果并清空 pending。
             call_timeout_seconds: Some(3),
             inherit_parent_env: false,
+            oauth_client_id: None,
         };
         let servers = vec![
             make_server("dead", "definitely-not-a-real-binary".into(), Vec::new()),
@@ -640,6 +679,7 @@ mod tests {
             headers: HashMap::new(),
             call_timeout_seconds: Some(1),
             inherit_parent_env: false,
+            oauth_client_id: None,
         };
         let servers: Vec<McpServerEntry> = (0..3).map(|i| make_server(&format!("s{i}"))).collect();
 

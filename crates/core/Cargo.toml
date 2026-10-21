@@ -26,6 +26,8 @@ rust-embed = { workspace = true, features = ["interpolate-folder-path"] }
 notify = { workspace = true }
 chrono = { workspace = true, features = ["serde"] }
 uuid = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }
 dtcloud-code-config = { workspace = true }
 
 # OS 沙箱一期：仅 Linux 目标引入（seccompiler 0.4 在非 Linux 目标无法编译；
@@ -42,4 +44,5 @@ libc = { workspace = true }
 tempfile.workspace = true
 serial_test = "3"
 http = "1"
+wiremock = { workspace = true }
 

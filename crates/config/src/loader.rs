@@ -673,6 +673,7 @@ fn load_mcp_servers_from_json(project_dir: &std::path::Path) -> Vec<crate::types
                             url,
                             headers,
                             call_timeout_seconds,
+                            oauth_client_id: None,
                             // 默认保守不继承父环境;`.dtcloud-code/mcp.json`
                             // 可显式 `"inheritParentEnv": true` 放行(opencode/
                             // mcp.json 社区文件无此字段,同样按显式声明处理)。

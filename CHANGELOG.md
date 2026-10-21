@@ -6,12 +6,16 @@ All notable changes to this project will be documented in this file.
 
 ### Benchmark Batch 6: resilience, truncation nudge, MCP OAuth & workspace trust (6.1–6.5)
 
-- **MCP OAuth foundation** (6.1, WIP — CLI wiring pending): core `mcp_auth`
-  credential store (`~/.dtcloud-code/mcp-credentials.json`, atomic write, 0600
-  on unix, expiry with skew) + `HttpTransport` OAuth bearer support with
-  exactly-one refresh-and-retry on 401 (wiremock-covered). Remote MCP servers
-  run anonymous/static-header until the `McpTokenSource` wiring lands
-  (`token_source: None` for now).
+- **MCP OAuth** (6.1): core `mcp_oauth` client (issuer discovery via RFC 9728
+  401 hint + well-knowns, PKCE(S256) authorization-code exchange, refresh,
+  DCR dynamic registration) + credential store (`~/.dtcloud-code/
+  mcp-credentials.json`, atomic write, 0600 unix, expiry skew) +
+  `CredentialTokenSource` adapter (per-call disk read so multi-process
+  login/logout takes effect immediately, serialized refresh, auto-refresh on
+  expiry) + `HttpTransport` bearer support with exactly-one refresh-and-retry
+  on 401 (wiremock-covered). New CLI: `dtcode mcp login <server>` / `status` /
+  `logout <server>`; http servers with credentials send OAuth bearers, others
+  stay anonymous/static-header.
 - **Output truncation detection + corrective nudge** (6.2, benchmarked against
   Pi #10799 print-mode truncation detection / OpenHands #17864 corrective
   nudge — no peer ships full auto-continue): new `Chunk::OutputTruncated`
@@ -21,9 +25,16 @@ All notable changes to this project will be documented in this file.
   user-role nudge ("continue from the cut, don't repeat"), and retries at
   most twice — the third truncation appends a visible tail note instead of
   looping. Message assembly is append-only (prompt-cache friendly).
-- **Workspace trust model** (6.3, WIP): new `config::trust` — fail-closed
-  trust gating for workspace settings (untrusted directories don't get to
-  enable MCP servers or relax permissions).
+- **Workspace trust model** (6.3): new `config::trust` — fail-closed trust
+  gating now wired: project-level MCP servers are dropped (falling back to
+  user-layer entries) and project hooks are not loaded when the workspace is
+  untrusted, with a one-shot notice; `[workspace].trusted_paths` + new CLI
+  `dtcode workspace trust [path]` / `list`.
+- **Token-endpoint error hardening**: token-endpoint failures surface only
+  the HTTP status and the standard `error` short code — response bodies are
+  never embedded in error text (OAuth error bodies can echo code/token
+  fragments; the shared redaction heuristic's length thresholds cannot cover
+  every real key shape, e.g. short `sk-live-…` tails).
 - **sessions.db corruption self-recovery** (6.4, benchmarked against Codex 0.161 SQLite
   corruption detection #49701 / gemini-cli atomic state persistence #29499):
   opening the session store now runs `PRAGMA integrity_check`; a corrupt database

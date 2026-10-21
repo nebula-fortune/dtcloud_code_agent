@@ -12,6 +12,8 @@ pub mod feishu;
 pub mod fs_cache;
 pub mod init;
 pub mod login;
+pub mod mcp_cmd;
+pub mod mcp_token_source;
 pub mod memory_cmd;
 pub mod models_cmd;
 
@@ -32,6 +34,7 @@ pub mod serve_panels;
 pub mod setup;
 pub(crate) mod slash_catalog;
 pub mod task_run;
+pub mod trust_cmd;
 pub mod update;
 pub mod webui_cmd;
 pub mod wecom;

@@ -133,6 +133,32 @@ pub fn note_untrusted_once() -> bool {
     true
 }
 
+/// 【MCP 过滤点】工作区不受信时项目级 mcpServers 不启用。
+///
+/// `merged` 是 loader 把项目层（项目 TOML `[[mcp_servers]]` / `.dtcloud-code`
+/// 下的项目 JSON）并入后的完整列表；`user_layer` 是用户文件层条目（生产 =
+/// `crate::loader::load_user_layer().mcp_servers`）。返回 `Some(用户层条目)`
+/// 表示调用方应把启用列表整体回落为用户层（全局层不受影响）；返回 `None`
+/// 表示保持合并结果不动（受信，或项目层没贡献任何条目——替换本来就是
+/// no-op，也不提示）。项目层确实贡献了条目时经 [`note_untrusted_once`]
+/// 提示一次（与 hooks 过滤点共用，进程内至多一行）。
+#[must_use]
+pub fn gate_project_mcp_servers(
+    workspace: &Path,
+    merged: &[crate::McpServerEntry],
+    user_layer: &[crate::McpServerEntry],
+) -> Option<Vec<crate::McpServerEntry>> {
+    if is_workspace_trusted(workspace) {
+        return None;
+    }
+    // 项目层没贡献条目时替换是 no-op：不替换也不提示（避免无配置工作区刷屏）。
+    if merged == user_layer {
+        return None;
+    }
+    note_untrusted_once();
+    Some(user_layer.to_vec())
+}
+
 /// 绝对路径规范化：相对路径按 cwd 展开，尽量 `canonicalize`，再剥离
 /// Windows verbatim 前缀（否则 `\\?\C:\...` 永远匹配不上用户手写的
 /// `C:\...`）。
@@ -167,7 +193,9 @@ fn entry_path(entry: &str) -> Option<PathBuf> {
 }
 
 /// 展开前导 `~` / `~/`；解析不到 home 时按原样返回（自然匹配不上）。
-fn expand_tilde(entry: &str) -> PathBuf {
+/// pub 供写入侧（CLI `trust add`）复用：避免 Windows shell 不展开 `~` 时
+/// 把字面 `~` 目录写进受信列表。
+pub fn expand_tilde(entry: &str) -> PathBuf {
     match entry.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') || rest.starts_with('\\') => {
             match crate::loader::home_dir() {
@@ -199,6 +227,7 @@ fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::McpServerEntry;
 
     fn entries(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -300,6 +329,105 @@ mod tests {
             TrustAddOutcome::AlreadyTrusted
         );
         assert_eq!(trusted_paths().len(), 1);
+
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    fn mcp_entry(name: &str, command: &str) -> McpServerEntry {
+        McpServerEntry {
+            name: name.to_string(),
+            transport: "stdio".to_string(),
+            command: command.to_string(),
+            args: Vec::new(),
+            env: std::collections::HashMap::new(),
+            url: String::new(),
+            headers: std::collections::HashMap::new(),
+            call_timeout_seconds: None,
+            inherit_parent_env: false,
+            oauth_client_id: None,
+        }
+    }
+
+    #[test]
+    fn mcp_gate_blocks_project_servers_when_untrusted() {
+        let home = std::env::temp_dir().join(format!("dtcode-trust-mcp-u-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            "[[mcp_servers]]\nname = \"user-srv\"\ncommand = \"user-cmd\"\n",
+        )
+        .unwrap();
+        let _guard = crate::loader::UserConfigPathGuard::redirect_to(home.join("config.toml"));
+        let ws = home.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        // 合并列表 = 用户层一条 + 项目层一条；不受信 → 回落用户层。
+        let merged = vec![
+            mcp_entry("user-srv", "user-cmd"),
+            mcp_entry("proj-srv", "proj-cmd"),
+        ];
+        let user_layer = crate::loader::load_user_layer().mcp_servers;
+        assert_eq!(user_layer.len(), 1, "user layer sanity");
+
+        let gated = gate_project_mcp_servers(&ws, &merged, &user_layer);
+        assert_eq!(
+            gated.as_deref(),
+            Some(user_layer.as_slice()),
+            "project servers must fall back to the user layer"
+        );
+        // 门控已触发过一次性提示 → 再次调用必须返回 false（「至多一次」
+        // 不变量；若并行用例抢先置位过全局 OnceLock，本断言同样成立）。
+        assert!(!note_untrusted_once());
+
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn mcp_gate_keeps_merged_servers_when_trusted() {
+        let home = std::env::temp_dir().join(format!("dtcode-trust-mcp-t-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let _guard = crate::loader::UserConfigPathGuard::redirect_to(home.join("config.toml"));
+        let ws = home.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        assert_eq!(add_trusted_path(&ws).unwrap(), TrustAddOutcome::Added);
+
+        let merged = vec![mcp_entry("proj-srv", "proj-cmd")];
+        assert_eq!(
+            gate_project_mcp_servers(&ws, &merged, &[]),
+            None,
+            "受信工作区保持 loader 合并结果不动（项目级正常启用）"
+        );
+
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn mcp_gate_single_star_entry_fails_closed() {
+        let home = std::env::temp_dir().join(format!("dtcode-trust-mcp-w-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        // 单 `*` 不是受支持的通配形态。路径用正斜杠书写（Windows 反斜杠在
+        // TOML basic string 里是非法转义；正斜杠路径 Windows 同样接受）。
+        let pattern = format!("{}/*", home.to_string_lossy().replace('\\', "/"));
+        std::fs::write(
+            home.join("config.toml"),
+            format!("[workspace]\ntrusted_paths = ['{pattern}']\n"),
+        )
+        .unwrap();
+        let _guard = crate::loader::UserConfigPathGuard::redirect_to(home.join("config.toml"));
+        let ws = home.join("proj");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        assert!(
+            !is_workspace_trusted(&ws),
+            "single-star entry must not match (fail-closed)"
+        );
+        // 项目层贡献了一条、用户层为空：不受信 → 回落空列表（全部拦截）。
+        let merged = vec![mcp_entry("proj-srv", "proj-cmd")];
+        assert_eq!(
+            gate_project_mcp_servers(&ws, &merged, &[]),
+            Some(Vec::new()),
+            "untrusted workspace must not enable any project server"
+        );
 
         std::fs::remove_dir_all(&home).ok();
     }

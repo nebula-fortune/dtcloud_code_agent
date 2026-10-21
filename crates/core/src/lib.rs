@@ -40,6 +40,7 @@ pub mod loop_mode;
 
 pub mod mcp_auth;
 pub mod mcp_disclosure;
+pub mod mcp_oauth;
 pub mod message;
 pub mod model_routing;
 pub mod network;
