@@ -138,6 +138,7 @@ mod tests {
                 prompt_tokens: 100,
                 completion_tokens: 0,
                 cached_tokens: 100,
+                output_truncated: false,
             })
         }
         async fn stream(

@@ -474,9 +474,13 @@ impl Agent {
     pub(crate) async fn drain_stream(
         &mut self,
         rx: &mut tokio::sync::mpsc::Receiver<Result<Chunk>>,
-    ) -> Result<(String, Vec<crate::message::ToolCall>)> {
+    ) -> Result<(String, Vec<crate::message::ToolCall>, bool)> {
         let mut text = String::new();
         let mut tool_calls = Vec::new();
+        // Output-truncation flag (finish_reason=length / stop_reason=max_tokens).
+        // Returned to the turn loop so it can nudge a continuation instead of
+        // finishing the turn on a partial answer.
+        let mut truncated = false;
         // Cache provider identity strings — they are &str returners that may
         // touch behind-the-scenes state (e.g. Anthropic model resolution);
         // Chunk::Usage arrives once per LLM call, so caching here avoids
@@ -541,6 +545,7 @@ impl Agent {
                                     log.append_quiet(&entry);
                                 }
                             }
+                            Chunk::OutputTruncated => truncated = true,
                         },
                         None => break,
                     }
@@ -550,7 +555,7 @@ impl Agent {
                 }
             }
         }
-        Ok((text, tool_calls))
+        Ok((text, tool_calls, truncated))
     }
 
     pub(crate) async fn maybe_compact(&mut self) -> Result<bool> {

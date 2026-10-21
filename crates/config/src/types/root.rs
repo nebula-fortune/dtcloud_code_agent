@@ -136,4 +136,21 @@ pub struct Config {
     /// 详见 [`FallbackConfig`]。
     #[serde(default)]
     pub fallback: FallbackConfig,
+
+    /// 工作区信任模型（Batch 6.3 ①）。
+    ///
+    /// 该段**只在用户级** `~/.dtcloud-code/config.toml` 生效：项目级同名段
+    /// 不参与信任判定（见 [`crate::trust`]），否则不受信项目可以自我授权。
+    /// 加载器也不会把项目层这段合并进运行时配置。
+    #[serde(default)]
+    pub workspace: WorkspaceConfig,
+}
+
+/// 工作区信任配置（`[workspace]` 段）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WorkspaceConfig {
+    /// 受信工作区路径：绝对路径，或目录前缀（尾部 `/**` 等价于该目录及所有子目录）。
+    /// 未命中时项目级 hooks / MCP 一律降级停用（fail-closed）。
+    #[serde(default)]
+    pub trusted_paths: Vec<String>,
 }

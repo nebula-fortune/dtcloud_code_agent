@@ -38,6 +38,7 @@ pub(crate) mod log_batch;
 pub mod loop_guard;
 pub mod loop_mode;
 
+pub mod mcp_auth;
 pub mod mcp_disclosure;
 pub mod message;
 pub mod model_routing;

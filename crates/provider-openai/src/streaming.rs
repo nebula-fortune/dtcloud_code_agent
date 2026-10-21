@@ -178,6 +178,15 @@ async fn process_sse_stream(
                             }
                         }
                     }
+
+                    // Output truncation: `finish_reason == "length"` means
+                    // the generation hit `max_tokens` and the response was
+                    // cut mid-stream. Forward a marker so the agent loop can
+                    // nudge the model to continue instead of treating the
+                    // partial text as a finished answer.
+                    if choice.finish_reason.as_deref() == Some("length") {
+                        let _ = tx.send(Ok(Chunk::OutputTruncated)).await;
+                    }
                 }
 
                 // Usage.
@@ -234,6 +243,11 @@ struct SseChunk {
 #[derive(Debug, Deserialize)]
 struct SseChoice {
     delta: SseDelta,
+    /// Set on the final event of a choice: `"stop"` for a normal finish,
+    /// `"length"` when the generation hit `max_tokens` (output truncated),
+    /// `"tool_calls"` when the model asked for tools.
+    #[serde(default)]
+    finish_reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

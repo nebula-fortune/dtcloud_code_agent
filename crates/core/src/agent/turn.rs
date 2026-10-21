@@ -63,6 +63,7 @@ impl Agent {
             self.verify_injected = false;
             self.auto_eval_injected = false;
             self.runaway_detector.reset();
+            self.truncation_retries = 0;
         } else {
             let mut user_msg = Message::user(input);
             // ── UserPromptSubmit hook gate ──
@@ -116,6 +117,8 @@ impl Agent {
             // Per-turn boundary: reset the runaway detector so
             // autoregressive-repeats from the prior turn don't bleed in.
             self.runaway_detector.reset();
+            // 截断续跑计数同样按 turn 清零，不跨用户消息累积。
+            self.truncation_retries = 0;
         }
         let mut step = 0u32;
 
@@ -290,7 +293,7 @@ impl Agent {
                 }
             }
 
-            let (text, tool_calls) = self.drain_stream(&mut rx).await?;
+            let (mut text, tool_calls, truncated) = self.drain_stream(&mut rx).await?;
             // drain_stream 内的 quota append 走异步 log batcher；下面的
             // QuotaEnforcer 把 usage.jsonl 当唯一事实源，检查前必须先
             // flush，保证本轮 entry 已落盘（语义同旧的同步 append）。
@@ -314,6 +317,30 @@ impl Agent {
             self.maybe_compact().await?;
 
             if tool_calls.is_empty() {
+                // ── Output truncation (OpenAI finish_reason=length /
+                // Anthropic stop_reason=max_tokens) ──
+                // 部分文本照常保留进历史，注入纠正 nudge 让模型从中断处续写；
+                // 上限 2 次，第 3 次仍截断则不再续跑，在最终文本尾部注明后
+                // 正常收尾。nudge 只推进内存会话、不持久化（与 verify /
+                // auto-eval nudge 一致），且必须用 Message::user 而非
+                // Role::System——Claude 的 build_body 会把 system 提到顶层，
+                // 破坏 prompt cache。
+                if truncated {
+                    if self.truncation_retries < 2 {
+                        self.truncation_retries += 1;
+                        let partial = Message::assistant(&text);
+                        self.persist_message(&partial);
+                        self.session.push(partial);
+                        self.session.push(Message::user(
+                            "[SYSTEM: Your previous response was cut off because it hit the \
+                             output token limit. Continue from exactly where you left off — do \
+                             not repeat the interrupted text and do not restart the answer. \
+                             Keep the remainder concise.]",
+                        ));
+                        continue;
+                    }
+                    text.push_str("\n\n[note: 输出因达到 token 上限被截断]");
+                }
                 // ── 系统级验证闭环 ──
                 // 模型要结束、但本轮编辑过文件且未跑成功验证（should_verify）时：
                 // 1) 若可用系统验证命令 → 系统强制执行（比提示模型自查可靠）：

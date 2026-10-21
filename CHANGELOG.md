@@ -4,8 +4,26 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### Agent resilience: sessions.db corruption self-recovery + side-effect fail-fast (benchmark Batch 6.4/6.5)
+### Benchmark Batch 6: resilience, truncation nudge, MCP OAuth & workspace trust (6.1–6.5)
 
+- **MCP OAuth foundation** (6.1, WIP — CLI wiring pending): core `mcp_auth`
+  credential store (`~/.dtcloud-code/mcp-credentials.json`, atomic write, 0600
+  on unix, expiry with skew) + `HttpTransport` OAuth bearer support with
+  exactly-one refresh-and-retry on 401 (wiremock-covered). Remote MCP servers
+  run anonymous/static-header until the `McpTokenSource` wiring lands
+  (`token_source: None` for now).
+- **Output truncation detection + corrective nudge** (6.2, benchmarked against
+  Pi #10799 print-mode truncation detection / OpenHands #17864 corrective
+  nudge — no peer ships full auto-continue): new `Chunk::OutputTruncated`
+  signal normalized across providers (OpenAI `finish_reason=length`, Anthropic
+  `stop_reason=max_tokens`, streaming and collected `complete()`); the agent
+  loop keeps the partial text, injects a non-persisted `[SYSTEM: ...]`
+  user-role nudge ("continue from the cut, don't repeat"), and retries at
+  most twice — the third truncation appends a visible tail note instead of
+  looping. Message assembly is append-only (prompt-cache friendly).
+- **Workspace trust model** (6.3, WIP): new `config::trust` — fail-closed
+  trust gating for workspace settings (untrusted directories don't get to
+  enable MCP servers or relax permissions).
 - **sessions.db corruption self-recovery** (6.4, benchmarked against Codex 0.161 SQLite
   corruption detection #49701 / gemini-cli atomic state persistence #29499):
   opening the session store now runs `PRAGMA integrity_check`; a corrupt database

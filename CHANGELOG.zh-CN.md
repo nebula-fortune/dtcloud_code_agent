@@ -4,8 +4,23 @@
 
 ## [未发布]
 
-### 智能体韧性：sessions.db 损坏自恢复 + 副作用 fail-fast（对标 Batch 6.4/6.5）
+### 对标 Batch 6：韧性、截断续写、MCP OAuth 与工作区信任（6.1–6.5）
 
+- **MCP OAuth 基础**（6.1，WIP——CLI 接线待完成）：core `mcp_auth` 凭据存储
+  （`~/.dtcloud-code/mcp-credentials.json`，原子写，unix 0600，含余量的过期
+  判断）+ `HttpTransport` OAuth bearer 支持（401 恰好一次刷新重试，wiremock
+  覆盖）。`McpTokenSource` 接线落地前，远程 MCP server 暂按匿名/静态头工作
+  （`token_source: None`）。
+- **输出截断检测 + corrective nudge**（6.2，对标 Pi #10799 print 截断检测 /
+  OpenHands #17864 corrective nudge——无同行做全自动续答）：新增
+  `Chunk::OutputTruncated` 信号，双 provider 归一化（OpenAI
+  `finish_reason=length`、Anthropic `stop_reason=max_tokens`，流式与收集式
+  `complete()` 都覆盖）；agent 循环保留部分文本、注入非持久化的
+  `[SYSTEM: ...]` user 角色 nudge（「从截断处继续，不要重复已输出内容」），
+  有界重试最多 2 次——第 3 次截断改为在尾部追加可见注记，不再循环。续跑
+  消息只追加不重排（prompt cache 友好）。
+- **工作区信任模型**（6.3，WIP）：新增 `config::trust`——不受信目录的
+  fail-closed 门控（不可信目录无权启用 MCP server 或放宽权限）。
 - **sessions.db 损坏自恢复**（6.4，对标 Codex 0.161 SQLite 损坏检测 #49701 /
   gemini-cli 状态原子持久化 #29499）：打开会话库时先跑 `PRAGMA integrity_check`；
   检出损坏时把库文件连同 `-wal`/`-shm` 一并改名为
