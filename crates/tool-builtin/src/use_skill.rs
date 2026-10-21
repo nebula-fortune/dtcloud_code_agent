@@ -36,6 +36,15 @@ impl Tool for UseSkill {
         true
     }
 
+    // Batch 7.4 并行 opt-in：execute 纯读（SkillRegistry 扫描 skills 目录 +
+    // 模板渲染），不写文件、不动会话；skill-acl 尾注由 dispatch finalize 侧
+    // 按调用原序提取并写 active_skill_acl，写点串行，同批多个 use_skill
+    // 不会交错覆盖。若 skill 执行未来引入 hooks/脚本等副作用，必须撤回本
+    // opt-in（计划 §7.4）。
+    fn parallel_safe(&self) -> bool {
+        true
+    }
+
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
         let args: Args = serde_json::from_value(args).map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
@@ -224,5 +233,14 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("invalid args"));
+    }
+
+    /// Batch 7.4：并行分类钉死在工具本体——execute 纯读（扫描 skills 目录 +
+    /// 模板渲染），ACL 尾注写点在 dispatch finalize（按原序串行）。防止未来
+    /// 误撤回 opt-in 或误加副作用时无测试拦截（计划 §7.4 撤回条件）。
+    #[test]
+    fn use_skill_is_read_only_and_parallel_safe() {
+        assert!(UseSkill.read_only());
+        assert!(UseSkill.parallel_safe());
     }
 }

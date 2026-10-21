@@ -28,8 +28,8 @@ pub trait Tool: Send + Sync {
     /// Whether this tool may execute concurrently with other parallel-safe
     /// tools in the same batch. Opt-in (default `false`): independent of
     /// `read_only`, which describes the *permission* axis — interactive
-    /// (`ask_user`), stateful (`browser_tool`, `use_skill`) and spawn-style
-    /// (`subagent`) tools can be `read_only` yet must stay sequential.
+    /// (`ask_user`), stateful (`browser_tool`) and spawn-style (`subagent`)
+    /// tools can be `read_only` yet must stay sequential.
     fn parallel_safe(&self) -> bool {
         false
     }

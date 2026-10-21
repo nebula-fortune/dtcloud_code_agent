@@ -530,6 +530,16 @@ impl Agent {
                                 // 阈值判断使用；每轮 prompt_tokens 已等于当前完整上下文
                                 // 大小，用累计值会重复计数导致过早触发 compaction。
                                 self.last_prompt_tokens = prompt_tokens;
+                                // Batch 7.5 校准采样：此刻 session 恰为本轮输入消息
+                                // 序列，估算 vs 真实值的滚动 ratio 用于摘要预算与
+                                // keep 窗口预算缩放（compaction.rs）。
+                                crate::compaction::record_usage_sample(
+                                    &self.config.session_id,
+                                    crate::compaction::estimate_context_tokens(
+                                        self.session.messages(),
+                                    ),
+                                    prompt_tokens,
+                                );
                                 self.total_completion_tokens = self.total_completion_tokens.saturating_add(completion_tokens);
                                 self.total_cached_tokens = self.total_cached_tokens.saturating_add(cached_tokens);
                                 if let Some(log) = &self.quota_log {
@@ -571,12 +581,20 @@ impl Agent {
         };
         // 用最近一轮的 prompt token 数判断（等于当前完整上下文大小），
         // 而非终生累计的 total_prompt_tokens——后者跨轮累加会远超真实上下文，
-        // 导致 compaction 过早触发。
-        if !compaction_cfg.should_compact(self.last_prompt_tokens) {
+        // 导致 compaction 过早触发。端点不回 Usage 时 last_prompt_tokens 恒 0
+        // （7.5 前永不触发），此时退回字符估算兜底，取两者较大值。
+        let char_estimate = if self.last_prompt_tokens == 0 {
+            crate::compaction::estimate_context_tokens(self.session.messages())
+        } else {
+            0
+        };
+        let effective_tokens = char_estimate.max(self.last_prompt_tokens);
+        if !compaction_cfg.should_compact(effective_tokens) {
             return Ok(false);
         }
         tracing::info!(
             prompt_tokens = self.last_prompt_tokens,
+            char_estimate = char_estimate,
             threshold = compaction_cfg.threshold(),
             "auto-compaction triggered",
         );
@@ -585,7 +603,7 @@ impl Agent {
             &*self.provider,
             &compaction_cfg,
             Some(&self.config.session_id),
-            Some(self.last_prompt_tokens),
+            Some(effective_tokens),
             &self.cancel,
         )
         .await?;
@@ -838,5 +856,200 @@ impl Agent {
                 format!("[Managed output storage unavailable: {join_err}]")
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod compaction_calibration_tests {
+    use super::*;
+    use crate::message::Role;
+    use crate::provider::{Chunk, Provider, Request};
+    use crate::session::Session;
+    use crate::tool::Registry;
+
+    /// 按调用次序吐预设 chunk 的静态 provider（无 Usage = 端点不回统计）。
+    struct StaticChunksProvider {
+        chunks: Vec<Chunk>,
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for StaticChunksProvider {
+        fn name(&self) -> &str {
+            "static-chunks"
+        }
+        fn model(&self) -> &str {
+            "static-model"
+        }
+        async fn stream(
+            &self,
+            _request: Request,
+            _cancel: tokio_util::sync::CancellationToken,
+        ) -> crate::error::Result<tokio::sync::mpsc::Receiver<crate::error::Result<Chunk>>>
+        {
+            let (tx, rx) = tokio::sync::mpsc::channel(16);
+            for chunk in &self.chunks {
+                let chunk = chunk.clone();
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let _ = tx.send(Ok(chunk)).await;
+                });
+            }
+            Ok(rx)
+        }
+    }
+
+    fn user_msg(content: &str) -> crate::message::Message {
+        crate::message::Message {
+            role: Role::User,
+            content: content.to_string(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            is_error: None,
+            attachments: Vec::new(),
+        }
+    }
+
+    fn assistant_msg(chars: usize) -> crate::message::Message {
+        crate::message::Message {
+            role: Role::Assistant,
+            content: "a".repeat(chars),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            is_error: None,
+            attachments: Vec::new(),
+        }
+    }
+
+    fn compact_agent(session: Session, sid: &str, window: u32, chunks: Vec<Chunk>) -> Agent {
+        let config = super::super::types::AgentConfig {
+            max_steps: 0,
+            system_prompt: String::new(),
+            session_id: sid.to_string(),
+            max_subagent_depth: 0,
+            context_window: window,
+            auto_mode: false,
+            cache_warming: false,
+            quota: Default::default(),
+            guardian: Default::default(),
+            verify: Default::default(),
+        };
+        let mut agent = Agent::new(
+            std::sync::Arc::new(StaticChunksProvider { chunks }),
+            std::sync::Arc::new(Registry::new()),
+            config,
+        );
+        agent.session = session;
+        let version = agent.tool_registry.version();
+        agent
+            .captured_registry_version
+            .store(version.0, std::sync::atomic::Ordering::Relaxed);
+        agent
+    }
+
+    #[tokio::test]
+    async fn estimate_fallback_triggers_when_provider_reports_no_usage() {
+        crate::compaction::clear_calibration();
+        let mut msgs = vec![user_msg("u")];
+        for _ in 0..11 {
+            msgs.push(assistant_msg(300));
+        }
+        // 本地估算 = (1 + 11×300) / 4 = 825 ≥ threshold(800)：端点不回 Usage
+        // 时必须由估算兜底触发（7.5 前此场景永不触发）。
+        let mut agent = compact_agent(
+            Session::from_messages(msgs),
+            "t-est-fallback",
+            1000,
+            Vec::new(),
+        );
+        let before = agent.session.messages().len();
+        let compacted = agent
+            .maybe_compact()
+            .await
+            .expect("estimate fallback compaction");
+        assert!(compacted, "estimate fallback must trigger compaction");
+        assert!(
+            agent.session.messages().len() < before,
+            "session must be compacted"
+        );
+    }
+
+    #[tokio::test]
+    async fn real_usage_drives_trigger_and_resets_counter() {
+        crate::compaction::clear_calibration();
+        let mut msgs = vec![user_msg("u")];
+        for _ in 0..3 {
+            msgs.push(assistant_msg(10));
+        }
+        // 小 session（估算 ≈ 22 token，远低于 800）：只有真实 usage 能触发。
+        let mut agent = compact_agent(
+            Session::from_messages(msgs),
+            "t-usage-drive",
+            1000,
+            Vec::new(),
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        let _ = tx
+            .send(Ok(Chunk::Usage {
+                prompt_tokens: 800,
+                completion_tokens: 0,
+                cached_tokens: 0,
+            }))
+            .await;
+        let _ = tx.send(Ok(Chunk::TextDelta("ok".into()))).await;
+        drop(tx);
+        let _ = agent
+            .drain_stream(&mut rx)
+            .await
+            .expect("drain usage stream");
+        assert_eq!(
+            agent.last_prompt_tokens, 800,
+            "Usage arm must record the reported tokens"
+        );
+        let compacted = agent
+            .maybe_compact()
+            .await
+            .expect("usage-driven compaction");
+        assert!(compacted, "real usage 800 must reach the threshold");
+        assert_eq!(
+            agent.last_prompt_tokens, 0,
+            "counter must reset after compaction"
+        );
+    }
+
+    #[tokio::test]
+    async fn small_usage_records_sample_without_triggering() {
+        crate::compaction::clear_calibration();
+        let mut msgs = vec![user_msg("u")];
+        for _ in 0..3 {
+            msgs.push(assistant_msg(10));
+        }
+        let mut agent = compact_agent(
+            Session::from_messages(msgs),
+            "t-usage-small",
+            1000,
+            Vec::new(),
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        let _ = tx
+            .send(Ok(Chunk::Usage {
+                prompt_tokens: 50,
+                completion_tokens: 0,
+                cached_tokens: 0,
+            }))
+            .await;
+        drop(tx);
+        let _ = agent
+            .drain_stream(&mut rx)
+            .await
+            .expect("drain usage stream");
+        assert_eq!(
+            agent.last_prompt_tokens, 50,
+            "Usage arm must run even below the threshold (calibration sampling)"
+        );
+        let compacted = agent
+            .maybe_compact()
+            .await
+            .expect("no-threshold compaction");
+        assert!(!compacted, "50 tokens must not trigger compaction");
     }
 }
