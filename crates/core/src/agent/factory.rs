@@ -79,6 +79,7 @@ pub(crate) fn empty_state(
         truncation_retries: 0,
         // quota
         quota_log: None,
+        schema_log: None,
         quota_enforcer: None,
         // stale-rejection: captured when building the provider Request
         captured_registry_version: std::sync::atomic::AtomicU64::new(0),

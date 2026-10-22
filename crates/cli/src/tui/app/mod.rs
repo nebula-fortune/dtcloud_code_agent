@@ -64,4 +64,7 @@ pub(crate) struct TuiSetup {
     pub(crate) project_key: String,
     pub(crate) extra_dirs: Vec<std::path::PathBuf>,
     pub(crate) current_sandbox_mode: dtcloud_code_permission::SandboxMode,
+    /// Code Mode 句柄（TuiConfig 透传）：/mode 热切时回灌 gate 与宿主
+    /// 防线（切片 3c）。
+    pub(crate) codemode: Option<dtcloud_code_tool_codemode::CodeModeHandle>,
 }

@@ -432,6 +432,7 @@ impl TuiRuntime {
                 context_window: self.webui_context_window,
                 auto_mode: false,
                 quota_log: Arc::clone(&self.quota_log),
+                schema_log: crate::commands::schema_metrics_log(),
                 capability_candidates: Vec::new(),
                 capability_log: None,
                 mcp_disclosure: None,
@@ -448,6 +449,7 @@ impl TuiRuntime {
                 watch: Arc::new(tokio::sync::Mutex::new(None)),
                 provider: self.provider.clone(),
                 home_override: None,
+                codemode: self.codemode.clone(),
             }
         };
 

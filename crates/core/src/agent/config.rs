@@ -229,6 +229,15 @@ impl Agent {
         self.quota_log.as_ref()
     }
 
+    /// Attach the schema-metrics log (slice 3c telemetry, RFC §4.5).
+    pub fn with_schema_log(
+        mut self,
+        log: std::sync::Arc<crate::schema_metrics::SchemaMetricsLog>,
+    ) -> Self {
+        self.schema_log = Some(log);
+        self
+    }
+
     /// Get a reference to this agent's quota configuration. Mirrors
     /// [`Self::quota_log`] — a read-only diagnostic / test accessor so callers
     /// (e.g. the TUI's `/bg` and `/distill` spawn sites) can verify that a

@@ -101,9 +101,10 @@ pub(crate) fn build_tui_config(
             network_sandbox_override: Some(network_sandbox),
             subagent_capability: true,
             quota_log: Some(Arc::clone(&quota_log)),
+            schema_log: Some(crate::commands::schema_metrics_log()),
             git_workflow: true,
             mcp_disclosure,
-            codemode,
+            codemode: codemode.clone(),
             ..crate::commands::AgentAssembly::new(&config)
         },
     );
@@ -141,6 +142,7 @@ pub(crate) fn build_tui_config(
         quota_config,
         shared_terminal,
         app,
+        codemode,
         rx,
         pause,
         base_system_prompt,

@@ -25,6 +25,8 @@ pub struct ServeAgentFactory {
     /// tool reads and the agent writes hitting the same file.
     pub quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
     /// 能力漏斗候选能力卡（阶段 20）。
+    /// Schema metrics log (slice 3c, RFC 4.5).
+    pub schema_log: Arc<dtcloud_code_core::schema_metrics::SchemaMetricsLog>,
     pub capability_candidates: Vec<(String, dtcloud_code_core::capabilities::ModelCapabilities)>,
     /// 能力数据采集日志（阶段 20）。None = 不采集。
     pub capability_log: Option<Arc<dtcloud_code_core::capability_log::CapabilityLog>>,
@@ -59,6 +61,7 @@ impl AgentFactory for ServeAgentFactory {
                 // traffic never reached `~/.dtcloud-code/usage.jsonl` and
                 // `check_quota` returned zero entries.
                 quota_log: Some(Arc::clone(&self.quota_log)),
+                schema_log: Some(Arc::clone(&self.schema_log)),
                 routing: true,
                 // 阶段 20：注入能力漏斗候选 + 采集日志 + 能力路由配置
                 capability_candidates: self.capability_candidates.clone(),
@@ -90,6 +93,9 @@ pub struct AppState {
     /// 集成测试注入临时 home 以隔离真实用户数据。生产恒为 None（走
     /// `util::home_dir()` 的真实 home）。
     pub home_override: Option<std::path::PathBuf>,
+    /// Code Mode handle (slice 3c): /api/mode hot-switch rebroadcasts
+    /// gate + nested guard into it. Shared across sessions by design.
+    pub codemode: Option<dtcloud_code_tool_codemode::CodeModeHandle>,
 }
 
 /// 活跃的 watch 会话：取消句柄 + 命令 + 最近的执行记录（环形截断）。
@@ -427,6 +433,7 @@ pub async fn serve(
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
         quota_log: Arc::clone(&quota_log),
+        schema_log: super::schema_metrics_log(),
         capability_candidates: setup.capability_candidates.clone(),
         capability_log: setup.capability_log.clone(),
         mcp_disclosure: setup.mcp_disclosure.clone(),
@@ -442,6 +449,7 @@ pub async fn serve(
         watch: Arc::new(AsyncMutex::new(None)),
         provider,
         home_override: None,
+        codemode: setup.codemode.clone(),
     };
 
     // Build the HTTP app.
@@ -866,6 +874,15 @@ async fn post_mode_handler(
             }
             agent.set_sandbox(super::build_sandbox(&state.config, preset.sandbox));
             agent.set_network_sandbox(super::build_network_sandbox(&state.config, preset.sandbox));
+            // Batch 7.1 slice 3c: rebroadcast /mode hot-switch into codemode -
+            // gate and host-side guard (sandbox + approval_lock) stay same-source
+            // with the agent. Known limit: the codemode handle is shared across
+            // serve sessions (one bridge table); with concurrent per-session mode
+            // switches the last writer wins. Per-session isolation: 7.2.
+            if let Some(handle) = &state.codemode {
+                handle.set_gate(agent.permission_gate_arc());
+                handle.set_nested_guard(agent.nested_guard_context());
+            }
             state
                 .modes
                 .lock()
@@ -1813,6 +1830,7 @@ mod tests {
             context_window: 0,
             auto_mode: false,
             quota_log: Arc::clone(&quota_log),
+            schema_log: crate::commands::schema_metrics_log(),
             capability_candidates: Vec::new(),
             capability_log: None,
             mcp_disclosure: None,

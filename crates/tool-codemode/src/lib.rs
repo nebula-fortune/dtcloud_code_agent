@@ -29,10 +29,6 @@ const FINAL_TAIL_CHARS: usize = 16 * 1024;
 const DEFAULT_TIMEOUT_MS: u64 = 60_000;
 const MAX_TIMEOUT_MS: u64 = 600_000;
 
-/// 目录字符预算(约 3000 token,chars/4,对齐 pi codemode 的 inlineBudget):
-/// 白名单大时目录截断并诚实标注 PARTIAL——未列出的工具仍可按精确名调用。
-const CATALOG_BUDGET_CHARS: usize = 12_000;
-
 #[derive(Clone)]
 struct BridgedTool {
     name: String,
@@ -54,6 +50,15 @@ struct Inner {
     nested_guard:
         RwLock<Option<std::sync::Arc<dyn dtcloud_code_core::nested_guard::NestedCallGuard>>>,
     default_timeout_ms: u64,
+    /// 切片 3c：目录预算与 search 上限 config 化(默认 12000/20)。
+    catalog_budget_chars: usize,
+    search_limit: usize,
+    /// 嵌套调用并发准入(Semaphore,默认 2,对标 Pi worker admission)与
+    /// 单调用执行 deadline(毫秒,默认 30000;0 = 不限时)。
+    nested_permits: Arc<tokio::sync::Semaphore>,
+    nested_deadline_ms: u64,
+    /// 最近成功调用的工具名(容量 16,尾插去重)——searchTools usage 提权。
+    recent_success: Mutex<Vec<String>>,
 }
 
 /// `codemode` 工具本体。`Arc` 句柄供装配层注入 gate(工具注册进
@@ -132,40 +137,120 @@ impl CodeModeHandle {
         tools.len() - before
     }
 
-    /// 工具检索(searchTools 的 Rust 侧):名字/描述/server 名大小写不
-    /// 敏感子串匹配,前 20 条。目录被预算截断(PARTIAL)后,这是模型
-    /// 发现未列出工具的兜底通道(pi 的 searchTools 等价物)。
+    /// 工具检索(searchTools 的 Rust 侧):打分排序(精确同名 > 名字前缀 >
+    /// 名字分段命中 > 描述词命中 > server 命中),最近成功调用 usage
+    /// 提权;返回上限 config 化(默认 20)。目录被预算截断(PARTIAL)后,
+    /// 这是模型发现未列出工具的兜底通道(pi 的 searchTools 等价物)。
     pub fn search(&self, query: &str) -> String {
         search_on(&self.inner, query)
     }
+
+    /// 工具详情(describeTool 的 Rust 侧):按精确名返回完整 schema,
+    /// 未命中返回 "null"。
+    pub fn describe(&self, name: &str) -> String {
+        describe_on(&self.inner, name)
+    }
 }
 
-/// searchTools 的实现主体(句柄方法与 execute 中继共用)。
+/// searchTools 打分:分段为名字按下划线/连字符拆分的词段。
+/// 空 query 得基础分 1(全目录返回,usage 提权决定顺序)。
+fn score_tool(t: &BridgedTool, q: &str, segments: &[String]) -> i32 {
+    if q.is_empty() {
+        return 1;
+    }
+    let name_lc = t.name.to_ascii_lowercase();
+    if name_lc == q {
+        return 100;
+    }
+    if name_lc.starts_with(q) {
+        return 80;
+    }
+    if segments.iter().any(|s| s.starts_with(q)) {
+        return 60;
+    }
+    if segments.iter().any(|s| s.contains(q)) {
+        return 50;
+    }
+    if name_lc.contains(q) {
+        return 40;
+    }
+    // 描述词命中(BM25-lite 简化:多词 query 按命中比例给分)。
+    let desc_lc = t.description.to_ascii_lowercase();
+    let words: Vec<&str> = q.split_whitespace().collect();
+    let hits = words.iter().filter(|w| desc_lc.contains(**w)).count();
+    if hits > 0 {
+        return 20 + (10 * hits / words.len().max(1)) as i32;
+    }
+    if t.server
+        .as_deref()
+        .is_some_and(|s| s.to_ascii_lowercase().contains(q))
+    {
+        return 10;
+    }
+    0
+}
+
+/// searchTools 的实现主体(句柄方法与 execute 中继共用)。同分按桥接
+/// 序稳定排序;结果带 score 便于模型/测试理解排序依据。
 fn search_on(inner: &Inner, query: &str) -> String {
-    let q = query.to_ascii_lowercase();
+    let q = query.trim().to_ascii_lowercase();
     let tools = match inner.tools.read() {
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
     };
-    let results: Vec<serde_json::Value> = tools
+    let recent = match inner.recent_success.lock() {
+        Ok(g) => g.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    };
+    let mut scored: Vec<(i32, usize, &BridgedTool)> = tools
         .iter()
-        .filter(|t| {
-            q.is_empty()
-                || t.name.to_ascii_lowercase().contains(&q)
-                || t.description.to_ascii_lowercase().contains(&q)
-                || t.server
-                    .as_deref()
-                    .is_some_and(|s| s.to_ascii_lowercase().contains(&q))
+        .enumerate()
+        .filter_map(|(i, t)| {
+            let segments: Vec<String> = t
+                .name
+                .split(['_', '-'])
+                .map(|s| s.to_ascii_lowercase())
+                .collect();
+            let mut s = score_tool(t, &q, &segments);
+            if recent.iter().any(|n| n == &t.name) {
+                s += 10;
+            }
+            (s > 0).then_some((s, i, t))
         })
-        .take(20)
-        .map(|t| {
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let limit = inner.search_limit.max(1);
+    let results: Vec<serde_json::Value> = scored
+        .into_iter()
+        .take(limit)
+        .map(|(s, _, t)| {
             serde_json::json!({
                 "name": t.name,
                 "description": t.description,
+                "score": s,
             })
         })
         .collect();
     serde_json::to_string(&results).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// describeTool 的实现主体:按精确名返回完整 schema(含原始工具的
+/// 参数 schema 与来源 server);未命中返回 "null"。
+fn describe_on(inner: &Inner, name: &str) -> String {
+    let tools = match inner.tools.read() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    match tools.iter().find(|t| t.name == name) {
+        Some(t) => serde_json::to_string(&serde_json::json!({
+            "name": t.name,
+            "description": t.description,
+            "schema": t.tool.schema(),
+            "server": t.server,
+        }))
+        .unwrap_or_else(|_| "null".to_string()),
+        None => "null".to_string(),
+    }
 }
 
 impl CodeModeTool {
@@ -201,6 +286,13 @@ impl CodeModeTool {
             gate: RwLock::new(None),
             nested_guard: RwLock::new(None),
             default_timeout_ms: DEFAULT_TIMEOUT_MS,
+            catalog_budget_chars: config.catalog_budget_chars,
+            search_limit: config.search_limit,
+            nested_permits: Arc::new(tokio::sync::Semaphore::new(
+                config.nested_concurrency.max(1),
+            )),
+            nested_deadline_ms: config.nested_deadline_ms,
+            recent_success: Mutex::new(Vec::new()),
         });
         let handle = CodeModeHandle {
             inner: Arc::clone(&inner),
@@ -249,6 +341,13 @@ impl CodeModeTool {
         };
         let gate = inner.gate.read().ok().and_then(|g| g.clone());
         let nested_guard = inner.nested_guard.read().ok().and_then(|g| g.clone());
+        // 切片 3c:并发准入。许可跨 precheck/gate/execute 全程持有——
+        // 等待交互审批的调用也占坑,避免超卖执行面(Pi worker admission
+        // 语义);上限 config 化,缺省 2。
+        let _permit = Arc::clone(&inner.nested_permits)
+            .acquire_owned()
+            .await
+            .map_err(|_| "codemode: nested call admission closed".to_string())?;
         // Batch 7.1 切片 3a:宿主侧防线(file/network sandbox)先于 gate;
         // 审批串行化槽在 gate.check 期间持有(交互审批不并发弹窗),与
         // dispatch 的 approval_lock 语义同源。guard 缺省=测试/无宿主装配,
@@ -263,14 +362,40 @@ impl CodeModeTool {
                     return Err(format!("permission denied: {e}"));
                 }
             }
-            return tool.execute(args).await.map_err(|e| e.to_string());
-        }
-        if let Some(gate) = gate {
+        } else if let Some(gate) = gate {
             if let Err(e) = gate.check(&tool_name, read_only, &args).await {
                 return Err(format!("permission denied: {e}"));
             }
         }
-        tool.execute(args).await.map_err(|e| e.to_string())
+        // 切片 3c:单调用执行 deadline(config 化,缺省 30s;0 = 不限时)。
+        // 只约束 execute——审批等待时长由用户控制,不计入。
+        let outcome = if inner.nested_deadline_ms > 0 {
+            match tokio::time::timeout(
+                Duration::from_millis(inner.nested_deadline_ms),
+                tool.execute(args),
+            )
+            .await
+            {
+                Ok(r) => r,
+                Err(_) => {
+                    return Err(format!(
+                        "codemode: nested call '{tool_name}' exceeded deadline ({}ms)",
+                        inner.nested_deadline_ms
+                    ));
+                }
+            }
+        } else {
+            tool.execute(args).await
+        };
+        let out = outcome.map_err(|e| e.to_string())?;
+        // usage 提权账本:成功调用尾插去重(容量 16)。
+        if let Ok(mut recent) = inner.recent_success.lock() {
+            recent.retain(|n| n != &tool_name);
+            recent.push(tool_name.clone());
+            let excess = recent.len().saturating_sub(16);
+            recent.drain(0..excess);
+        }
+        Ok(out)
     }
 }
 
@@ -298,8 +423,9 @@ impl Tool for CodeModeTool {
     fn schema(&self) -> serde_json::Value {
         // 桥接工具签名动态渲染进 schema 描述(pi 的 inline catalog 思路):
         // 名字 + 一行描述 + 参数 schema,模型据此写调用代码。目录受
-        // CATALOG_BUDGET_CHARS 预算约束,超出截断并标注 PARTIAL N of M
-        // (OpenCode 的诚实标注语义)——未列出的工具仍可按精确名调用。
+        // catalog_budget_chars(config 化,默认 12000)约束,超出截断并标注
+        // PARTIAL N of M(OpenCode 的诚实标注语义)——未列出的工具仍可按
+        // 精确名调用/经 searchTools 发现。
         let snapshot = match self.inner.tools.read() {
             Ok(g) => g.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
@@ -321,7 +447,7 @@ impl Tool for CodeModeTool {
                 mcp_section_open = true;
             }
             // 至少列一个(空目录对模型毫无指导意义),此后按预算截断。
-            if listed > 0 && catalog.len() + entry.len() > CATALOG_BUDGET_CHARS {
+            if listed > 0 && catalog.len() + entry.len() > self.inner.catalog_budget_chars {
                 break;
             }
             catalog.push_str(&entry);
@@ -329,8 +455,9 @@ impl Tool for CodeModeTool {
         }
         if listed < snapshot.len() {
             catalog.push_str(&format!(
-                "\n[PARTIAL catalog: {listed} of {} shown (budget {CATALOG_BUDGET_CHARS} chars). Unlisted tools are still callable by exact name.]",
-                snapshot.len()
+                "\n[PARTIAL catalog: {listed} of {} shown (budget {} chars). Unlisted tools are still callable by exact name.]",
+                snapshot.len(),
+                self.inner.catalog_budget_chars
             ));
         }
         serde_json::json!({
@@ -390,6 +517,7 @@ impl Tool for CodeModeTool {
                         Self::run_nested(inner, &name, &args_json).await
                     }
                     engine::ToolRequest::Search { query } => Ok(search_on(&inner_handle, &query)),
+                    engine::ToolRequest::Describe { name } => Ok(describe_on(&inner_handle, &name)),
                 };
                 if rsp_tx.send(resp).is_err() {
                     tracing::warn!("codemode: JS side exited before response delivered");
@@ -501,6 +629,7 @@ mod tests {
             enabled: true,
             include_mcp: false,
             tools: names.iter().map(|s| s.to_string()).collect(),
+            ..CodemodeConfig::default()
         }
     }
 
@@ -768,6 +897,7 @@ mod tests {
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
+            ..CodemodeConfig::default()
         };
         let (tool, _handle) = CodeModeTool::build(&registry, &config).unwrap();
         let schema = tool.schema();
@@ -932,6 +1062,87 @@ mod tests {
         assert!(
             out.contains("payload-write_file"),
             "write result reaches script: {out}"
+        );
+    }
+
+    /// 切片 3c：describeTool 按精确名返回完整 schema；未命中 null。
+    #[tokio::test]
+    async fn describe_tool_returns_schema_or_null() {
+        let registry = registry_with(&["read_file"]);
+        let (tool, handle) = CodeModeTool::build(&registry, &test_config(&["read_file"])).unwrap();
+        let hit = handle.describe("read_file");
+        let parsed: serde_json::Value = serde_json::from_str(&hit).unwrap();
+        assert_eq!(parsed["name"], "read_file");
+        assert!(parsed["schema"].is_object(), "full schema present: {hit}");
+        assert_eq!(handle.describe("nope"), "null");
+        let _ = &tool;
+    }
+
+    /// 切片 3c：单嵌套调用 deadline——超时以 JS 异常送达脚本。
+    #[tokio::test]
+    async fn nested_call_deadline_trips() {
+        struct SlowTool;
+        #[async_trait::async_trait]
+        impl Tool for SlowTool {
+            fn name(&self) -> &str {
+                "slow"
+            }
+            fn description(&self) -> &str {
+                "sleeps"
+            }
+            fn schema(&self) -> serde_json::Value {
+                serde_json::json!({"type": "object"})
+            }
+            fn read_only(&self) -> bool {
+                true
+            }
+            async fn execute(&self, _args: serde_json::Value) -> Result<String> {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                Ok("done".to_string())
+            }
+        }
+        let mut registry = Registry::new();
+        registry.register(Arc::new(SlowTool));
+        let mut cfg = test_config(&["slow"]);
+        cfg.nested_deadline_ms = 50;
+        let (tool, _handle) = CodeModeTool::build(&registry, &cfg).unwrap();
+
+        let err = tool
+            .execute(serde_json::json!({
+                "code": "try { await tools.slow({}); } catch (e) { return 'timeout:' + e.message; } return 'no timeout';"
+            }))
+            .await
+            .unwrap();
+        assert!(
+            err.contains("timeout:") && err.contains("exceeded deadline"),
+            "deadline error reaches script: {err}"
+        );
+    }
+
+    /// 切片 3c：usage 提权——成功调用过的工具在同分候选中排前。
+    #[tokio::test]
+    async fn search_usage_boost_ranks_recent_success_first() {
+        // fs_a / fs_b 同前缀同名段同描述形态：query "fs" 同分 80，
+        // 桥接序 fs_a 在前。成功调用 fs_b 后 usage 提权应反超。
+        let registry = registry_with(&["fs_a", "fs_b"]);
+        let (tool, handle) =
+            CodeModeTool::build(&registry, &test_config(&["fs_a", "fs_b"])).unwrap();
+        let before = handle.search("fs");
+        assert!(before.contains("fs_a") && before.contains("fs_b"));
+        assert!(
+            before.find("fs_a").unwrap() < before.find("fs_b").unwrap(),
+            "bridge order wins before usage: {before}"
+        );
+        // 成功调用 fs_b → recent_success 提权。
+        tool.execute(serde_json::json!({
+            "code": "await tools.fs_b({}); return 'ok';"
+        }))
+        .await
+        .unwrap();
+        let after = handle.search("fs");
+        assert!(
+            after.find("fs_b").unwrap() < after.find("fs_a").unwrap(),
+            "usage boost flips order: {after}"
         );
     }
 }

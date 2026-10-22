@@ -53,6 +53,9 @@ mod tests {
         let registry = Arc::new(registry);
         let config = Arc::new(dtcloud_code_config::Config::default());
         let quota_log = Arc::new(UsageLog::open(std::path::PathBuf::from("/dev/null")));
+        let schema_log = Arc::new(dtcloud_code_core::schema_metrics::SchemaMetricsLog::open(
+            std::path::PathBuf::from("/dev/null"),
+        ));
         let factory = Arc::new(ServeAgentFactory {
             provider: provider.clone(),
             registry: registry.clone(),
@@ -64,6 +67,7 @@ mod tests {
             context_window: 0,
             auto_mode: false,
             quota_log,
+            schema_log,
             capability_candidates: Vec::new(),
             capability_log: None,
             mcp_disclosure: None,
@@ -78,6 +82,7 @@ mod tests {
             watch: Arc::new(tokio::sync::Mutex::new(None)),
             provider,
             home_override: None,
+            codemode: None,
         }
     }
 

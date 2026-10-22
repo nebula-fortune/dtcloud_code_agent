@@ -17,11 +17,12 @@ use std::time::{Duration, Instant};
 /// 单个嵌套工具调用的结果(Ok = 工具输出,Err = 错误消息)。
 pub(crate) type ToolResponse = Result<String, String>;
 
-/// JS 侧发起的请求:工具调用(name + 参数 JSON 文本,解析在 async 侧)
-/// 或工具检索(searchTools——目录被预算截断后的发现兜底)。
+/// JS 侧发起的请求:工具调用(name + 参数 JSON 文本,解析在 async 侧)、
+/// 工具检索(searchTools)或工具详情(describeTool——完整 schema)。
 pub(crate) enum ToolRequest {
     Call { name: String, args_json: String },
     Search { query: String },
+    Describe { name: String },
 }
 
 /// 单个工具结果上限(1 MiB,头截断 + 标记)。嵌套输出只进沙箱不进模型
@@ -60,6 +61,10 @@ pub(crate) fn run_js(
                 let request = if op == "search" {
                     ToolRequest::Search {
                         query: name_or_query,
+                    }
+                } else if op == "describe" {
+                    ToolRequest::Describe {
+                        name: name_or_query,
                     }
                 } else {
                     ToolRequest::Call {
@@ -116,6 +121,9 @@ globalThis.tools = new Proxy({}, {
 });
 globalThis.searchTools = function (q) {
   return JSON.parse(__invoke("search", q === undefined ? "" : String(q), ""));
+};
+globalThis.describeTool = function (n) {
+  return JSON.parse(__invoke("describe", n === undefined ? "" : String(n), ""));
 };
 globalThis.console = { log: function () {
   __dt_log(Array.prototype.map.call(arguments, String).join(" "));
@@ -193,6 +201,9 @@ mod tests {
                     ToolRequest::Call { name, args_json } => Ok(format!("{name}:{args_json}")),
                     ToolRequest::Search { query } => {
                         Ok(format!(r#"[{{"name":"{query}-hit","description":"d"}}]"#))
+                    }
+                    ToolRequest::Describe { name } => {
+                        Ok(format!(r#"{{"name":"{name}","schema":{{}}}}"#))
                     }
                 };
                 let _ = rsp_tx.send(resp);
