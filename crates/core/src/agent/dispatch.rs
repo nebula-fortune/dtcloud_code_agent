@@ -1053,3 +1053,237 @@ mod compaction_calibration_tests {
         assert!(!compacted, "50 tokens must not trigger compaction");
     }
 }
+
+#[cfg(test)]
+mod tools_snapshot_order_tests {
+    use super::*;
+    use crate::mcp_disclosure::{McpDisclosure, McpToolEntry};
+    use crate::provider::MockProvider;
+    use crate::tool::{Registry, Tool};
+
+    struct TagTool {
+        name: &'static str,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for TagTool {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn description(&self) -> &str {
+            "tag tool for snapshot ordering"
+        }
+        fn schema(&self) -> serde_json::Value {
+            serde_json::json!({"type": "object"})
+        }
+        fn read_only(&self) -> bool {
+            true
+        }
+        fn parallel_safe(&self) -> bool {
+            true
+        }
+        async fn execute(&self, _args: serde_json::Value) -> crate::error::Result<String> {
+            Ok(self.name.to_string())
+        }
+    }
+
+    fn agent_with_disclosure() -> (Agent, std::sync::Arc<McpDisclosure>) {
+        let entries: Vec<McpToolEntry> = ["a", "b", "c"]
+            .iter()
+            .map(|n| {
+                McpToolEntry::new(
+                    "srv",
+                    std::sync::Arc::new(TagTool { name: n }) as std::sync::Arc<dyn Tool>,
+                )
+            })
+            .collect();
+        let disclosure = McpDisclosure::new(entries);
+        let config = super::super::types::AgentConfig {
+            max_steps: 0,
+            system_prompt: String::new(),
+            session_id: "t-snapshot".to_string(),
+            max_subagent_depth: 0,
+            context_window: 0,
+            auto_mode: false,
+            cache_warming: false,
+            quota: Default::default(),
+            guardian: Default::default(),
+            verify: Default::default(),
+        };
+        let agent = Agent::new(
+            std::sync::Arc::new(MockProvider::new("mock", "mock-model")),
+            std::sync::Arc::new(Registry::new()),
+            config,
+        )
+        .with_mcp_disclosure(std::sync::Arc::clone(&disclosure));
+        (agent, disclosure)
+    }
+
+    fn mcp_names(agent: &Agent) -> Vec<String> {
+        agent
+            .tools_snapshot()
+            .iter()
+            .map(|s| s.name.clone())
+            .collect()
+    }
+
+    fn position_of(names: &[String], tool: &str) -> usize {
+        names
+            .iter()
+            .position(|n| n == tool)
+            .unwrap_or_else(|| panic!("schema for {tool} not found in {names:?}"))
+    }
+
+    /// Batch 7.3 cache 合同：MCP enable 只增不重排——快照里的启用 schema
+    /// 必须保持目录插入序，且多次 enable 的结果互为前缀（prompt cache
+    /// 前缀稳定性在 tools 层的等价物）。
+    #[test]
+    fn tools_snapshot_is_append_only_across_enables() {
+        let (mut agent, disclosure) = agent_with_disclosure();
+
+        disclosure.enable(&["a".to_string()]);
+        let snap1 = mcp_names(&agent);
+        assert_eq!(
+            position_of(&snap1, "a"),
+            snap1.len() - 1,
+            "a is the only enabled tool"
+        );
+
+        disclosure.enable(&["b".to_string()]);
+        let snap2 = mcp_names(&agent);
+        assert_eq!(
+            position_of(&snap2, "a"),
+            position_of(&snap1, "a"),
+            "existing prefix unchanged"
+        );
+        assert_eq!(
+            snap2.len(),
+            snap1.len() + 1,
+            "enable must append exactly one schema"
+        );
+
+        disclosure.enable(&["c".to_string()]);
+        let snap3 = mcp_names(&agent);
+        assert_eq!(position_of(&snap3, "a"), position_of(&snap2, "a"));
+        assert_eq!(position_of(&snap3, "b"), position_of(&snap2, "b"));
+        assert_eq!(snap3.len(), snap2.len() + 1);
+        // 目录插入序：a 在 b 前、b 在 c 前（本轮 enable 顺序恰好也是 a→b→c）。
+        assert!(position_of(&snap3, "a") < position_of(&snap3, "b"));
+        assert!(position_of(&snap3, "b") < position_of(&snap3, "c"));
+        let _ = &mut agent;
+    }
+
+    /// 快照稳定性：重复调用（cache-warming 与真实请求各一次）必须逐字节
+    /// 相同——预热请求与真实请求不同前缀会白白付 1.25× 写入溢价。
+    #[test]
+    fn tools_snapshot_is_byte_stable_across_calls() {
+        let (agent, disclosure) = agent_with_disclosure();
+        disclosure.enable(&["b".to_string(), "a".to_string()]);
+        let s1 = agent.tools_snapshot();
+        let s2 = agent.tools_snapshot();
+        let dump = |schemas: &[crate::provider::ToolSchema]| -> Vec<String> {
+            schemas
+                .iter()
+                .map(|s| serde_json::to_string(s).expect("serialize schema"))
+                .collect()
+        };
+        assert_eq!(
+            dump(&s1),
+            dump(&s2),
+            "snapshot must be byte-identical across calls"
+        );
+    }
+}
+
+#[cfg(test)]
+mod truncation_tail_window_tests {
+    use crate::message::{Message, Role};
+    use crate::truncate::post_process_tool_results_with_artifacts;
+
+    fn tool_msg(chars: usize, call_id: &str) -> Message {
+        Message {
+            role: Role::Tool,
+            content: "x".repeat(chars),
+            tool_calls: Vec::new(),
+            tool_call_id: Some(call_id.to_string()),
+            is_error: Some(false),
+            attachments: Vec::new(),
+        }
+    }
+
+    fn user_msg_ish(content: &str) -> Message {
+        Message {
+            role: Role::User,
+            content: content.into(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            is_error: None,
+            attachments: Vec::new(),
+        }
+    }
+
+    fn dump(messages: &[Message]) -> String {
+        messages
+            .iter()
+            .map(serde_json::to_string)
+            .collect::<Result<Vec<_>, _>>()
+            .expect("serialize")
+            .join("\n")
+    }
+
+    /// Batch 7.3 cache 合同：截断后处理只允许改写本轮尾部窗口
+    /// （trailing tool_count 条 Tool 消息），此前的前缀必须逐字节不变——
+    /// 这是 prompt cache 前缀稳定性在历史层的硬约束。
+    #[test]
+    fn post_process_only_mutates_the_tail_window() {
+        let head = vec![
+            Message {
+                role: Role::System,
+                content: "sys".into(),
+                tool_calls: Vec::new(),
+                tool_call_id: None,
+                is_error: None,
+                attachments: Vec::new(),
+            },
+            user_msg_ish("hello"),
+            Message {
+                role: Role::Assistant,
+                content: "working".into(),
+                tool_calls: Vec::new(),
+                tool_call_id: None,
+                is_error: None,
+                attachments: Vec::new(),
+            },
+            tool_msg(40, "old-call"),
+            user_msg_ish("go on"),
+        ];
+        let tail = vec![tool_msg(9_000, "t1"), tool_msg(9_000, "t2")];
+        let mut messages: Vec<Message> = head.iter().chain(tail.iter()).cloned().collect();
+
+        let before_prefix = dump(&messages[..5]);
+        let before_tail = dump(&messages[5..]);
+
+        post_process_tool_results_with_artifacts(
+            &mut messages,
+            2,
+            "bash",
+            64_000,
+            Some(vec![
+                ("t1".into(), "bash".into()),
+                ("t2".into(), "bash".into()),
+            ]),
+            None,
+        );
+
+        assert_eq!(
+            dump(&messages[..5]),
+            before_prefix,
+            "prefix outside the current turn must stay byte-identical"
+        );
+        assert_ne!(
+            dump(&messages[5..]),
+            before_tail,
+            "over-budget tail results must be shrunk"
+        );
+    }
+}

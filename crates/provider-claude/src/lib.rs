@@ -863,4 +863,67 @@ rule two"
             "message content stays a plain string"
         );
     }
+
+    /// Batch 7.3 cache contract: assembling the same session twice must
+    /// produce a byte-identical messages prefix; effort switch must not
+    /// reorder it (top-level thinking parameter only).
+    #[test]
+    fn build_body_messages_prefix_is_stable_across_assembly() {
+        let p = test_provider();
+        let messages = vec![
+            Message::system("sys"),
+            Message::user("hi"),
+            Message::assistant("working"),
+            Message::tool_result("c1", "out", false),
+        ];
+        let mk = |effort: Option<dtcloud_code_core::provider::ReasoningEffort>| Request {
+            messages: std::sync::Arc::new(messages.clone()),
+            tools: std::sync::Arc::new(vec![]),
+            model: None,
+            reasoning_effort: effort,
+            max_tokens: None,
+        };
+        let body1 = p.build_body(&mk(None));
+        let body2 = p.build_body(&mk(None));
+        assert_eq!(
+            body1["messages"], body2["messages"],
+            "same session must serialize identically across assemblies"
+        );
+        let body3 = p.build_body(&mk(Some(
+            dtcloud_code_core::provider::ReasoningEffort::High,
+        )));
+        assert_eq!(
+            body3["messages"], body1["messages"],
+            "effort switch must not reorder the messages prefix"
+        );
+    }
+
+    /// Batch 7.3 cache contract: history never carries a thinking payload.
+    /// The top-level thinking parameter (effort) is allowed; the messages
+    /// array is not.
+    #[test]
+    fn build_body_history_never_carries_thinking_payload() {
+        let p = test_provider();
+        let body = p.build_body(&Request {
+            messages: std::sync::Arc::new(vec![
+                Message::system("sys"),
+                Message::assistant("done"),
+                Message::user("go"),
+            ]),
+            tools: std::sync::Arc::new(vec![]),
+            model: None,
+            reasoning_effort: Some(dtcloud_code_core::provider::ReasoningEffort::High),
+            max_tokens: None,
+        });
+        for msg in body["messages"].as_array().unwrap() {
+            assert!(
+                msg.get("thinking").is_none(),
+                "history must not carry thinking payload"
+            );
+        }
+        assert!(
+            body.get("thinking").is_some(),
+            "effort injects the top-level thinking param"
+        );
+    }
 }
