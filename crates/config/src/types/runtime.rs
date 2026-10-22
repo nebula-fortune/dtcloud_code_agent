@@ -23,8 +23,10 @@ pub struct CodemodeConfig {
     /// 是否注册 `codemode` 工具(默认 false)。
     #[serde(default)]
     pub enabled: bool,
-    /// 桥接进沙箱的工具白名单。只接受 registry 中 `read_only` 的工具,
-    /// 其余名字跳过并告警。默认只读四件套:读文件/列目录/文件名匹配/内容搜索。
+    /// 桥接进沙箱的工具白名单。**白名单即授权**（切片 3b）：显式配置写
+    /// 工具即允许其进入桥接表，脚本内每个嵌套调用仍逐个过 permission
+    /// gate；找不到的名字跳过并告警。默认只读四件套:读文件/列目录/文件名
+    /// 匹配/内容搜索。
     #[serde(default = "default_codemode_tools")]
     pub tools: Vec<String>,
     /// 是否把 MCP 按需披露目录的工具也挂进沙箱(默认 false)。挂入后
