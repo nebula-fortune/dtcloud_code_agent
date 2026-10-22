@@ -23,6 +23,7 @@ pub fn memory_injection_block() -> Option<String> {
     let mem = dtcloud_code_memory::Memory::load();
     dtcloud_code_memory::consolidate::injection_summary(&mem)
 }
+pub mod daemon;
 pub mod plugin;
 pub mod plugin_tools;
 mod prompts;
