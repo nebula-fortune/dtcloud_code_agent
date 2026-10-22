@@ -169,9 +169,11 @@ fn search_on(inner: &Inner, query: &str) -> String {
 }
 
 impl CodeModeTool {
-    /// 从 registry 按白名单挑选工具构建。只接受 `read_only` 的工具——
-    /// 切片 2 的安全边界:codemode 本体也因此标记为 read_only。找不到
-    /// 或非只读的名字跳过并告警;全部落空返回 `None`(装配层不注册)。
+    /// 从 registry 按白名单挑选工具构建。**白名单即授权**（RFC batch7
+    /// 切片 3b）：显式配置写工具即允许其进入桥接表——脚本内每个嵌套
+    /// 调用仍逐个过 permission gate（allow/ask/deny），本体 read_only()
+    /// 按桥接表动态聚合（含写工具即翻 false，顶层调用先按写轴裁决）。
+    /// 找不到的名字跳过并告警；全部落空返回 `None`(装配层不注册)。
     pub fn build(
         registry: &Registry,
         config: &CodemodeConfig,
@@ -179,16 +181,13 @@ impl CodeModeTool {
         let mut tools = Vec::new();
         for name in &config.tools {
             match registry.get(name) {
-                Some(tool) if tool.read_only() => tools.push(BridgedTool {
+                Some(tool) => tools.push(BridgedTool {
                     name: name.clone(),
                     server: None,
                     description: tool.description().to_string(),
                     tool: Arc::clone(tool),
-                    read_only: true,
+                    read_only: tool.read_only(),
                 }),
-                Some(_) => {
-                    tracing::warn!(tool = %name, "codemode whitelist skipped non-read-only tool");
-                }
                 None => {
                     tracing::warn!(tool = %name, "codemode whitelist name not found in registry");
                 }
@@ -286,9 +285,10 @@ impl Tool for CodeModeTool {
     }
 
     fn read_only(&self) -> bool {
-        // 动态聚合:builtin 白名单只收只读工具;include_mcp 挂入的 MCP
-        // 工具按各自 adapter 声明——出现非只读条目时本体联动翻 false
-        // (并行批处理与权限默认值随之收紧,嵌套调用仍逐个过闸)。
+        // 动态聚合:白名单即授权(切片 3b),builtin 桥接表按各工具自身
+        // read_only 声明聚合;include_mcp 挂入的 MCP 工具按各自 adapter
+        // 声明——出现非只读条目时本体联动翻 false(并行批处理与权限默认
+        // 值随之收紧,嵌套调用仍逐个过闸)。
         match self.inner.tools.read() {
             Ok(tools) => tools.iter().all(|t| t.read_only),
             Err(poisoned) => poisoned.into_inner().iter().all(|t| t.read_only),
@@ -451,6 +451,7 @@ mod tests {
     struct StubTool {
         name: String,
         payload: String,
+        read_only: bool,
     }
 
     #[async_trait::async_trait]
@@ -465,7 +466,7 @@ mod tests {
             serde_json::json!({"type": "object"})
         }
         fn read_only(&self) -> bool {
-            true
+            self.read_only
         }
         async fn execute(&self, _args: serde_json::Value) -> Result<String> {
             Ok(self.payload.clone())
@@ -473,11 +474,23 @@ mod tests {
     }
 
     fn registry_with(names: &[&str]) -> Registry {
+        registry_with_flags(
+            names
+                .iter()
+                .map(|n| (*n, true))
+                .collect::<Vec<_>>()
+                .as_slice(),
+        )
+    }
+
+    /// (名字, read_only) 二元组版：写工具准入测试用。
+    fn registry_with_flags(entries: &[(&str, bool)]) -> Registry {
         let mut registry = Registry::new();
-        for n in names {
+        for (n, ro) in entries {
             registry.register(Arc::new(StubTool {
                 name: (*n).to_string(),
                 payload: format!("payload-{n}"),
+                read_only: *ro,
             }));
         }
         registry
@@ -868,6 +881,57 @@ mod tests {
         assert!(
             taken.load(Ordering::SeqCst),
             "approval serialization slot must be taken"
+        );
+    }
+
+    /// Batch 7.1 切片 3b：白名单即授权——写工具显式配置即入桥接表，
+    /// 本体 read_only 动态聚合翻 false。
+    #[tokio::test]
+    async fn build_accepts_write_tool_when_whitelisted() {
+        let registry = registry_with_flags(&[("read_file", true), ("write_file", false)]);
+        let (tool, handle) =
+            CodeModeTool::build(&registry, &test_config(&["read_file", "write_file"]))
+                .expect("write tool must be accepted when explicitly whitelisted");
+        assert_eq!(handle.bridged_names(), vec!["read_file", "write_file"]);
+        assert!(
+            !tool.read_only(),
+            "write tool in bridge flips aggregate read_only"
+        );
+    }
+
+    /// 写工具嵌套调用逐个过 gate：deny 拒绝以 JS 异常到达脚本。
+    #[tokio::test]
+    async fn write_tool_nested_call_respects_gate_deny() {
+        let registry = registry_with_flags(&[("write_file", false)]);
+        let (tool, handle) = CodeModeTool::build(&registry, &test_config(&["write_file"])).unwrap();
+        handle.set_gate(Some(Arc::new(DenyAllGate)));
+
+        let out = tool
+            .execute(serde_json::json!({
+                "code": "try { tools.write_file({path: 'x', content: 'y'}); } catch (e) { return 'blocked:' + e.message; } return 'not blocked';"
+            }))
+            .await
+            .unwrap();
+        assert_eq!(out, "blocked:permission denied: denied by test gate");
+    }
+
+    /// 写工具嵌套调用在 allow 语义下照常执行（安全面仍由逐调用 gate 与
+    /// 3a 宿主防线兜底）。
+    #[tokio::test]
+    async fn write_tool_nested_call_executes_when_allowed() {
+        let registry = registry_with_flags(&[("write_file", false)]);
+        let (tool, _handle) =
+            CodeModeTool::build(&registry, &test_config(&["write_file"])).unwrap();
+
+        let out = tool
+            .execute(serde_json::json!({
+                "code": "return await tools.write_file({path: 'x', content: 'y'});"
+            }))
+            .await
+            .unwrap();
+        assert!(
+            out.contains("payload-write_file"),
+            "write result reaches script: {out}"
         );
     }
 }
