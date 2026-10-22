@@ -9,6 +9,8 @@
 
 use std::path::Path;
 
+use crate::error::{CoreError, Result};
+
 /// A file-access sandbox: decides whether a path may be read or written.
 ///
 /// Implementations live outside `core` (e.g. `dtcloud_code_permission::Sandbox`)
@@ -41,4 +43,50 @@ pub trait FileSandbox: Send + Sync {
     fn allow_subagent_role(&self, _role: &str) -> bool {
         false
     }
+}
+
+/// dispatch 与 codemode 嵌套调用共用的路径检查：按内置/codegraph 工具实
+/// 际使用的路径参数名（`path`/`file_path`/`file`/`source`/`destination`）
+/// 收集路径，只读工具走 `check_read`、写工具走 `check_write`，返回首个
+/// 拒绝。函数体自 `Agent::check_sandbox` 原样提取（行为不变），两条调
+/// 用链必须同源——嵌套调用不 Carry 私有副本（RFC batch7 §4.2）。
+pub(crate) fn check_tool_paths(
+    sandbox: &dyn FileSandbox,
+    read_only: bool,
+    args: &serde_json::Value,
+) -> Result<()> {
+    // Collect the path-like values this tool call references. The built-in
+    // and codegraph tools name the path argument inconsistently, so we
+    // gather from all known keys; most calls will reference just one.
+    const PATH_KEYS: [&str; 5] = ["path", "file_path", "file", "source", "destination"];
+
+    let obj = match args.as_object() {
+        Some(o) => o,
+        None => return Ok(()),
+    };
+
+    for key in PATH_KEYS {
+        let val = match obj.get(key).and_then(|v| v.as_str()) {
+            Some(v) => v,
+            None => continue,
+        };
+        // Skip empty / non-path values (e.g. some tool may pass "").
+        if val.is_empty() {
+            continue;
+        }
+        let path = Path::new(val);
+        let res = if read_only {
+            sandbox.check_read(path)
+        } else {
+            sandbox.check_write(path)
+        };
+        if let Err(reason) = res {
+            return Err(CoreError::ToolError(format!(
+                "Sandbox denied {}: {}",
+                path.display(),
+                reason
+            )));
+        }
+    }
+    Ok(())
 }
