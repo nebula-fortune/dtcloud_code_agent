@@ -221,6 +221,11 @@ enum Commands {
         #[arg(long)]
         allow_public_bind: bool,
     },
+    /// Opt-in resident host (batch 7.2): start/stop/status control plane.
+    Daemon {
+        #[command(subcommand)]
+        command: commands::daemon::DaemonCommands,
+    },
     /// Start a local web frontend with one-time token auth + browser open.
     Webui {
         /// Bind address (default: 127.0.0.1:18787). Non-loopback binds
@@ -705,6 +710,7 @@ async fn main() -> anyhow::Result<()> {
             )
             .await?
         }
+        Some(Commands::Daemon { command }) => commands::daemon::run(command).await?,
         Some(Commands::Plugin { action }) => commands::plugin::run(action)?,
         Some(Commands::Mcp { action }) => commands::mcp_cmd::run(action).await?,
         Some(Commands::Trust { action }) => commands::trust_cmd::run(action)?,

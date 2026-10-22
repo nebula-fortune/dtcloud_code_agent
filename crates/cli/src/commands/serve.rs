@@ -370,6 +370,14 @@ async fn rename_session_handler(
 }
 
 /// Run the web server.
+/// Ctrl-C graceful shutdown for `serve` (batch 7.2 M0 fix: serve used to
+/// drop in-flight connections on Ctrl-C; now axum drains active requests
+/// before exiting).
+async fn serve_shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+    tracing::info!("serve: Ctrl-C received, draining in-flight requests");
+}
+
 pub async fn serve(
     addr: &str,
     model_override: Option<&str>,
@@ -464,7 +472,9 @@ pub async fn serve(
 
     // Start the server.
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(serve_shutdown_signal())
+        .await?;
 
     Ok(())
 }
