@@ -63,6 +63,7 @@ pub mod remote;
 pub mod rules;
 pub mod runaway;
 pub mod sandbox;
+pub mod schema_metrics;
 pub mod session;
 pub mod session_manager;
 pub mod session_store;

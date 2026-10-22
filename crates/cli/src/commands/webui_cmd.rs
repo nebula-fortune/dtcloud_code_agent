@@ -56,6 +56,7 @@ pub async fn webui(
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
         quota_log: Arc::clone(&quota_log),
+        schema_log: crate::commands::schema_metrics_log(),
         capability_candidates: setup.capability_candidates.clone(),
         capability_log: setup.capability_log.clone(),
         mcp_disclosure: setup.mcp_disclosure.clone(),
@@ -100,6 +101,7 @@ pub async fn webui(
         watch: Arc::new(tokio::sync::Mutex::new(None)),
         provider,
         home_override: None,
+        codemode: setup.codemode.clone(),
     };
     let app = crate::commands::serve::build_app(state);
 

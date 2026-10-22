@@ -202,6 +202,8 @@ pub struct AgentAssembly<'a> {
     /// Code Mode 句柄（[codemode].enabled 时由 provider_setup 提供）。
     /// assemble_agent 把最终 gate 注入句柄——嵌套工具调用逐个过闸。
     pub codemode: Option<dtcloud_code_tool_codemode::CodeModeHandle>,
+    /// Schema 灰度打点（切片 3c，RFC §4.5）。None = 不打点。
+    pub schema_log: Option<std::sync::Arc<dtcloud_code_core::schema_metrics::SchemaMetricsLog>>,
 }
 
 impl<'a> AgentAssembly<'a> {
@@ -226,6 +228,7 @@ impl<'a> AgentAssembly<'a> {
             git_workflow: false,
             mcp_disclosure: None,
             codemode: None,
+            schema_log: None,
         }
     }
 }
@@ -280,6 +283,10 @@ pub fn assemble_agent(
     if let Some(log) = assembly.quota_log {
         agent = agent.with_quota_log(log);
     }
+    // Schema 灰度打点（切片 3c）：tools_snapshot 上的遥测，缺省不接。
+    if let Some(log) = assembly.schema_log {
+        agent = agent.with_schema_log(log);
+    }
     if assembly.routing {
         agent = agent.with_routing(assembly.config.routing.clone());
     }
@@ -303,6 +310,19 @@ pub fn assemble_agent(
         agent = agent.with_mcp_disclosure(disclosure);
     }
     agent
+}
+
+/// Schema 灰度打点 handle 的统一创建点（切片 3c，RFC §4.5）：落盘
+/// `~/.dtcloud-code/schema_usage.jsonl`；`$HOME` 缺失时降级 `/dev/null`
+/// （遥测不得影响主流程）。chat/serve/TUI 各入口共用，避免各自拼路径。
+pub(crate) fn schema_metrics_log(
+) -> std::sync::Arc<dtcloud_code_core::schema_metrics::SchemaMetricsLog> {
+    let path = dtcloud_code_core::util::dtcloud_data_dir()
+        .map(|dir| dir.join("schema_usage.jsonl"))
+        .unwrap_or_else(|| std::path::PathBuf::from("/dev/null"));
+    std::sync::Arc::new(dtcloud_code_core::schema_metrics::SchemaMetricsLog::open(
+        path,
+    ))
 }
 
 #[cfg(test)]

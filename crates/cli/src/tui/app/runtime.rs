@@ -52,6 +52,8 @@ pub(crate) struct TuiRuntime {
     pub(crate) project_key: String,
     pub(crate) extra_dirs: Vec<std::path::PathBuf>,
     pub(crate) current_sandbox_mode: dtcloud_code_permission::SandboxMode,
+    /// Code Mode 句柄：/mode 热切时回灌 gate 与宿主防线（切片 3c）。
+    pub(crate) codemode: Option<dtcloud_code_tool_codemode::CodeModeHandle>,
     /// Shift+Tab 权限 preset 循环（plan → build → auto → yolo）的当前下标。
     /// 从初始 sandbox mode 推导；/mode 与 Shift+Tab 都会同步更新它。
     pub(crate) current_preset_idx: usize,
@@ -81,6 +83,7 @@ impl TuiRuntime {
             project_key,
             extra_dirs,
             current_sandbox_mode,
+            codemode,
         } = setup;
         let current_preset_idx: usize = match current_sandbox_mode {
             dtcloud_code_permission::SandboxMode::ReadOnly => 0,
@@ -107,6 +110,7 @@ impl TuiRuntime {
             project_key,
             extra_dirs,
             current_sandbox_mode,
+            codemode,
             current_preset_idx,
             last_idle_ctrl_c: None,
         }
@@ -462,6 +466,13 @@ impl TuiRuntime {
         self.agent.set_permission_gate(gate);
         self.agent.set_sandbox(sb);
         self.agent.set_network_sandbox(net);
+        // Batch 7.1 切片 3c：/mode 热切回灌 codemode——gate 与宿主防线
+        // （sandbox + approval_lock）与 agent 保持同源，修复已知限制
+        // （此前 TUI 热切后 codemode 手里的 gate/沙箱与主链脱钩）。
+        if let Some(handle) = &self.codemode {
+            handle.set_gate(self.agent.permission_gate_arc());
+            handle.set_nested_guard(self.agent.nested_guard_context());
+        }
     }
 
     /// 跑一轮 agent turn 并在流式事件里推进活跃工具指示 + 重绘。

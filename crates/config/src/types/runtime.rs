@@ -35,6 +35,19 @@ pub struct CodemodeConfig {
     /// 发现兜底);非只读的 MCP 工具会使 codemode 本体 read_only 翻 false。
     #[serde(default)]
     pub include_mcp: bool,
+    /// codemode 目录预算(字符,默认 12000)。超出截断并标注 PARTIAL,
+    /// 未列出工具仍可按精确名调用/经 searchTools 发现。
+    #[serde(default = "default_catalog_budget_chars")]
+    pub catalog_budget_chars: usize,
+    /// searchTools 返回上限(默认 20)。
+    #[serde(default = "default_search_limit")]
+    pub search_limit: usize,
+    /// 嵌套调用并发准入上限(Semaphore,默认 2,对标 Pi worker admission)。
+    #[serde(default = "default_nested_concurrency")]
+    pub nested_concurrency: usize,
+    /// 单个嵌套调用的执行 deadline(毫秒,默认 30000;0 = 不限时)。
+    #[serde(default = "default_nested_deadline_ms")]
+    pub nested_deadline_ms: u64,
 }
 
 fn default_codemode_tools() -> Vec<String> {
@@ -44,12 +57,32 @@ fn default_codemode_tools() -> Vec<String> {
         .collect()
 }
 
+fn default_catalog_budget_chars() -> usize {
+    12_000
+}
+
+fn default_search_limit() -> usize {
+    20
+}
+
+fn default_nested_concurrency() -> usize {
+    2
+}
+
+fn default_nested_deadline_ms() -> u64 {
+    30_000
+}
+
 impl Default for CodemodeConfig {
     fn default() -> Self {
         Self {
             enabled: false,
             tools: default_codemode_tools(),
             include_mcp: false,
+            catalog_budget_chars: default_catalog_budget_chars(),
+            search_limit: default_search_limit(),
+            nested_concurrency: default_nested_concurrency(),
+            nested_deadline_ms: default_nested_deadline_ms(),
         }
     }
 }

@@ -469,6 +469,9 @@ pub struct Agent {
     /// default, or anywhere tests choose via `UsageLog::open`.
     pub(crate) quota_log: Option<std::sync::Arc<crate::quota_log::UsageLog>>,
     pub(crate) quota_enforcer: Option<crate::quota_log::QuotaEnforcer>,
+    /// Schema 灰度打点（切片 3c，RFC §4.5）：tools_snapshot 每次装配
+    /// 请求级目录时追加一行。None = 不打点（测试/未接线路径）。
+    pub(crate) schema_log: Option<std::sync::Arc<crate::schema_metrics::SchemaMetricsLog>>,
     /// Captured registry version from the last Request build. Set before each
     /// LLM round so `execute_tool` can detect stale tool calls (a call reaching
     /// a registry that was modified since the model received its schemas).
@@ -571,14 +574,28 @@ impl Agent {
     /// turn 装配与 cache-warming 共用——预热请求必须与真实请求逐字节同
     /// 前缀,否则预热自身 miss 反而付 1.25× 写入溢价。
     pub(crate) fn tools_snapshot(&self) -> std::sync::Arc<Vec<crate::provider::ToolSchema>> {
-        match &self.mcp_disclosure {
+        let snapshot = match &self.mcp_disclosure {
             Some(disclosure) if disclosure.enabled_count() > 0 => {
                 let mut merged = (*self.tool_registry.schemas()).clone();
                 merged.extend(disclosure.enabled_schemas());
                 std::sync::Arc::new(merged)
             }
             _ => self.tool_registry.schemas(),
+        };
+        // 切片 3c 灰度打点（RFC §4.5）：schema 字节数/工具数/启用面，
+        // jsonl 仿 quota_log。仅在装配层接入时产生开销。
+        if let Some(log) = &self.schema_log {
+            let bytes = serde_json::to_vec(snapshot.as_ref())
+                .map(|v| v.len())
+                .unwrap_or(0);
+            let mcp = self
+                .mcp_disclosure
+                .as_ref()
+                .map(|d| d.enabled_count())
+                .unwrap_or(0);
+            log.record(snapshot.len(), bytes, mcp);
         }
+        snapshot
     }
 
     pub fn mcp_disclosure_arc(
