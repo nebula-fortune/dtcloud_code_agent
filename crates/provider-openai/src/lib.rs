@@ -565,4 +565,102 @@ mod tests {
         assert_eq!(val["role"], "tool");
         assert_eq!(val["tool_call_id"], "call_1");
     }
+
+    /// Batch 7.3 cache contract: assembling the same session twice must
+    /// produce a byte-identical messages prefix; reasoning_effort is a
+    /// top-level parameter and must not reorder the prefix.
+    #[test]
+    fn build_body_messages_prefix_is_stable_across_assembly() {
+        let p = test_provider();
+        let messages = vec![
+            Message::system("sys"),
+            Message::user("hello"),
+            Message::assistant_with_tool_calls(
+                "working",
+                vec![ToolCall {
+                    id: "c1".into(),
+                    name: "grep_tool".into(),
+                    arguments: r#"{"q":"x"}"#.into(),
+                }],
+            ),
+            Message::tool_result("c1", "results", false),
+        ];
+        let mk = |effort: Option<dtcloud_code_core::provider::ReasoningEffort>| Request {
+            messages: std::sync::Arc::new(messages.clone()),
+            tools: std::sync::Arc::new(vec![]),
+            model: None,
+            reasoning_effort: effort,
+            max_tokens: None,
+        };
+        let body1 = p.build_body(&mk(None), true);
+        let body2 = p.build_body(&mk(None), true);
+        assert_eq!(
+            body1["messages"], body2["messages"],
+            "same session must serialize identically across assemblies"
+        );
+        let body3 = p.build_body(
+            &mk(Some(dtcloud_code_core::provider::ReasoningEffort::Medium)),
+            true,
+        );
+        assert_eq!(
+            body3["messages"], body1["messages"],
+            "effort switch must not reorder the messages prefix"
+        );
+        assert_eq!(body3["reasoning_effort"], "medium");
+    }
+
+    /// Batch 7.3 cache contract: MCP enable appends, never reorders - the
+    /// already-enabled prefix stays byte-identical.
+    #[test]
+    fn build_body_tools_are_append_only() {
+        let p = test_provider();
+        let schema = |name: &str| dtcloud_code_core::provider::ToolSchema {
+            name: name.into(),
+            description: "d".into(),
+            parameters: serde_json::json!({"type": "object"}),
+        };
+        let mk = |tools: Vec<dtcloud_code_core::provider::ToolSchema>| Request {
+            messages: std::sync::Arc::new(vec![Message::user("hi")]),
+            tools: std::sync::Arc::new(tools),
+            model: None,
+            reasoning_effort: None,
+            max_tokens: None,
+        };
+        let body1 = p.build_body(&mk(vec![schema("t1")]), false);
+        let body2 = p.build_body(&mk(vec![schema("t1"), schema("t2")]), false);
+        let tools1 = body1["tools"].as_array().unwrap();
+        let tools2 = body2["tools"].as_array().unwrap();
+        assert_eq!(tools2.len(), tools1.len() + 1, "enable must append");
+        assert_eq!(
+            tools1[0], tools2[0],
+            "existing prefix must stay byte-identical"
+        );
+        assert_eq!(tools2[1]["function"]["name"], "t2");
+    }
+
+    /// Batch 7.3 cache contract: ReasoningDelta only flows to UI events and
+    /// never lands in the Message history - serialized history must not carry
+    /// any reasoning payload. If Message ever grows a thinking field, this is
+    /// the guard.
+    #[test]
+    fn build_body_history_never_carries_reasoning_payload() {
+        let p = test_provider();
+        let req = Request {
+            messages: std::sync::Arc::new(vec![
+                Message::system("sys"),
+                Message::assistant("answer"),
+                Message::user("next"),
+            ]),
+            tools: std::sync::Arc::new(vec![]),
+            model: None,
+            reasoning_effort: Some(dtcloud_code_core::provider::ReasoningEffort::Medium),
+            max_tokens: None,
+        };
+        let body = p.build_body(&req, false);
+        let text = body.to_string();
+        assert!(
+            !text.contains("reasoning_content"),
+            "history must not carry reasoning payload"
+        );
+    }
 }
