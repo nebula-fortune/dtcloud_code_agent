@@ -266,6 +266,11 @@ pub fn assemble_agent(
         .network_sandbox_override
         .unwrap_or_else(|| build_network_sandbox(assembly.config, assembly.sandbox_mode));
     agent = agent.with_network_sandbox(network_sandbox);
+    // Batch 7.1 切片 3a：codemode 嵌套调用与顶层工具同源沙箱 + 审批串行化
+    // （RFC §4.2 NestedCallContext）。
+    if let Some(handle) = &assembly.codemode {
+        handle.set_nested_guard(agent.nested_guard_context());
+    }
     if assembly.subagent_capability {
         agent = agent.with_subagent_capability(provider.clone(), registry.clone());
     }

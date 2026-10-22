@@ -48,6 +48,11 @@ struct Inner {
     /// `attach_mcp` 追加,与披露目录同一模式)。
     tools: RwLock<Vec<BridgedTool>>,
     gate: RwLock<Option<Arc<dyn PermissionGate>>>,
+    /// Batch 7.1 切片 3a：宿主侧防线(file/network sandbox precheck +
+    /// approval_lock 串行化槽)，由装配层与 set_gate 一同注入；缺省 None
+    /// 时保持切片 1-2 行为(仅 gate)。
+    nested_guard:
+        RwLock<Option<std::sync::Arc<dyn dtcloud_code_core::nested_guard::NestedCallGuard>>>,
     default_timeout_ms: u64,
 }
 
@@ -70,6 +75,17 @@ impl CodeModeHandle {
     pub fn set_gate(&self, gate: Option<Arc<dyn PermissionGate>>) {
         if let Ok(mut slot) = self.inner.gate.write() {
             *slot = gate;
+        }
+    }
+
+    /// 注入宿主侧防线(Batch 7.1 切片 3a)：file/network sandbox precheck +
+    /// approval_lock 串行化槽。缺省 None 时保持切片 1-2 行为(仅 gate)。
+    pub fn set_nested_guard(
+        &self,
+        guard: Option<std::sync::Arc<dyn dtcloud_code_core::nested_guard::NestedCallGuard>>,
+    ) {
+        if let Ok(mut slot) = self.inner.nested_guard.write() {
+            *slot = guard;
         }
     }
 
@@ -184,6 +200,7 @@ impl CodeModeTool {
         let inner = Arc::new(Inner {
             tools: RwLock::new(tools),
             gate: RwLock::new(None),
+            nested_guard: RwLock::new(None),
             default_timeout_ms: DEFAULT_TIMEOUT_MS,
         });
         let handle = CodeModeHandle {
@@ -232,6 +249,23 @@ impl CodeModeTool {
             Err(e) => return Err(format!("codemode: invalid tool args JSON: {e}")),
         };
         let gate = inner.gate.read().ok().and_then(|g| g.clone());
+        let nested_guard = inner.nested_guard.read().ok().and_then(|g| g.clone());
+        // Batch 7.1 切片 3a:宿主侧防线(file/network sandbox)先于 gate;
+        // 审批串行化槽在 gate.check 期间持有(交互审批不并发弹窗),与
+        // dispatch 的 approval_lock 语义同源。guard 缺省=测试/无宿主装配,
+        // 保持切片 1-2 行为(仅 gate)。
+        if let Some(guard) = nested_guard {
+            if let Err(e) = guard.precheck(&tool_name, read_only, &args).await {
+                return Err(format!("sandbox denied: {e}"));
+            }
+            let _serial = guard.approval_guard().await;
+            if let Some(gate) = gate {
+                if let Err(e) = gate.check(&tool_name, read_only, &args).await {
+                    return Err(format!("permission denied: {e}"));
+                }
+            }
+            return tool.execute(args).await.map_err(|e| e.to_string());
+        }
         if let Some(gate) = gate {
             if let Err(e) = gate.check(&tool_name, read_only, &args).await {
                 return Err(format!("permission denied: {e}"));
@@ -412,6 +446,7 @@ fn suggest_close(name: &str, candidates: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dtcloud_code_core::nested_guard::{NestedApprovalGuard, NestedCallGuard};
 
     struct StubTool {
         name: String,
@@ -748,5 +783,91 @@ mod tests {
         assert!(out.contains("done"));
         assert!(out.contains("[console]"));
         assert!(out.contains("debug line"));
+    }
+
+    /// Batch 7.1 slice 3a：宿主防线 precheck 拒绝 → 嵌套调用以 JS 异常
+    /// 形式拿到 `sandbox denied: ...`。
+    struct DenyPrecheckGuard;
+
+    #[async_trait::async_trait]
+    impl NestedCallGuard for DenyPrecheckGuard {
+        async fn precheck(
+            &self,
+            _tool_name: &str,
+            _read_only: bool,
+            _args: &serde_json::Value,
+        ) -> std::result::Result<(), String> {
+            Err("forbidden by test guard".to_string())
+        }
+
+        async fn approval_guard(&self) -> Box<dyn NestedApprovalGuard> {
+            Box::new(NoopApprovalGuard)
+        }
+    }
+
+    struct NoopApprovalGuard;
+
+    impl NestedApprovalGuard for NoopApprovalGuard {}
+
+    #[tokio::test]
+    async fn nested_precheck_deny_blocks_call() {
+        let registry = registry_with(&["read_file"]);
+        let (tool, handle) = CodeModeTool::build(&registry, &test_config(&["read_file"])).unwrap();
+        handle.set_nested_guard(Some(std::sync::Arc::new(DenyPrecheckGuard)));
+
+        let out = tool
+            .execute(serde_json::json!({
+                "code": "try { tools.read_file({}); } catch (e) { return 'blocked:' + e.message; } return 'not blocked';"
+            }))
+            .await
+            .unwrap();
+        assert_eq!(out, "blocked:sandbox denied: forbidden by test guard");
+    }
+
+    /// precheck 放行 → 调用照常执行，且 approval_guard 被取用（串行化槽
+    /// 接线证明）。
+    #[tokio::test]
+    async fn nested_precheck_allow_takes_approval_slot() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct AllowGuard {
+            approval_taken: Arc<AtomicBool>,
+        }
+        #[async_trait::async_trait]
+        impl NestedCallGuard for AllowGuard {
+            async fn precheck(
+                &self,
+                _tool_name: &str,
+                _read_only: bool,
+                _args: &serde_json::Value,
+            ) -> std::result::Result<(), String> {
+                Ok(())
+            }
+            async fn approval_guard(&self) -> Box<dyn NestedApprovalGuard> {
+                self.approval_taken.store(true, Ordering::SeqCst);
+                Box::new(NoopApprovalGuard)
+            }
+        }
+
+        let registry = registry_with(&["read_file"]);
+        let (tool, handle) = CodeModeTool::build(&registry, &test_config(&["read_file"])).unwrap();
+        let taken = Arc::new(AtomicBool::new(false));
+        handle.set_nested_guard(Some(std::sync::Arc::new(AllowGuard {
+            approval_taken: Arc::clone(&taken),
+        })));
+
+        let out = tool
+            .execute(serde_json::json!({
+                "code": "return await tools.read_file({path: 'Cargo.toml'});"
+            }))
+            .await
+            .unwrap();
+        assert!(
+            out.contains("payload-read_file"),
+            "tool result reaches script: {out}"
+        );
+        assert!(
+            taken.load(Ordering::SeqCst),
+            "approval serialization slot must be taken"
+        );
     }
 }

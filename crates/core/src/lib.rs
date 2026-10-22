@@ -43,6 +43,7 @@ pub mod mcp_disclosure;
 pub mod mcp_oauth;
 pub mod message;
 pub mod model_routing;
+pub mod nested_guard;
 pub mod network;
 pub mod os_sandbox;
 #[cfg(windows)]
@@ -80,3 +81,5 @@ pub mod util;
 pub mod vision;
 pub mod watch;
 pub mod worktree;
+
+pub use nested_guard::{NestedApprovalGuard, NestedCallGuard};

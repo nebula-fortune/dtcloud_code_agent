@@ -22,6 +22,8 @@
 //! [`check_url`]: NetworkSandbox::check_url
 //! [`check_command`]: NetworkSandbox::check_command
 
+use crate::error::{CoreError, Result};
+
 /// A network-egress sandbox: decides whether an outbound connection may be
 /// opened.
 ///
@@ -40,4 +42,65 @@ pub trait NetworkSandbox: Send + Sync {
     /// detected target host against the policy. Commands that carry no
     /// network-relevant token return `Ok(())`.
     fn check_command(&self, command: &str) -> std::result::Result<(), String>;
+}
+
+/// dispatch 与 codemode 嵌套调用共用的出站检查：`bash`/`shell` 嗅探整条
+/// 命令行，带 `url`/`urls` 参数的工具逐个过 `check_url`（标量与数组都
+/// 认），其余工具放行。函数体自 `Agent::check_network` 原样提取（行为
+/// 不变），两条调用链必须同源（RFC batch7 §4.2）。
+pub(crate) fn check_tool_egress(
+    sandbox: &dyn NetworkSandbox,
+    tool_name: &str,
+    args: &serde_json::Value,
+) -> Result<()> {
+    // `bash` / shell commands: sniff the whole command line.
+    if tool_name.eq_ignore_ascii_case("bash") || tool_name.eq_ignore_ascii_case("shell") {
+        if let Some(cmd) = args.get("command").and_then(|v| v.as_str()) {
+            if let Err(reason) = sandbox.check_command(cmd) {
+                return Err(CoreError::ToolError(format!(
+                    "Network sandbox denied command: {reason}"
+                )));
+            }
+        }
+        return Ok(());
+    }
+
+    // URL-carrying tools: gather from known keys (`url`, plus the
+    // `web_fetch`/`web_search` shapes). Some tools use an array of URLs;
+    // handle both scalar and array.
+    const URL_KEYS: [&str; 2] = ["url", "urls"];
+    let obj = match args.as_object() {
+        Some(o) => o,
+        None => return Ok(()),
+    };
+
+    for key in URL_KEYS {
+        let value = match obj.get(key) {
+            Some(v) => v,
+            None => continue,
+        };
+        // Scalar string.
+        if let Some(s) = value.as_str() {
+            if let Err(reason) = sandbox.check_url(s) {
+                return Err(CoreError::ToolError(format!(
+                    "Network sandbox denied {s}: {reason}"
+                )));
+            }
+            continue;
+        }
+        // Array of strings.
+        if let Some(arr) = value.as_array() {
+            for v in arr {
+                if let Some(s) = v.as_str() {
+                    if let Err(reason) = sandbox.check_url(s) {
+                        return Err(CoreError::ToolError(format!(
+                            "Network sandbox denied {s}: {reason}"
+                        )));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
 }
