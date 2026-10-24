@@ -303,6 +303,16 @@
     ]
   },
   {
+    "name": "/automation",
+    "aliases": [],
+    "usage": "/automation [list|add|on|off|rm|runs]",
+    "descriptionZh": "查看/管理 daemon automations（定时任务）",
+    "descriptionEn": "View/manage daemon automations (scheduled tasks)",
+    "clients": [
+      "tui"
+    ]
+  },
+  {
     "name": "/bg",
     "aliases": [],
     "usage": "/bg <prompt>",

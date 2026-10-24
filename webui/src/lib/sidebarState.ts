@@ -18,6 +18,7 @@ const SIDEBAR_PANELS = new Set<SidebarPanel>([
   "memories",
   "mcp",
   "tools",
+  "automations",
   // settings 已迁到设置中心模态，不再是侧栏面板；旧持久化值按损坏处理回落默认
   "sessions",
 ]);

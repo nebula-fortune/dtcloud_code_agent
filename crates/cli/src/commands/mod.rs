@@ -3,6 +3,7 @@
 use std::path::Path;
 
 pub mod auto_distill;
+pub(crate) mod automation_api;
 mod builders;
 pub mod chat;
 pub mod config_cmd;

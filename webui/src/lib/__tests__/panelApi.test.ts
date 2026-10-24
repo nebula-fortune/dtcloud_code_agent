@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { httpMemoriesTransport, httpRulesTransport } from "../panelApi";
+import { httpAutomationsTransport, httpMemoriesTransport, httpRulesTransport } from "../panelApi";
 
 function jsonResponse(body: unknown, init?: { ok?: boolean; status?: number }): Response {
   return {
@@ -80,5 +80,55 @@ describe("httpMemoriesTransport", () => {
       json: () => Promise.reject(new Error("not json")),
     } as unknown as Response));
     await expect(httpMemoriesTransport.list()).rejects.toThrow("HTTP 500");
+  });
+});
+
+describe("httpAutomationsTransport", () => {
+  const AUTOMATION = {
+    id: "auto-1",
+    name: "晨报",
+    cron: "0 9 * * *",
+    prompt: "汇总",
+    session_policy: "shared",
+    mode_preset: "plan",
+    enabled: true,
+    created_at: "2026-10-24T00:00:00+00:00",
+    last_fired_at: null,
+    next_run_at: "2026-10-25T01:00:00+00:00",
+    missed_policy: "run_once",
+  };
+
+  it("list() maps GET /daemon/automation and tolerates a missing automations field", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ automations: [AUTOMATION] }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(httpAutomationsTransport.list()).resolves.toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledWith("/daemon/automation", expect.objectContaining({ credentials: "include" }));
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({})));
+    await expect(httpAutomationsTransport.list()).resolves.toEqual([]);
+  });
+
+  it("patch() issues PATCH to /daemon/automation/:id; remove() issues DELETE", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ automation: { ...AUTOMATION, enabled: false } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await httpAutomationsTransport.patch("auto-1", { enabled: false });
+    await httpAutomationsTransport.remove("auto-1");
+    await httpAutomationsTransport.runs("auto-1", 20);
+
+    const calls = fetchMock.mock.calls as Array<[string, RequestInit]>;
+    expect(calls[0][0]).toBe("/daemon/automation/auto-1");
+    expect(calls[0][1].method).toBe("PATCH");
+    expect(JSON.parse(calls[0][1].body as string)).toEqual({ enabled: false });
+    expect(calls[1][0]).toBe("/daemon/automation/auto-1");
+    expect(calls[1][1].method).toBe("DELETE");
+    expect(calls[2][0]).toBe("/daemon/automation/auto-1/runs?limit=20");
+  });
+
+  it("create() unwraps the automation envelope", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ automation: AUTOMATION })));
+    await expect(
+      httpAutomationsTransport.create({ name: "晨报", cron: "0 9 * * *", prompt: "汇总" }),
+    ).resolves.toMatchObject({ id: "auto-1", mode_preset: "plan" });
   });
 });

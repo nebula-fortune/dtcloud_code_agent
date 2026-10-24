@@ -137,18 +137,30 @@ static WEBUI_TOKEN: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::n
 pub(super) static AUTH_TEST_LOCK: LazyLock<tokio::sync::Mutex<()>> =
     LazyLock::new(|| tokio::sync::Mutex::new(()));
 
-/// Live sessions: a UUID-token the browser presents as a cookie.
+/// Live sessions: a UUID the browser presents as a cookie, mapped to its
+/// last-seen instant.
 ///
-/// The map grows with each successful bootstrap exchange and is never
-/// shrunk — the CLI process lifecycle bounds it. Each call to
-/// [`mint_session_token`] inserts a fresh UUID; any later
-/// `is_valid_session(s)` returns true iff `s` is in the set.
+/// Batch 7.2 M2（§4.5/D6 补充红线）：daemon 常驻后「进程退出即清」的前提
+/// 失效，长驻进程上堆积的浏览器会话成为长期攻击面——改为 **24h 滑动过
+/// 期**：每次校验成功即续期（滑动窗口），超过 [`SESSION_TTL`] 无活动的
+/// 会话在校验/铸造时惰性清除。仍不落盘：daemon 重启即全员重登（一次性
+/// bootstrap 重新交换），与本地工具的威胁模型一致。
 ///
-/// We use a `Mutex<HashSet>` rather than a per-call `AtomicBool`
+/// We use a `Mutex<HashMap>` rather than a per-call `AtomicBool`
 /// because multi-session (load-balancer / multi-tab) support is
 /// expected: a user opening five tabs simultaneously should NOT have
 /// the first tab's success invalidate the others' /api/* calls.
-static SESSIONS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+static SESSIONS: LazyLock<Mutex<HashMap<String, std::time::Instant>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// 会话滑动过期窗口（§4.5：默认 24h）。每次 [`is_valid_session`] 成功即续期。
+const SESSION_TTL: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// 清除超过 [`SESSION_TTL`] 无活动的会话（惰性回收：铸造/校验时顺手清理）。
+fn sweep_expired_sessions(sessions: &mut HashMap<String, std::time::Instant>) {
+    let now = std::time::Instant::now();
+    sessions.retain(|_, last_seen| now.duration_since(*last_seen) < SESSION_TTL);
+}
 
 /// Generate and store a new one-time bootstrap token. Returns the
 /// token string. The caller is expected to print this on stderr so
@@ -205,23 +217,34 @@ fn exchange_token(token: &str) -> Option<String> {
 #[must_use]
 pub fn mint_session_token() -> String {
     let token = Uuid::new_v4().to_string();
-    SESSIONS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(token.clone());
+    {
+        let mut sessions = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+        sweep_expired_sessions(&mut sessions);
+        sessions.insert(token.clone(), std::time::Instant::now());
+    }
     token
 }
 
-/// Validate a session cookie value. True iff `token` is currently in
-/// the session set. Sessions are never auto-revoked today; we rely on
-/// process exit for cleanup, which is acceptable for a local-only
-/// dev tool. Production deployments will want a TTL/expiry.
+/// Validate a session cookie value. True iff the session exists and was
+/// active within [`SESSION_TTL`]. Validation **refreshes** the sliding
+/// window (an active browser session never expires mid-use); an expired
+/// entry is removed on sight.
 #[must_use]
 pub fn is_valid_session(token: &str) -> bool {
-    SESSIONS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .contains(token)
+    let now = std::time::Instant::now();
+    let mut sessions = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    match sessions.get(token) {
+        Some(last_seen) if now.duration_since(*last_seen) < SESSION_TTL => {
+            sessions.insert(token.to_string(), now);
+            true
+        }
+        Some(_) => {
+            // 过期：顺手清除，不留长期堆积的失效条目。
+            sessions.remove(token);
+            false
+        }
+        None => false,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -804,8 +827,42 @@ mod tests {
         assert!(is_valid_session(&a));
         assert!(is_valid_session(&b));
         let set = SESSIONS.lock().unwrap();
-        assert!(set.contains(&a));
-        assert!(set.contains(&b));
+        assert!(set.contains_key(&a));
+        assert!(set.contains_key(&b));
+    }
+
+    /// 测试专用：把会话的 last_seen 回拨指定时长（构造「无活动超期」状态）。
+    fn backdate_session(token: &str, age: std::time::Duration) {
+        let old = std::time::Instant::now()
+            .checked_sub(age)
+            .unwrap_or_else(|| {
+                // Instant 下溢回退：钳到「现在 - TTL - 1 分钟」仍超期。
+                std::time::Instant::now() - SESSION_TTL - std::time::Duration::from_secs(60)
+            });
+        SESSIONS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(token.to_string(), old);
+    }
+
+    /// §4.5/D6 补充红线：daemon 常驻后会话不能无限期存活——超过
+    /// [`super::SESSION_TTL`] 无活动的会话校验失败且被惰性清除；滑动
+    /// 窗口内的校验成功会续期（活动中的浏览器会话不会被中途踢出）。
+    #[test]
+    fn session_token_expires_after_ttl_and_slides_on_use() {
+        let _guard = super::AUTH_TEST_LOCK.blocking_lock();
+        let t = mint_session_token();
+        assert!(is_valid_session(&t), "新会话应有效");
+        // 滑动：校验成功即续期（回拨前先续一次，验证有效期重新计起）。
+        backdate_session(&t, SESSION_TTL - std::time::Duration::from_secs(60));
+        assert!(is_valid_session(&t), "滑动窗口内仍有效");
+        // 回拨超过 TTL → 过期 + 清除。
+        backdate_session(&t, SESSION_TTL + std::time::Duration::from_secs(1));
+        assert!(!is_valid_session(&t), "超过 TTL 必须过期");
+        assert!(
+            !SESSIONS.lock().unwrap().contains_key(&t),
+            "过期条目应被清除"
+        );
     }
 
     /// Hit a gated route (`/api/chat`) with no cookie — must get 401.

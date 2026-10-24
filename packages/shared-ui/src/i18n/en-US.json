@@ -323,5 +323,37 @@
     "createFailed": "Failed to create",
     "deleteFailed": "Delete failed",
     "deleteConfirm": "Delete \"{{name}}\"?"
+  },
+  "automationPanel": {
+    "title": "Automations",
+    "create": "New",
+    "fieldName": "Name",
+    "fieldCron": "cron expression (e.g. 0 9 * * *)",
+    "fieldPrompt": "Prompt sent to the agent on each trigger",
+    "fieldMissedPolicy": "Missed triggers:",
+    "missedRunOnce": "Merge into one run (default)",
+    "missedSkip": "Skip",
+    "missedCatchup": "Catch up (max 5)",
+    "saving": "Saving…",
+    "submitCreate": "Create",
+    "restrictedNote": "Unattended runs default to the read-only plan preset; ask-class approvals are auto-denied and logged.",
+    "loading": "Loading…",
+    "loadingRuns": "Loading runs…",
+    "empty": "No automations yet — create one from the top-right button",
+    "noRuns": "No runs yet",
+    "next": "Next fire",
+    "enable": "Enable",
+    "disable": "Disable",
+    "delete": "Delete",
+    "showRuns": "Show runs",
+    "created": "Automation created",
+    "createFailed": "Create failed: invalid cron expression or preset",
+    "deleted": "Automation deleted",
+    "confirmDelete": "Delete automation \"{{name}}\"? (run history is kept)",
+    "missed": {
+      "run_once": "merged",
+      "skip": "skipped",
+      "catchup": "catch-up"
+    }
   }
 }
