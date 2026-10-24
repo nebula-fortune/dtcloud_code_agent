@@ -248,9 +248,13 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
             c.cancel();
         });
+        // 取消任务 spawn 后需被调度才有首次 poll；满载并行测试下 20ms 间隔
+        // 不足以保证「5ms 取消先于首次触碰」（OS 定时器合并 + 调度延迟，
+        // quality:full 门禁 3 轮中 2 轮复现）。拉大间隔到 200ms 只放宽测试
+        // 自身时序余量；断言语义不变：中途取消、首次触碰前生效。
         run_warming(
             warm_inputs_cancel(provider.clone(), cancel),
-            Duration::from_millis(20),
+            Duration::from_millis(200),
             5,
         )
         .await;
