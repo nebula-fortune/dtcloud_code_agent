@@ -25,7 +25,7 @@
 //!
 //! 1. CLI startup: `generate_token()` → token printed to stderr.
 //!    User pastes it into the browser.
-//! 2. `GET /?token=<bootstrap>` → validate, mint a session, set the
+//! 2. `GET /?token` → validate, mint a session, set the
 //!    `dtcode_webui` cookie, redirect to `/`. The bootstrap token is
 //!    atomically consumed.
 //! 3. Every subsequent `/api/*` call carries the cookie. The Axum
@@ -264,6 +264,17 @@ pub fn abort_turn(session_id: &str) {
     }
 }
 
+/// 当前有注册 turn 的会话 id 快照（daemon stop 排空与 /daemon/status 使用）。
+/// 条目在 turn 正常结束（clear_turn）或被取消（abort_turn）时移除。
+pub fn running_turn_sessions() -> Vec<String> {
+    TURNS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .keys()
+        .cloned()
+        .collect()
+}
+
 // ---------------------------------------------------------------------------
 // Bearer / cookie extraction (used by middleware + handlers)
 // ---------------------------------------------------------------------------
@@ -354,7 +365,7 @@ pub async fn require_session(
 /// EITHER a valid session cookie OR an unconsumed bootstrap token.
 ///
 /// Bootstrap token comes via the `?token=<uuid>` query param — the
-/// SPA loader script's redirect after `?token=…` exchange hits a
+/// SPA loader script's redirect after `?token` exchange hits a
 /// `clean /` URL, so we don't usually hit this branch in production;
 /// keeping it makes the very first page load (before the redirect) work.
 pub async fn require_session_or_bootstrap(
@@ -864,7 +875,7 @@ mod tests {
         );
     }
 
-    /// Bootstrap token exchange: `?token=<bootstrap>` returns a
+    /// Bootstrap token exchange: `?token` returns a
     /// session, after which the bootstrap is consumed. A second hit
     /// with the same bootstrap must NOT be accepted (must not yield a
     /// second session).

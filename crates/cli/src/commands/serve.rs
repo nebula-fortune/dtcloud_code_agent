@@ -378,37 +378,18 @@ async fn serve_shutdown_signal() {
     tracing::info!("serve: Ctrl-C received, draining in-flight requests");
 }
 
-pub async fn serve(
-    addr: &str,
+/// serve 与 daemon 共用的运行态装配（M1b 自 serve() 抽出，RFC
+/// batch7_rfc_daemon_automations.md §D2：daemon 进程内嵌同一套
+/// SessionManager/AppState/Router，不并行两套宿主）。
+pub(crate) async fn assemble_serve_state(
     model_override: Option<&str>,
     max_steps: Option<u32>,
     yolo: bool,
     auto: bool,
-    allow_public_bind: bool,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<AppState> {
     // Load config; if no API key is configured and we're on a TTY, guide the
     // user through entering one instead of bailing.
     let config = crate::commands::ensure_providers_or_guide(model_override)?;
-
-    // Parse address AND refuse non-loopback binds without `--allow-public-bind`.
-    // See `webui_cmd::webui` for the same gate; documented at length there.
-    let parsed: std::net::SocketAddr = addr
-        .parse()
-        .map_err(|e| anyhow::anyhow!("invalid address '{addr}': {e}"))?;
-    if !parsed.ip().is_loopback() && !allow_public_bind {
-        return Err(anyhow::anyhow!(
-            "`dtcode serve` 默认仅绑定本地回环 (127.0.0.1)。绑定 {parsed} 会把 \
-             带认证端点的 HTTP 服务暴露到路由可达的所有主机。加 \
-             `--allow-public-bind` 标志确认。"
-        ));
-    }
-    if !parsed.ip().is_loopback() {
-        eprintln!(
-            "\x1b[33m警告: serve 已绑定到 {parsed} —— 公开绑定,所有路由可达的主机都 \
-             可访问。考虑: 启用 TLS / 反向代理 / 防火墙白名单。\x1b[0m"
-        );
-    }
-    let addr = parsed.to_string();
 
     // Shared agent prelude (see `commands::setup_provider_and_registry`).
     let setup = crate::commands::setup_provider_and_registry(
@@ -449,7 +430,7 @@ pub async fn serve(
     });
     let manager = Arc::new(SessionManager::with_max_sessions(factory, 32));
 
-    let state = AppState {
+    Ok(AppState {
         manager,
         registry,
         config: Arc::new(config),
@@ -458,7 +439,39 @@ pub async fn serve(
         provider,
         home_override: None,
         codemode: setup.codemode.clone(),
-    };
+    })
+}
+
+pub async fn serve(
+    addr: &str,
+    model_override: Option<&str>,
+    max_steps: Option<u32>,
+    yolo: bool,
+    auto: bool,
+    allow_public_bind: bool,
+) -> anyhow::Result<()> {
+    // Parse address AND refuse non-loopback binds without `--allow-public-bind`.
+    // See `webui_cmd::webui` for the same gate; documented at length there.
+    let parsed: std::net::SocketAddr = addr
+        .parse()
+        .map_err(|e| anyhow::anyhow!("invalid address '{addr}': {e}"))?;
+    if !parsed.ip().is_loopback() && !allow_public_bind {
+        return Err(anyhow::anyhow!(
+            "`dtcode serve` 默认仅绑定本地回环 (127.0.0.1)。绑定 {parsed} 会把 \
+             带认证端点的 HTTP 服务暴露到路由可达的所有主机。加 \
+             `--allow-public-bind` 标志确认。"
+        ));
+    }
+    if !parsed.ip().is_loopback() {
+        eprintln!(
+            "\x1b[33m警告: serve 已绑定到 {parsed} —— 公开绑定,所有路由可达的主机都 \
+             可访问。考虑: 启用 TLS / 反向代理 / 防火墙白名单。\x1b[0m"
+        );
+    }
+    let addr = parsed.to_string();
+
+    // serve 与 daemon 共用同一套运行态装配（RFC §D2：内嵌，不并行两套）。
+    let state = assemble_serve_state(model_override, max_steps, yolo, auto).await?;
 
     // Build the HTTP app.
     let app = build_app(state);
@@ -489,7 +502,7 @@ pub async fn serve(
 /// the round-16 finding #1.
 ///
 /// Asset routes (`/` and the catch-all) accept either a valid session
-/// cookie OR an unconsumed `?token=<bootstrap>` query parameter, so the
+/// cookie OR an unconsumed one-time `?token` query parameter, so the
 /// very first SPA load still works without a separate login dance.
 pub fn build_app(state: AppState) -> axum::Router {
     use axum::routing::{delete, get, post};
@@ -588,12 +601,19 @@ pub fn build_app(state: AppState) -> axum::Router {
             "/api/memories/delete",
             post(super::serve_panels::memory_delete_handler),
         )
+        // M1b（RFC D6-2②）：daemon stop 排空期间拒绝新 turn。axum 的 layer
+        // 顺序是「后加者在外先执行」，故 gate 在 require_session 内层：
+        // 未认证请求先拿到 401，不向未认证方泄露 draining 状态；serve 直连
+        // 路径没有 Extension，gate 直通。
+        .layer(axum::middleware::from_fn(
+            crate::commands::daemon::reject_new_turns_when_draining,
+        ))
         .layer(axum::middleware::from_fn(crate::webui::require_session));
 
     // Asset router — accepts EITHER a valid session cookie OR an
-    // unconsumed `?token=<bootstrap>` query param. The webui_root
+    // unconsumed `?token` query param. The webui_root
     // handler does its own bootstrap exchange, but assets may also
-    // arrive with `?token=` before any redirect (deep links, page
+    // arrive with `?token` before any redirect (deep links, page
     // reloads). The middleware covers that case without forcing every
     // SPA route through webui_root.
     let assets = axum::Router::new()
@@ -1430,15 +1450,22 @@ async fn chat_stream_handler(
         return Ok(axum::response::Sse::new(stream).into_response());
     }
 
-    // Agent 侧 chunk sender 类型由 core 固定为 unbounded；这里在 agent 与 SSE
-    // 响应之间加一段有界转发：慢客户端积压超过 SSE_CHANNEL_CAPACITY 条事件后
-    // 断连（前端按 SSE 惯例重连），agent 后续 emit 因接收端被丢弃成为 no-op，
-    // 内存不再随慢客户端无界增长。
+    // Agent 侧 chunk sender 类型由 core 固定为 unbounded；M1b（RFC §3.1）
+    // 在 agent 与 SSE 响应之间插入广播 hub：agent → pumper → hub（broadcast
+    // 扇出）→ 本连接的订阅端 → 有界转发。慢客户端策略不变：有界通道满
+    // （或订阅端落后环形缓冲）即投递显式截断通知后断连，agent 后续 emit
+    // 因无接收端成为 no-op，内存不再随慢客户端无界增长。
     let (agent_tx, agent_rx) =
         tokio::sync::mpsc::unbounded_channel::<dtcloud_code_core::agent::StreamEvent>();
+    let hub = super::turn_hub::TurnHub::new();
+    let hub_rx = hub.subscribe();
+    // pump 消费 hub：此后 broadcast sender 只活在 pumper 里，turn 结束时
+    // 订阅端随 pumper 退出看到 Closed（与单发送端时代 drop sender 即关流
+    // 的语义等价）。
+    hub.pump_from(agent_rx);
     let (sse_tx, sse_rx) =
         tokio::sync::mpsc::channel::<dtcloud_code_core::agent::StreamEvent>(SSE_CHANNEL_CAPACITY);
-    spawn_sse_forwarder(agent_rx, sse_tx, session_id.clone());
+    spawn_sse_forwarder(hub_rx, sse_tx, session_id.clone());
     let sid = session_id.clone();
     let handle = tokio::spawn(async move {
         let mut agent = agent.lock().await;
@@ -1499,20 +1526,50 @@ const SSE_CHANNEL_CAPACITY: usize = 1024;
 /// 超时说明客户端已死，放弃并退出。
 const SSE_TRUNCATION_NOTICE_TIMEOUT_SECS: u64 = 2;
 
-/// 把 agent 的 unbounded 事件流转发进有界 SSE 通道。
+/// 把 hub 的广播流转发进有界 SSE 通道（每客户端一个订阅端）。
 ///
-/// 策略：通道满（慢客户端）时记录 warn，尽力投递一条显式
+/// 策略：有界通道满（慢客户端）时记录 warn，尽力投递一条显式
 /// `Error("stream truncated: ...")` 再退出任务——否则客户端无法区分
 /// "正常结束"与"被截断"。`sse_tx` 随任务释放，SSE body 结束，客户端
-/// 断连重连；`agent_rx` 同时被丢弃，agent 继续 emit 会因接收端关闭
-/// 立即失败（core 的 `emit` 忽略该错误），内存有界。
+/// 断连重连；订阅端同时被丢弃。订阅端整体落后超过 hub 环形缓冲
+/// （`Lagged`）视同同一截断路径；其他订阅端不受影响——多端扇出与
+/// 慢客户端隔离的回归见 `broadcast_fans_out_to_all_subscribers` /
+/// `stalled_subscriber_does_not_starve_healthy_one`（turn_hub.rs）与
+/// 本文件 `sse_pipeline_keeps_serve_semantics` 系列。
 fn spawn_sse_forwarder(
-    mut agent_rx: tokio::sync::mpsc::UnboundedReceiver<dtcloud_code_core::agent::StreamEvent>,
+    mut hub_rx: tokio::sync::broadcast::Receiver<dtcloud_code_core::agent::StreamEvent>,
     sse_tx: tokio::sync::mpsc::Sender<dtcloud_code_core::agent::StreamEvent>,
     session_id: String,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        while let Some(event) = agent_rx.recv().await {
+        loop {
+            let event = match hub_rx.recv().await {
+                Ok(event) => event,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                    tracing::warn!(
+                        session_id = %session_id,
+                        skipped,
+                        "SSE subscriber lagged behind turn hub; closing stream"
+                    );
+                    let notice = dtcloud_code_core::agent::StreamEvent::Error(format!(
+                        "stream truncated: {skipped} events skipped (client too slow)"
+                    ));
+                    if tokio::time::timeout(
+                        std::time::Duration::from_secs(SSE_TRUNCATION_NOTICE_TIMEOUT_SECS),
+                        sse_tx.send(notice),
+                    )
+                    .await
+                    .is_err()
+                    {
+                        tracing::warn!(
+                            session_id = %session_id,
+                            "截断事件投递超时（客户端已停止读取），放弃"
+                        );
+                    }
+                    break;
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            };
             match sse_tx.try_send(event) {
                 Ok(()) => {}
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
@@ -1859,15 +1916,31 @@ mod tests {
         );
     }
 
+    /// 组装完整 M1b 管线：agent unbounded → hub pumper → 订阅端 → 有界 SSE
+    /// 通道。返回 (agent 发送端, 转发任务句柄, SSE 接收端)。
+    fn spawn_sse_pipeline(
+        capacity: usize,
+    ) -> (
+        tokio::sync::mpsc::UnboundedSender<StreamEvent>,
+        tokio::task::JoinHandle<()>,
+        tokio::sync::mpsc::Receiver<StreamEvent>,
+    ) {
+        let (agent_tx, agent_rx) = tokio::sync::mpsc::unbounded_channel::<StreamEvent>();
+        let hub = crate::commands::turn_hub::TurnHub::new();
+        let hub_sub = hub.subscribe();
+        hub.pump_from(agent_rx);
+        let (sse_tx, sse_rx) = tokio::sync::mpsc::channel::<StreamEvent>(capacity);
+        let handle = spawn_sse_forwarder(hub_sub, sse_tx, "test-session".into());
+        (agent_tx, handle, sse_rx)
+    }
+
     /// Slow-client policy: once the bounded SSE channel is full, the
     /// forwarder delivers an explicit truncation notice (`Error`), exits,
-    /// and drops the agent-facing receiver so further `send`s fail
-    /// immediately instead of queueing without bound.
+    /// and drops its hub subscription so this client stops receiving —
+    /// while the agent-side pipeline stays alive for other subscribers.
     #[tokio::test]
     async fn sse_forwarder_disconnects_slow_client() {
-        let (agent_tx, agent_rx) = tokio::sync::mpsc::unbounded_channel::<StreamEvent>();
-        let (sse_tx, mut sse_rx) = tokio::sync::mpsc::channel::<StreamEvent>(2);
-        let handle = spawn_sse_forwarder(agent_rx, sse_tx, "test-session".into());
+        let (agent_tx, handle, mut sse_rx) = spawn_sse_pipeline(2);
 
         // Flood without draining: the forwarder must give up after the
         // bounded channel fills, not buffer everything upstream.
@@ -1902,19 +1975,21 @@ mod tests {
             .await
             .expect("forwarder must exit once the bounded channel is full")
             .unwrap();
+        // 截断后本客户端的流必须已终止：后续事件不再投递（sse_tx 随转发器
+        // 退出而释放），agent 侧管线继续存活、不影响其他订阅端。
+        agent_tx.send(StreamEvent::Done).unwrap();
         assert!(
-            agent_tx.send(StreamEvent::Done).is_err(),
-            "receiver must be dropped so no further backlog accumulates"
+            sse_rx.recv().await.is_none(),
+            "truncated client's stream must have ended"
         );
     }
 
     /// Healthy path: events below capacity are all forwarded, and dropping
-    /// the agent sender ends the SSE stream cleanly.
+    /// the agent sender ends the SSE stream cleanly（pumper 退出 → hub 最后
+    /// 一个 sender 释放 → 订阅端 Closed → 流结束，与单发送端时代语义一致）。
     #[tokio::test]
     async fn sse_forwarder_forwards_and_ends_on_close() {
-        let (agent_tx, agent_rx) = tokio::sync::mpsc::unbounded_channel::<StreamEvent>();
-        let (sse_tx, mut sse_rx) = tokio::sync::mpsc::channel::<StreamEvent>(8);
-        let handle = spawn_sse_forwarder(agent_rx, sse_tx, "test-session".into());
+        let (agent_tx, handle, mut sse_rx) = spawn_sse_pipeline(8);
 
         for i in 0..3 {
             agent_tx
@@ -1930,5 +2005,85 @@ mod tests {
         }
         assert_eq!(received.len(), 4, "all events must pass through in order");
         handle.await.unwrap();
+    }
+
+    /// M1b 回归（RFC §6.2 标注的最大风险点）：同一 turn 的两个 SSE 客户端
+    /// 各自完整收到同一事件序列。单发送端时代只有一个消费者能拿到事件——
+    /// 多端同时观察同一 turn 是本次广播改造的核心行为前提。
+    #[tokio::test]
+    async fn two_sse_clients_observe_same_turn() {
+        let hub = crate::commands::turn_hub::TurnHub::new();
+
+        let mut streams = Vec::new();
+        for _ in 0..2 {
+            streams.push(hub.subscribe());
+        }
+        let (agent_tx, agent_rx) = tokio::sync::mpsc::unbounded_channel::<StreamEvent>();
+        hub.pump_from(agent_rx);
+
+        for i in 0..6 {
+            agent_tx
+                .send(StreamEvent::TextDelta(format!("chunk-{i}")))
+                .unwrap();
+        }
+        agent_tx.send(StreamEvent::Done).unwrap();
+        drop(agent_tx);
+
+        for (idx, rx) in streams.iter_mut().enumerate() {
+            let mut seen = Vec::new();
+            while let Ok(event) = rx.recv().await {
+                seen.push(event);
+            }
+            assert_eq!(seen.len(), 7, "client {idx} must see every event");
+            assert!(matches!(seen.last(), Some(StreamEvent::Done)));
+            assert!(matches!(&seen[0], StreamEvent::TextDelta(t) if t == "chunk-0"));
+        }
+    }
+
+    /// M1b 回归：一个慢客户端被截断，不得影响同一 turn 的健康客户端。
+    #[tokio::test]
+    async fn slow_client_truncation_does_not_affect_others() {
+        let hub = crate::commands::turn_hub::TurnHub::new();
+
+        let (slow_tx, mut slow_rx) = tokio::sync::mpsc::channel::<StreamEvent>(2);
+        let slow_sub = hub.subscribe();
+        let (fast_tx, mut fast_rx) = tokio::sync::mpsc::channel::<StreamEvent>(64);
+        let fast_sub = hub.subscribe();
+        let (agent_tx, agent_rx) = tokio::sync::mpsc::unbounded_channel::<StreamEvent>();
+        hub.pump_from(agent_rx);
+        spawn_sse_forwarder(slow_sub, slow_tx, "slow".into());
+        spawn_sse_forwarder(fast_sub, fast_tx, "fast".into());
+
+        for i in 0..24 {
+            agent_tx
+                .send(StreamEvent::TextDelta(format!("chunk-{i}")))
+                .unwrap();
+        }
+        drop(agent_tx);
+
+        // 慢客户端：缓冲满后必须收到显式截断通知（转发器等待投递 2s，
+        // 测试持续读取即可命中）。
+        let mut slow_saw_truncation = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while let Ok(Some(event)) =
+            tokio::time::timeout(std::time::Duration::from_millis(500), slow_rx.recv()).await
+        {
+            if matches!(&event, StreamEvent::Error(msg) if msg.contains("truncated")) {
+                slow_saw_truncation = true;
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "truncation notice must arrive in time"
+            );
+        }
+        assert!(slow_saw_truncation, "slow client must be truncated");
+
+        // 健康客户端：不受影响，全量 24 条 + 通道正常关闭。
+        let mut count = 0;
+        while let Some(_event) = fast_rx.recv().await {
+            count += 1;
+        }
+        assert_eq!(count, 24, "healthy client must receive every event");
     }
 }
