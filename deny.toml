@@ -27,11 +27,6 @@ registries = []
 db-path = "$CARGO_HOME/advisory-dbs"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 ignore = [
-    # rustls TLS 1.3 跨加密级别握手消息接受（RUSTSEC-2026-0285，2026-09 复审）：
-    # 握手转录仍被认证，网络位置攻击者无法借此篡改/完成握手（advisory 原文），
-    # 实际危害有限；0.23.43 已是当前最新版，补丁版（0.23.44+）尚未发布。
-    # 上游发版后执行 cargo update -p rustls 并移除本条。
-    { id = "RUSTSEC-2026-0285", reason = "patch not yet released upstream (rustls 0.23.43 is latest); handshake transcript remains authenticated so exploitability is limited; tracked in /docs/REMAINING_TECH_DEBT.md" },
     # 复审于 2026-08（cargo-deny 0.20.2）：以下 ignore 对应的传递依赖版本与
     # 无 safe upgrade 的结论在 Cargo.lock 中仍然成立，逐条保留。
     # ratatui 0.29 依赖的 paste 旧版 RUSTSEC，无 safe upgrade，等上游修
@@ -50,6 +45,13 @@ ignore = [
     # notify 7 的 inotify 后端传递依赖 instant（作者推荐 web-time，信息级
     # unmaintained 公告，无漏洞、无安全升级路径）；等 notify 上游移除。
     { id = "RUSTSEC-2024-0384", reason = "instant unmaintained; transitive via notify 7 (inotify backend); informational, no vulnerability" },
+    # zip 三连（RUSTSEC-2026-0367/0368/0369，2026-10 批量披露）：修复版 9.0.0
+    # 跨大版本。根锁 zip 6.0.0 由 self_update 0.44 约束、desktop 锁 4.6.1 由
+    # tauri updater 约束，均无法在本仓库单侧升级；等上游适配 zip ≥9 后执行
+    # cargo update -p zip 并移除本组（与 quick-xml 两条同一跟进范式）。
+    { id = "RUSTSEC-2026-0367", reason = "zip >=9.0.0 required; pinned by self_update 0.44 (root) / tauri (desktop); tracked in /docs/REMAINING_TECH_DEBT.md" },
+    { id = "RUSTSEC-2026-0368", reason = "同上：zip 修复版需上游跨大版本升级" },
+    { id = "RUSTSEC-2026-0369", reason = "同上：zip 修复版需上游跨大版本升级" },
 ]
 
 [bans]
