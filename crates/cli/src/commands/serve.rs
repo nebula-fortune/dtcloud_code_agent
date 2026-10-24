@@ -505,6 +505,20 @@ pub async fn serve(
 /// cookie OR an unconsumed one-time `?token` query parameter, so the
 /// very first SPA load still works without a separate login dance.
 pub fn build_app(state: AppState) -> axum::Router {
+    build_app_with_auth(state, true)
+}
+
+/// daemon IPC 面变体：`/api/*` 不叠 session 鉴权（named pipe/UDS 的 DACL
+/// 仅当前用户，M3 attach 客户端无凭据）；drain gate 保留（排空语义与
+/// 面无关）。TCP 面必须走 [`build_app`]（loopback 可被本机任意进程连接）。
+pub fn build_app_ipc(state: AppState) -> axum::Router {
+    build_app_with_auth(state, false)
+}
+
+/// `require_auth = false` 仅限 daemon 的 IPC 面（D7：named pipe/UDS 的
+/// DACL 即权限边界）；serve 与 daemon TCP 面恒为 true（round-16 finding
+/// #1 的教训：/api/* 不能裸露在可被非本会话方连到的面上）。
+fn build_app_with_auth(state: AppState, require_auth: bool) -> axum::Router {
     use axum::routing::{delete, get, post};
 
     // API router — every route is gated by the session middleware. We
@@ -600,15 +614,24 @@ pub fn build_app(state: AppState) -> axum::Router {
         .route(
             "/api/memories/delete",
             post(super::serve_panels::memory_delete_handler),
-        )
-        // M1b（RFC D6-2②）：daemon stop 排空期间拒绝新 turn。axum 的 layer
-        // 顺序是「后加者在外先执行」，故 gate 在 require_session 内层：
-        // 未认证请求先拿到 401，不向未认证方泄露 draining 状态；serve 直连
-        // 路径没有 Extension，gate 直通。
-        .layer(axum::middleware::from_fn(
+        );
+
+    // M1b（RFC D6-2②）：daemon stop 排空期间拒绝新 turn。axum 的 layer
+    // 顺序是「后加者在外先执行」，故 gate 在 require_session 内层：
+    // 未认证请求先拿到 401，不向未认证方泄露 draining 状态；serve 直连
+    // 路径没有 Extension，gate 直通。
+    // M3：daemon IPC 面（require_auth=false）不叠 require_session——
+    // pipe DACL 即权限边界，attach 客户端无凭据；drain gate 保留。
+    let api = if require_auth {
+        api.layer(axum::middleware::from_fn(
             crate::commands::daemon::reject_new_turns_when_draining,
         ))
-        .layer(axum::middleware::from_fn(crate::webui::require_session));
+        .layer(axum::middleware::from_fn(crate::webui::require_session))
+    } else {
+        api.layer(axum::middleware::from_fn(
+            crate::commands::daemon::reject_new_turns_when_draining,
+        ))
+    };
 
     // Asset router — accepts EITHER a valid session cookie OR an
     // unconsumed `?token` query param. The webui_root

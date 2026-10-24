@@ -2,8 +2,10 @@
 
 use std::path::Path;
 
+pub(crate) mod attach;
 pub mod auto_distill;
 pub(crate) mod automation_api;
+pub(crate) mod bg_api;
 mod builders;
 pub mod chat;
 pub mod config_cmd;

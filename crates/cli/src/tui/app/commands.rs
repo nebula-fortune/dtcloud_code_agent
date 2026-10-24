@@ -839,8 +839,66 @@ impl TuiRuntime {
     fn cmd_bg(&mut self, s: &str) -> String {
         let prompt = s.strip_prefix("/bg").unwrap_or("").trim();
         if prompt.is_empty() {
-            "用法: /bg <prompt>  在后台执行任务".to_string()
-        } else {
+            return "用法: /bg <prompt>  在后台执行任务".to_string();
+        }
+        // M3（§D3）：attach 时 /bg 经 /daemon/bg 在 daemon 内执行——任务跨
+        // TUI 退出存活；前台 turn 仍本地（TUI turn attach 属后续切片）。
+        if let Some(client) = &self.daemon_bg {
+            let client = *client;
+            let prompt_owned = prompt.to_string();
+            return tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async move {
+                    // 与 attach REPL 同款子命令面（评审：daemon 任务跨进程
+                    // 存活，无 list/drop 入口会难清理）。
+                    if prompt_owned.is_empty() || prompt_owned == "list" {
+                        return match client.bg_list().await {
+                            Ok(rows) if rows.is_empty() => {
+                                "（daemon 内没有后台任务）".to_string()
+                            }
+                            Ok(rows) => {
+                                let mut out =
+                                    format!("\x1b[1mdaemon 后台任务 ({}):\x1b[0m", rows.len());
+                                for (id, p, status, error) in rows {
+                                    out.push_str(&format!("\n  #{id} [{status}] {p}"));
+                                    if let Some(e) = error {
+                                        out.push_str(&format!("\n        \x1b[90m{e}\x1b[0m"));
+                                    }
+                                }
+                                out
+                            }
+                            Err(e) => format!("\x1b[31m{e}\x1b[0m"),
+                        };
+                    }
+                    if let Some(drop_id) = prompt_owned.strip_prefix("drop ") {
+                        return match drop_id.trim().parse::<usize>() {
+                            Ok(id) => match client.bg_drop(id).await {
+                                Ok(true) => format!("\x1b[32m✓ Dropped bg #{id}\x1b[0m"),
+                                Ok(false) => format!("\x1b[33mNo bg session #{id}\x1b[0m"),
+                                Err(e) => format!("\x1b[31m{e}\x1b[0m"),
+                            },
+                            Err(_) => "\x1b[33m用法:\x1b[0m /bg drop <N>".to_string(),
+                        };
+                    }
+                    if let Some(cancel_id) = prompt_owned.strip_prefix("cancel ") {
+                        return match cancel_id.trim().parse::<usize>() {
+                            Ok(id) => match client.bg_cancel(id).await {
+                                Ok(true) => format!("\x1b[32m✓ Cancelled bg #{id}\x1b[0m"),
+                                Ok(false) => format!("\x1b[33mbg #{id} 不在运行中\x1b[0m"),
+                                Err(e) => format!("\x1b[31m{e}\x1b[0m"),
+                            },
+                            Err(_) => "\x1b[33m用法:\x1b[0m /bg cancel <N>".to_string(),
+                        };
+                    }
+                    match client.bg_spawn(&prompt_owned).await {
+                        Ok(id) => format!(
+                            "\x1b[1;36m[bg #{id} spawned in daemon]\x1b[0m {prompt_owned}\n\x1b[90m（daemon 内执行：TUI 退出后任务继续）\x1b[0m"
+                        ),
+                        Err(e) => format!("\x1b[31m{e}\x1b[0m"),
+                    }
+                })
+            });
+        }
+        {
             // Round-2 review fix: share the TUI's
             // quota_log with the spawned agent so its
             // `Chunk::Usage` events append to the same

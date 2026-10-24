@@ -7,6 +7,7 @@ use std::sync::Arc;
 mod handlers;
 
 pub use handlers::{handle_slash_command, SlashCommandResult};
+pub(crate) mod attach_repl;
 
 use dtcloud_code_core::error::Result as CoreResult;
 use dtcloud_code_core::session_manager::{AgentFactory, SessionManager};
@@ -175,7 +176,21 @@ pub async fn chat(
     yolo: bool,
     auto: bool,
     resume: Option<&str>,
+    daemon: bool,
 ) -> anyhow::Result<()> {
+    // M3 attach（RFC §D3）：`chat --daemon` 不建本地 Agent——turn 经 IPC 走
+    // daemon 的 /api/chat/stream（SSE），/bg 走 /daemon/bg。必须先于
+    // ensure_providers_or_guide：attach 模式不需要本地 provider 配置。
+    if daemon {
+        let client = super::attach::AttachClient;
+        if !client.daemon_running().await {
+            anyhow::bail!(
+                "attach 模式需要常驻 daemon：请先运行 `dtcode daemon start`（或去掉 --daemon 用本地模式）"
+            );
+        }
+        return attach_repl::run_repl_attached(client).await;
+    }
+
     // Load config; if no API key is configured and we're on a TTY, guide the
     // user through entering one instead of bailing.
     let config = crate::commands::ensure_providers_or_guide(model_override)?;
@@ -249,10 +264,25 @@ pub async fn chat_tui(
     _yolo: bool,
     auto: bool,
     resume: Option<&str>,
+    daemon: bool,
 ) -> anyhow::Result<()> {
     // Load config; if no API key is configured and we're on a TTY, guide the
     // user through entering one instead of bailing.
     let config = crate::commands::ensure_providers_or_guide(model_override)?;
+
+    // M3（§D3）：TUI 的 /bg 双模式——daemon 在运行且显式 --daemon 时，/bg
+    // 经 /daemon/bg 在 daemon 内执行（跨 TUI 退出存活）；前台 turn 仍本地。
+    let daemon_bg = if daemon {
+        let client = super::attach::AttachClient;
+        if !client.daemon_running().await {
+            anyhow::bail!(
+                "attach 模式需要常驻 daemon：请先运行 `dtcode daemon start`（或去掉 --daemon）"
+            );
+        }
+        Some(client)
+    } else {
+        None
+    };
 
     // Shared agent prelude (see `commands::setup_provider_and_registry`).
     let setup =
@@ -329,6 +359,7 @@ pub async fn chat_tui(
         ),
         config,
         yolo: _yolo,
+        daemon_bg,
         quota_log,
         mcp_disclosure: setup.mcp_disclosure,
         codemode: setup.codemode.clone(),
