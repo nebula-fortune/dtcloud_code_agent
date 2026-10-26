@@ -258,6 +258,113 @@ pub(crate) async fn daemon_chat_cancel(state: &State<'_, AppState>) -> Result<()
         .map_err(|e| e.to_string())
 }
 
+/// `/bg` 斜杠参数解析结果（子命令语义与终端 REPL /bg 对齐，
+/// crates/cli/src/commands/chat/handlers/background.rs；cancel 为
+/// daemon BgManager 独有能力，AttachClient 直接可用）。
+#[derive(Debug)]
+pub(crate) enum BgAction {
+    /// 无参 / 非法子命令：回用法说明。
+    Help,
+    /// `/bg list`：列出 daemon 后台任务。
+    List,
+    /// `/bg cancel <N>`：协作取消。
+    Cancel(usize),
+    /// `/bg drop <N>`：从列表移除。
+    Drop(usize),
+    /// 其余整体作为后台 prompt 提交。
+    Spawn(String),
+}
+
+/// 解析 `/bg ...` 斜杠命令（纯函数，可测；入参已 trim，以 `/bg` 开头）。
+/// 与 REPL 的差异：bare `cancel`/`drop`（无 id）回用法说明而非当 prompt
+/// 提交——REPL 会把 "/bg drop" 当后台任务文本，属于明显误触，桌面端不做。
+pub(crate) fn parse_bg_command(trimmed: &str) -> BgAction {
+    let rest = trimmed.strip_prefix("/bg").unwrap_or("").trim();
+    let (head, tail) = match rest.split_once(' ') {
+        Some((h, t)) => (h, t.trim()),
+        None => (rest, ""),
+    };
+    match head {
+        "" => BgAction::Help,
+        "list" if tail.is_empty() => BgAction::List,
+        "cancel" => match tail.parse::<usize>() {
+            Ok(id) => BgAction::Cancel(id),
+            Err(_) => BgAction::Help,
+        },
+        "drop" => match tail.parse::<usize>() {
+            Ok(id) => BgAction::Drop(id),
+            Err(_) => BgAction::Help,
+        },
+        // 其余整体作为 prompt（与 REPL 相同：拿整个 rest，不做关键词猜测）。
+        _ => BgAction::Spawn(rest.to_string()),
+    }
+}
+
+/// shared 模式的 `/bg` 斜杠命令（评审 C4）：路由 daemon `/daemon/bg` 族，
+/// 事件形状与本地斜杠命令一致（text + done），前端零改动。
+pub(crate) async fn daemon_bg_command(app: &tauri::AppHandle, trimmed: &str) -> Result<(), String> {
+    let client = ensure_daemon_available().await?;
+    let text = match parse_bg_command(trimmed) {
+        BgAction::Help => {
+            "用法：`/bg <prompt>` 提交后台任务 | `/bg list` 查看列表 | `/bg cancel <N>` 取消 | `/bg drop <N>` 移除"
+                .to_string()
+        }
+        BgAction::List => match client.bg_list().await {
+            Ok(rows) if rows.is_empty() => "没有后台任务。".to_string(),
+            Ok(rows) => {
+                let mut s = format!("**后台任务 ({})**\n\n", rows.len());
+                for (id, prompt, status, error) in rows {
+                    let status_zh = match status.as_str() {
+                        "running" => "运行中",
+                        "done" => "已完成",
+                        "error" => "错误",
+                        other => other,
+                    };
+                    s.push_str(&format!("- `#{id}` **{status_zh}** {prompt}"));
+                    if let Some(e) = error {
+                        s.push_str(&format!("（{e}）"));
+                    }
+                    s.push('\n');
+                }
+                s.push_str("\n`/bg cancel <N>` 取消，`/bg drop <N>` 移除。");
+                s
+            }
+            Err(e) => format!("[daemon_off] {e}"),
+        },
+        BgAction::Spawn(prompt) => match client.bg_spawn(&prompt).await {
+            Ok(id) => format!(
+                "✅ 后台任务已提交 `#{id}`：{prompt}\n\n`/bg list` 查看进度，`/bg cancel {id}` 取消。"
+            ),
+            Err(e) => format!("❌ 后台任务提交失败：{e}"),
+        },
+        BgAction::Cancel(id) => match client.bg_cancel(id).await {
+            Ok(true) => format!("✅ 已请求取消 `#{id}`（协作取消，终态以 `/bg list` 为准）。"),
+            Ok(false) => format!("⚠️ `#{id}` 未处于可取消状态（可能已完成）。"),
+            Err(e) => format!("❌ 取消失败：{e}"),
+        },
+        BgAction::Drop(id) => match client.bg_drop(id).await {
+            Ok(true) => format!("✅ 已移除 `#{id}`。"),
+            Ok(false) => format!("⚠️ 没有后台任务 `#{id}`。"),
+            Err(e) => format!("❌ 移除失败：{e}"),
+        },
+    };
+    let _ = app.emit(
+        "chat-event",
+        ToolEvent {
+            event_type: "text".into(),
+            data: text,
+        },
+    );
+    let _ = app.emit(
+        "chat-event",
+        ToolEvent {
+            event_type: "done".into(),
+            data: String::new(),
+        },
+    );
+    Ok(())
+}
+
 /// 当前是否共享模式（配置读取；chat.rs 的分支判定用）。
 pub(crate) async fn is_shared_mode() -> bool {
     tokio::task::spawn_blocking(|| {
@@ -299,6 +406,36 @@ mod tests {
     fn daemon_mode_toml_rejects_corrupt_config() {
         // 现有文件损坏 → 显式报错，不静默改坏（与 write_config_toml 同纪律）。
         assert!(set_daemon_mode_in_toml("][ not toml ][", "shared").is_err());
+    }
+
+    #[test]
+    fn parse_bg_command_matches_repl_subcommand_semantics() {
+        use super::{parse_bg_command, BgAction};
+        assert!(matches!(parse_bg_command("/bg"), BgAction::Help));
+        assert!(matches!(parse_bg_command("/bg  "), BgAction::Help));
+        assert!(matches!(parse_bg_command("/bg list"), BgAction::List));
+        assert!(matches!(
+            parse_bg_command("/bg cancel 3"),
+            BgAction::Cancel(3)
+        ));
+        assert!(matches!(parse_bg_command("/bg drop 7"), BgAction::Drop(7)));
+        // 非法子命令参数 → 用法说明（与 REPL 的用法回显一致）。
+        assert!(matches!(parse_bg_command("/bg cancel x"), BgAction::Help));
+        assert!(matches!(parse_bg_command("/bg drop"), BgAction::Help));
+        // 其余整体作为 prompt（与 REPL 相同：不做关键词猜测）。
+        match parse_bg_command("/bg 跑一遍测试并汇总") {
+            BgAction::Spawn(p) => assert_eq!(p, "跑一遍测试并汇总"),
+            other => panic!("应为 Spawn，实际 {other:?}"),
+        }
+        match parse_bg_command("/bg listxx") {
+            BgAction::Spawn(p) => assert_eq!(p, "listxx"),
+            other => panic!("listxx 不是子命令，应为 Spawn，实际 {other:?}"),
+        }
+        // prompt 保留完整 rest（含类似子命令的前缀词）。
+        match parse_bg_command("/bg list extra") {
+            BgAction::Spawn(p) => assert_eq!(p, "list extra"),
+            other => panic!("应为 Spawn，实际 {other:?}"),
+        }
     }
 
     #[test]

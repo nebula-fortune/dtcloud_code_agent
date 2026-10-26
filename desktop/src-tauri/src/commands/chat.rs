@@ -77,11 +77,6 @@ pub async fn chat_send(
             );
         }
     }
-    // M4（RFC §D3 Desktop 行）：shared 模式下 chat 流经 IPC 走共享 daemon
-    //（本地不建 Agent）；in_process 维持现状。传输层骨架之外的命令不分支。
-    if super::daemon::is_shared_mode().await {
-        return super::daemon::daemon_chat_send(&app, &state, &message, mode.as_deref()).await;
-    }
     // 按字符(非字节)截断日志预览，避免中文消息在多字节字符中间切断 panic。
     let preview: String = message.chars().take(50).collect();
     eprintln!("[chat_send] 收到消息: {preview}");
@@ -249,6 +244,11 @@ pub async fn chat_send(
         return Ok(());
     }
     if trimmed == "/bg" || trimmed.starts_with("/bg ") {
+        // 评审 C4：shared 模式下 /bg 路由到 daemon BgManager（/daemon/bg 族，
+        // AttachClient 现成方法），不再占位；in_process 维持原提示。
+        if super::daemon::is_shared_mode().await {
+            return super::daemon::daemon_bg_command(&app, trimmed).await;
+        }
         let text = "后台任务功能暂未在桌面端实现，请使用终端版 (`/bg <prompt>`) 执行。".to_string();
         let _ = app.emit(
             "chat-event",
@@ -283,6 +283,15 @@ pub async fn chat_send(
             },
         );
         return Ok(());
+    }
+
+    // M4（RFC §D3 Desktop 行）：shared 模式下 chat 流经 IPC 走共享 daemon
+    //（本地不建 Agent）；in_process 维持现状。评审 C4：本分支必须在斜杠
+    // 命令拦截之后——/mode /model /compact /distill 是双模式一致的本地
+    // 展示型命令，/bg 在 shared 下已路由 daemon；拦截若在分支之后，斜杠
+    // 文本会被原样发给 daemon 当普通消息，静默失效并污染对话历史。
+    if super::daemon::is_shared_mode().await {
+        return super::daemon::daemon_chat_send(&app, &state, &message, mode.as_deref()).await;
     }
 
     ensure_initialized(&state).await?;
