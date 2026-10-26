@@ -28,6 +28,9 @@ chrono = { workspace = true, features = ["serde"] }
 uuid = { workspace = true }
 # Batch 7.2 M2 automations 调度：cron 表达式解析（进根 workspace.dependencies）
 cron = { workspace = true }
+# Batch 7.2 M4：daemon IPC 客户端下沉 core（RFC §3.1——供 Tauri command 复用），
+# 错误路径沿用 anyhow（根 workspace 已有）。
+anyhow = { workspace = true }
 sha2 = { workspace = true }
 base64 = { workspace = true }
 dtcloud-code-config = { workspace = true }

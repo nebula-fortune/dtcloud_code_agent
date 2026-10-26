@@ -31,29 +31,12 @@ const DEFAULT_STOP_TIMEOUT_SECS: u64 = 120;
 /// `--force` abort 后等待任务收尾的宽限窗口（abort 是异步生效的）。
 const FORCE_ABORT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// 控制面响应大小上限（防异常服务端；响应都是小 JSON）。
-const MAX_RESPONSE_BYTES: usize = 256 * 1024;
-
-/// Windows named pipe 名（D1：首个实例以 first_pipe_instance 独占创建，
-/// 创建权即单实例锁）。
-#[cfg(windows)]
-pub const PIPE_NAME: &str = r"\\.\pipe\dtcloud-code-daemon";
-
-/// Unix socket 路径（D1：`$XDG_RUNTIME_DIR` 优先，回退数据目录；
-/// bind 即锁，陈旧 socket 连接失败后清理重绑）。
 #[cfg(unix)]
-pub fn daemon_sock_path() -> std::path::PathBuf {
-    if let Ok(runtime) = std::env::var("XDG_RUNTIME_DIR") {
-        if !runtime.is_empty() {
-            let dir = std::path::Path::new(&runtime).join("dtcloud-code");
-            let _ = std::fs::create_dir_all(&dir);
-            return dir.join("daemon.sock");
-        }
-    }
-    dtcloud_code_core::util::dtcloud_data_dir()
-        .unwrap_or_else(|| std::path::PathBuf::from("/tmp"))
-        .join("daemon.sock")
-}
+pub use dtcloud_code_core::daemon_client::daemon_sock_path;
+/// 控制面响应大小上限（防异常服务端；响应都是小 JSON）。
+/// 端点定义下沉 core（M4：客户端供 Tauri command 复用，服务端仍在本模块）。
+#[cfg(windows)]
+pub use dtcloud_code_core::daemon_client::PIPE_NAME;
 
 #[derive(Debug, Subcommand)]
 pub enum DaemonCommands {
@@ -559,14 +542,8 @@ fn http_post(path: &str, body: &str) -> String {
     )
 }
 
-/// 客户端侧：把响应字节切成 (status, body)。
-pub fn parse_control_response(raw: &[u8]) -> Option<(u16, String)> {
-    let text = std::str::from_utf8(raw).ok()?;
-    let (head, body) = text.split_once("\r\n\r\n")?;
-    let status_line = head.lines().next()?;
-    let status: u16 = status_line.split_whitespace().nth(1)?.parse().ok()?;
-    Some((status, body.to_string()))
-}
+// (status, body) 切分同步下沉 core（Desktop Tauri command 复用）。
+pub use dtcloud_code_core::daemon_client::parse_control_response;
 
 /// 通用控制面客户端（CLI 子命令与 TUI `/automation` 等薄客户端复用）：
 /// 带 body 的任意 method 请求，返回 (status, body)。daemon 未运行时 Err。
@@ -592,92 +569,12 @@ pub(crate) async fn control_request(
     parse_control_response(&resp).ok_or_else(|| anyhow::anyhow!("bad daemon response"))
 }
 
-/// 返回 (体起始偏移, Content-Length)。头部未完整时 None。
-fn split_http_response(buf: &[u8]) -> Option<(usize, usize)> {
-    let pos = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
-    let head = std::str::from_utf8(&buf[..pos]).ok()?;
-    let mut content_length = 0usize;
-    for line in head.split("\r\n") {
-        if let Some((key, value)) = line.split_once(':') {
-            if key.trim().eq_ignore_ascii_case("content-length") {
-                content_length = value.trim().parse().ok()?;
-            }
-        }
-    }
-    Some((pos + 4, content_length))
-}
-
-/// 按「头部 + Content-Length」读完整响应。axum 默认 keep-alive，M1a 那种
-/// 读到 EOF 的方式会永远挂起；EOF（对端半关闭）作为兼容路径保留。
-async fn read_full_response<S>(conn: &mut S) -> std::io::Result<Vec<u8>>
-where
-    S: tokio::io::AsyncRead + Unpin,
-{
-    use tokio::io::AsyncReadExt;
-    let mut buf: Vec<u8> = Vec::new();
-    let mut chunk = [0u8; 4096];
-    let (body_start, body_len) = loop {
-        let n = conn.read(&mut chunk).await?;
-        if n == 0 {
-            return Ok(buf);
-        }
-        buf.extend_from_slice(&chunk[..n]);
-        if let Some(split) = split_http_response(&buf) {
-            break split;
-        }
-        if buf.len() > MAX_RESPONSE_BYTES {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "daemon response too large",
-            ));
-        }
-    };
-    let want = body_start + body_len;
-    while buf.len() < want {
-        let n = conn.read(&mut chunk).await?;
-        if n == 0 {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-    }
-    Ok(buf)
-}
-
 // ── 平台监听/连接 ─────────────────────────────────────────────
 
 #[cfg(windows)]
 pub(crate) mod transport {
+    //! Windows named pipe 服务端（M4 起客户端在 core::daemon_client）。
     use super::PIPE_NAME;
-    use tokio::io::AsyncWriteExt;
-
-    /// 客户端连接重试：吸收 ERROR_PIPE_BUSY 窗口（M1b 收紧——M1a 把一切
-    /// open 失败都当「未运行」，会把忙碌的运行中实例误判为已停止）。
-    const CONNECT_RETRY_ATTEMPTS: u32 = 40;
-    const CONNECT_RETRY_MS: u64 = 50;
-
-    /// ERROR_PIPE_BUSY(231)：实例存在但全部被占用 ⇒ daemon 在运行。
-    fn is_pipe_busy(err: &std::io::Error) -> bool {
-        err.raw_os_error() == Some(231)
-    }
-
-    /// 单实例探测：pipe 可连（或忙）⇒ 已有实例；FILE_NOT_FOUND 允许短暂
-    /// 重试以吸收首个实例的创建窗口，其余错误视为未运行。
-    pub async fn already_running() -> bool {
-        for attempt in 0..CONNECT_RETRY_ATTEMPTS {
-            match tokio::net::windows::named_pipe::ClientOptions::new().open(PIPE_NAME) {
-                Ok(_) => return true,
-                Err(e) if is_pipe_busy(&e) => return true,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    if attempt + 1 == CONNECT_RETRY_ATTEMPTS {
-                        return false;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(CONNECT_RETRY_MS)).await;
-                }
-                Err(_) => return false,
-            }
-        }
-        false
-    }
 
     /// 服务端句柄：首个实例以 first_pipe_instance 创建（创建权即锁）。
     /// 记住绑定的 pipe 名——accept 补位下一实例时必须用同一个名字；
@@ -726,66 +623,18 @@ pub(crate) mod transport {
         listener.accept().await
     }
 
-    async fn open_client(
-        pipe: &str,
-    ) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
-        let mut last: Option<std::io::Error> = None;
-        for _ in 0..CONNECT_RETRY_ATTEMPTS {
-            match tokio::net::windows::named_pipe::ClientOptions::new().open(pipe) {
-                Ok(conn) => return Ok(conn),
-                Err(e) if is_pipe_busy(&e) => {
-                    last = Some(e);
-                    tokio::time::sleep(std::time::Duration::from_millis(CONNECT_RETRY_MS)).await;
-                }
-                // FILE_NOT_FOUND：实例换手（旧实例断开、新实例尚未就位）的
-                // 瞬态窗口——与 already_running 同一收紧逻辑，短暂重试吸收。
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    last = Some(e);
-                    tokio::time::sleep(std::time::Duration::from_millis(CONNECT_RETRY_MS)).await;
-                }
-                Err(e) => return Err(e),
-            }
-        }
-        Err(last.unwrap_or_else(|| std::io::Error::other("named pipe busy")))
-    }
-
-    /// 控制面客户端：连 pipe、发请求、按 Content-Length 读完整响应。
-    pub async fn request_on(pipe: &str, raw_request: &[u8]) -> std::io::Result<Vec<u8>> {
-        let mut conn = open_client(pipe).await?;
-        conn.write_all(raw_request).await?;
-        conn.flush().await?;
-        super::read_full_response(&mut conn).await
-    }
-
-    pub async fn request(raw_request: &[u8]) -> std::io::Result<Vec<u8>> {
-        request_on(PIPE_NAME, raw_request).await
-    }
-
-    /// 流式客户端（attach/SSE 用）：连 pipe、发请求，把连接交回调用方增量读
-    /// 响应体——SSE 无 Content-Length，控制面的整读不适用。连接复用
-    /// `open_client` 的 ERROR_PIPE_BUSY 重试。
-    pub async fn connect_write(
-        raw_request: &[u8],
-    ) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
-        let mut conn = open_client(PIPE_NAME).await?;
-        conn.write_all(raw_request).await?;
-        conn.flush().await?;
-        Ok(conn)
-    }
+    // 客户端传输（M4 下沉 core，薄转发保持调用点不变）。request_on 仅测试
+    // 用（自定义端点），非测试构建允许未用。
+    #[allow(unused_imports)]
+    pub(crate) use dtcloud_code_core::daemon_client::transport::{
+        already_running, connect_write, request, request_on,
+    };
 }
 
 #[cfg(unix)]
 pub(crate) mod transport {
+    //! Unix domain socket 服务端（M4 起客户端在 core::daemon_client）。
     use super::daemon_sock_path;
-    use tokio::io::AsyncWriteExt;
-
-    pub async fn already_running() -> bool {
-        let path = daemon_sock_path();
-        if !path.exists() {
-            return false;
-        }
-        tokio::net::UnixStream::connect(&path).await.is_ok()
-    }
 
     pub struct Listener {
         inner: tokio::net::UnixListener,
@@ -826,35 +675,20 @@ pub(crate) mod transport {
         }
     }
 
+    /// 服务端 accept 辅助（评审 M4-M1：accept 属服务端职责，不下沉——
+    /// 主循环与 IPC 测试双平台同调 transport::next_connection）。
     pub type Incoming = tokio::net::UnixStream;
 
     pub async fn next_connection(listener: &mut Listener) -> std::io::Result<Incoming> {
         listener.inner.accept().await.map(|(s, _)| s)
     }
 
-    /// 控制面客户端：连 UDS、发请求、按 Content-Length 读完整响应。
-    pub async fn request_on(
-        path: &std::path::Path,
-        raw_request: &[u8],
-    ) -> std::io::Result<Vec<u8>> {
-        let mut conn = tokio::net::UnixStream::connect(path).await?;
-        conn.write_all(raw_request).await?;
-        conn.flush().await?;
-        super::read_full_response(&mut conn).await
-    }
-
-    pub async fn request(raw_request: &[u8]) -> std::io::Result<Vec<u8>> {
-        request_on(&daemon_sock_path(), raw_request).await
-    }
-
-    /// 流式客户端（attach/SSE 用）：连 socket、发请求，把连接交回调用方
-    /// 增量读响应体（SSE 无 Content-Length，控制面的整读不适用）。
-    pub async fn connect_write(raw_request: &[u8]) -> std::io::Result<tokio::net::UnixStream> {
-        let mut conn = tokio::net::UnixStream::connect(daemon_sock_path()).await?;
-        conn.write_all(raw_request).await?;
-        conn.flush().await?;
-        Ok(conn)
-    }
+    // 客户端传输（M4 下沉 core，薄转发保持调用点不变）。request_on 仅测试
+    // 用（自定义端点），非测试构建允许未用。
+    #[allow(unused_imports)]
+    pub(crate) use dtcloud_code_core::daemon_client::transport::{
+        already_running, connect_write, request, request_on,
+    };
 }
 
 /// `daemon status`：打印运行信息；未运行退出码 3（供脚本判断）。

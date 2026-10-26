@@ -25,6 +25,7 @@ pub mod checkpoint;
 pub mod compaction;
 pub mod content_tag;
 pub mod coordinator;
+pub mod daemon_client;
 pub mod distill;
 pub mod dtcloud;
 pub mod error;

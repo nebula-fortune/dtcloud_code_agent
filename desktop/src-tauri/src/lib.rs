@@ -75,6 +75,10 @@ pub fn run() {
             commands::chat_cancel,
             commands::chat_pending_turn,
             commands::chat_resume_turn,
+            // daemon 连接模式（M4）
+            commands::get_daemon_connection_mode,
+            commands::set_daemon_connection_mode,
+            commands::list_sessions,
             // 模型配置
             commands::get_model_config,
             commands::set_model_config,

@@ -77,6 +77,11 @@ pub async fn chat_send(
             );
         }
     }
+    // M4（RFC §D3 Desktop 行）：shared 模式下 chat 流经 IPC 走共享 daemon
+    //（本地不建 Agent）；in_process 维持现状。传输层骨架之外的命令不分支。
+    if super::daemon::is_shared_mode().await {
+        return super::daemon::daemon_chat_send(&app, &state, &message, mode.as_deref()).await;
+    }
     // 按字符(非字节)截断日志预览，避免中文消息在多字节字符中间切断 panic。
     let preview: String = message.chars().take(50).collect();
     eprintln!("[chat_send] 收到消息: {preview}");
@@ -480,8 +485,12 @@ fn is_plan_read_only_tool(name: &str) -> bool {
 
 /// 取消当前 AI 对话：触发 chat_send 存入 AppState 的取消令牌，
 /// core 的 agent 循环 / 流式读取 / 工具执行会响应并中止当前 turn。
+/// shared 模式下改为 daemon 侧 abort（与 WebUI cancel 同语义）。
 #[tauri::command]
 pub async fn chat_cancel(state: State<'_, AppState>) -> Result<(), String> {
+    if super::daemon::is_shared_mode().await {
+        return super::daemon::daemon_chat_cancel(&state).await;
+    }
     state.chat_cancel_token.lock().await.cancel();
     Ok(())
 }

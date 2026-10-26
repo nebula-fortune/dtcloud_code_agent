@@ -144,6 +144,12 @@ pub struct Config {
     /// 加载器也不会把项目层这段合并进运行时配置。
     #[serde(default)]
     pub workspace: WorkspaceConfig,
+
+    /// daemon 连接模式（Batch 7.2 M4，RFC §D3）：`in_process`（默认）|
+    /// `shared`。仅影响客户端（Desktop/TUI attach），不改变 daemon 自身的
+    /// opt-in 生命周期（D6-1：永不隐式拉起）。
+    #[serde(default)]
+    pub daemon: DaemonConfig,
 }
 
 /// 工作区信任配置（`[workspace]` 段）。

@@ -87,6 +87,16 @@ export const tauriChatPendingTurn = () =>
 export const tauriChatResumeTurn = () =>
   invoke<boolean>("chat_resume_turn");
 
+// ── Daemon 连接模式（M4，RFC §D3 Desktop 行）──
+export const tauriGetDaemonConnectionMode = () =>
+  invoke<string>("get_daemon_connection_mode");
+
+export const tauriSetDaemonConnectionMode = (mode: string) =>
+  invoke<void>("set_daemon_connection_mode", { mode });
+
+export const tauriListSessions = () =>
+  invoke<{ sessions: { id: string; task_summary: string; status: string; model: string; updated_at: string; message_count: number; turn_count: number; recovery_point: string }[] }>("list_sessions");
+
 // ── Terminal ──
 export const tauriTerminalCreate = (cwd?: string) =>
   invoke<number>("terminal_create", { cwd: cwd ?? null });

@@ -6,6 +6,7 @@ import i18n from "../../i18n";
 import { tauriGatewayTransport } from "../../lib/gatewayTransport";
 import { SettingsAboutSection } from "../settings/SettingsAboutSection";
 import { SettingsAppearanceSection, type EditorSettings } from "../settings/SettingsAppearanceSection";
+import { SettingsConnectionSection } from "../settings/SettingsConnectionSection";
 import { SettingsModelSection } from "../settings/SettingsModelSection";
 import { SettingsPerformanceSection } from "../settings/SettingsPerformanceSection";
 
@@ -57,6 +58,13 @@ export function DesktopSettingsModal({ open, onClose }: DesktopSettingsModalProp
       icon: "agent",
       descriptionKey: "settings.descModel",
       render: () => <SettingsModelSection />,
+    },
+    {
+      id: "daemon",
+      labelKey: "settings.tabs.daemon",
+      icon: "history",
+      descriptionKey: "settings.descDaemon",
+      render: () => <SettingsConnectionSection />,
     },
     {
       id: "officialAccount",
