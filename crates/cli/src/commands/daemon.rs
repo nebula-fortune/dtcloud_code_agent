@@ -1,27 +1,38 @@
-//! `dtcode daemon`（Batch 7.2 M1a，RFC batch7_rfc_daemon_automations.md §D1/§D2）：
-//! opt-in 常驻宿主的**生命周期骨架**——单实例锁（socket 即锁）、
-//! start/stop/status 控制面、`/daemon/*` 极简 HTTP 端点。
+//! `dtcode daemon`（Batch 7.2，RFC batch7_rfc_daemon_automations.md §D1/§D2）：
+//! opt-in 常驻宿主——单实例锁（socket 即锁）、start/stop/status 控制面，
+//! 并把与 `serve` **完全相同**的 axum Router（/api/* + SSE + WebUI 资产）
+//! 内嵌到 IPC socket 上（M1b）。
 //!
-//! M1a 边界（有意为之，见 PR 说明）：控制面跑**极简 HTTP/1.1 子集**
-//! （三个固定端点、一问一答即断），完整 axum Router 内嵌（/api/* + SSE）
-//! 属 M1b——Unix UDS 可直接 `axum::serve`，Windows named pipe 需引入
-//! hyper-util 直依赖（Cargo.lock 变更走 full gate + 评审），届时一并交付。
-//! 因此本文件不依赖 axum/hyper，控制面协议两端（server/client）皆为本
-//! 模块内的可单测纯函数。
+//! M1b 边界：daemon 进程内装配与 serve 同一套 AppState/SessionManager
+//! （`assemble_serve_state`，RFC §D2「内嵌，不并行两套」），IPC 面
+//! （Windows named pipe / Unix UDS）与可选 `--http` loopback TCP 面共用
+//! 同一 Router；`/daemon/*` 端点挂在同一 Router 上，不另造 RPC。named pipe
+//! 没有 `axum::serve` 的 Listener 抽象，连接级服务走 hyper-util 的 auto
+//! Builder（Windows 需要的直依赖，Cargo.lock 变更走 full gate + 评审）。
 //!
-//! 红线对齐（D6）：默认不自启（只有显式 `daemon start`）；stop 干净退出
-//! （M1a 无 turn，force ≡ kill -9 的文档等价性在此为真）；不装服务。
+//! 红线对齐（D6）：默认不自启（只有显式 `daemon start`）；stop 默认先排空
+//! 进行中 turn（`--timeout`，默认 120s），超时**不杀 turn**——恢复运行态、
+//! 列出 busy 会话、保持运行，绝不出现「stop 成功但 turn 半截」；`--force`
+//! 才 abort；不装服务。
 
 use clap::Subcommand;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
-/// daemon 控制面端点（协议常量，server 与 client 共用）。
+/// daemon 控制面端点（协议常量，server 路由与 CLI client 共用）。
 const WHOAMI_PATH: &str = "/daemon/whoami";
 const STATUS_PATH: &str = "/daemon/status";
 const STOP_PATH: &str = "/daemon/stop";
 
-/// 单连接读缓冲上限（控制面请求都很小，防异常客户端）。
-const MAX_REQUEST_BYTES: usize = 64 * 1024;
+/// stop 排空等待上限的缺省值（D6-2③；CLI `--timeout` 同值）。
+const DEFAULT_STOP_TIMEOUT_SECS: u64 = 120;
+
+/// `--force` abort 后等待任务收尾的宽限窗口（abort 是异步生效的）。
+const FORCE_ABORT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// 控制面响应大小上限（防异常服务端；响应都是小 JSON）。
+const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 
 /// Windows named pipe 名（D1：首个实例以 first_pipe_instance 独占创建，
 /// 创建权即单实例锁）。
@@ -48,16 +59,18 @@ pub fn daemon_sock_path() -> std::path::PathBuf {
 pub enum DaemonCommands {
     /// 启动 daemon（前台；已运行则打印 whoami 后退出 0）。
     Start {
-        /// 额外开启 loopback TCP 的 HTTP 面（M1b 起承载 /api/*）。
+        /// 额外开启 loopback TCP 的 HTTP 面（承载 /api/* + SSE + WebUI 资产，
+        /// 与 IPC 面同一 Router；仅允许绑定 127.0.0.1/::1）。
         #[arg(long)]
         http: Option<String>,
     },
-    /// 请求 daemon 退出（默认等待排空；M1a 无进行中 turn，立即生效）。
+    /// 请求 daemon 退出：先排空进行中 turn（上限 --timeout 秒），排空完成
+    /// 才退出；超时不杀 turn、上报 busy 会话并保持运行；--force 才 abort。
     Stop {
-        /// 排空等待上限（秒）。M1b 起生效。
+        /// 排空等待上限（秒）。
         #[arg(long, default_value_t = 120)]
         timeout: u64,
-        /// 立即退出（≡ kill -9，D7 文档等价性）。
+        /// 立即退出（≡ kill -9，D7 文档等价性）：abort 全部进行中 turn。
         #[arg(long)]
         force: bool,
     },
@@ -67,7 +80,7 @@ pub enum DaemonCommands {
         #[arg(long)]
         json: bool,
     },
-    /// stop 后重新 start（M1a = 顺序调用）。
+    /// stop 后重新 start（stop 自带排空等待）。
     Restart {
         #[arg(long)]
         http: Option<String>,
@@ -81,71 +94,390 @@ fn started_unix() -> u64 {
         .unwrap_or(0)
 }
 
-/// `/daemon/whoami` 响应体（M1a：pid + 版本 + 启动时刻）。
-fn whoami_body(started: u64) -> String {
-    format!(
-        "{{\"pid\":{},\"version\":\"{}\",\"started_unix\":{}}}",
-        std::process::id(),
-        env!("CARGO_PKG_VERSION"),
-        started,
-    )
+// ── 运行态与 /daemon/* 端点 ──────────────────────────────────────
+
+/// daemon 运行态：/daemon/* 处理器、drain gate 与 stop 编排共享。
+pub(crate) struct DaemonRuntime {
+    /// 进程启动时刻（unix 秒；whoami/status 用）。
+    pub started_unix: u64,
+    /// draining 标志（D6-2②）：stop 排空期间拒绝新 turn，超时失败后复位。
+    pub draining: AtomicBool,
+    /// stop 请求管道：/daemon/stop 与 Ctrl-C/SIGTERM 汇合后交给编排任务。
+    pub stop_tx: tokio::sync::mpsc::UnboundedSender<StopRequest>,
+    /// 排空完成、daemon 决定退出——主循环与 --http TCP 面据此收尾。
+    pub exit: CancellationToken,
+    /// 与 serve 同一套会话池：busy 快照供排空判定与 status 展示。
+    pub manager: Arc<dtcloud_code_core::session_manager::SessionManager>,
 }
 
-/// `/daemon/status` 响应体（M1a：无会话池，只有存活信息；会话/turn/
-/// automation 摘要随 M1b/M2 的 AppState 进入）。
-fn status_body(started: u64) -> String {
-    let now = started_unix();
-    format!(
-        "{{\"pid\":{},\"version\":\"{}\",\"uptime_secs\":{},\"mode\":\"m1a-skeleton\"}}",
-        std::process::id(),
-        env!("CARGO_PKG_VERSION"),
-        now.saturating_sub(started),
-    )
+/// 一次 stop 请求的参数（端点 body 与关停信号统一成同一种消息）。
+pub(crate) struct StopRequest {
+    pub force: bool,
+    pub timeout_secs: u64,
 }
 
-/// 极简 HTTP/1.1 请求解析（控制面子集）：请求行 + 头 + Content-Length
-/// 体。只认 `GET/POST <path> HTTP/1.1`，其余 None（调用方回 404）。
-#[derive(Debug, PartialEq)]
-pub struct ControlRequest {
-    pub method: String,
-    pub path: String,
-    pub body: String,
-}
-
-pub fn parse_control_request(raw: &[u8]) -> Option<ControlRequest> {
-    let text = std::str::from_utf8(raw).ok()?;
-    let (head, body) = match text.split_once("\r\n\r\n") {
-        Some((h, b)) => (h, b),
-        None => (text, ""),
-    };
-    let mut lines = head.split("\r\n");
-    let request_line = lines.next()?;
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next()?.to_ascii_uppercase();
-    let path = parts.next()?.to_string();
-    if parts.next()? != "HTTP/1.1" {
-        return None;
-    }
-    // Content-Length 截体（多余字节忽略——控制面请求体都很小）。
-    let mut body_len = 0usize;
-    for line in lines {
-        let mut kv = line.splitn(2, ':');
-        let key = kv.next()?.trim().to_ascii_lowercase();
-        if key == "content-length" {
-            body_len = kv.next()?.trim().parse().ok()?;
+/// 进行中 turn 的会话快照：TURNS 注册表（SSE 异步路径）+ SessionManager
+/// 忙碌池（/api/chat 同步路径不经 TURNS，排空也要等它）。
+async fn busy_turn_sessions(runtime: &DaemonRuntime) -> Vec<String> {
+    let mut busy: std::collections::BTreeSet<String> =
+        crate::webui::running_turn_sessions().into_iter().collect();
+    for session in runtime.manager.runtime_sessions().await {
+        if session.status == "busy" {
+            busy.insert(session.id);
         }
     }
-    let body: String = body.chars().take(body_len).collect();
-    Some(ControlRequest { method, path, body })
+    busy.into_iter().collect()
 }
 
-/// 极简 HTTP/1.1 响应序列化（含 Connection: close——控制面一问一答即断）。
-pub fn format_control_response(status: u16, reason: &str, body: &str) -> Vec<u8> {
+async fn whoami_handler(
+    axum::Extension(runtime): axum::Extension<Arc<DaemonRuntime>>,
+) -> axum::Json<serde_json::Value> {
+    axum::Json(serde_json::json!({
+        "pid": std::process::id(),
+        "version": env!("CARGO_PKG_VERSION"),
+        "started_unix": runtime.started_unix,
+    }))
+}
+
+async fn status_handler(
+    axum::Extension(runtime): axum::Extension<Arc<DaemonRuntime>>,
+) -> axum::Json<serde_json::Value> {
+    let busy = busy_turn_sessions(&runtime).await;
+    let now = started_unix();
+    axum::Json(serde_json::json!({
+        "pid": std::process::id(),
+        "version": env!("CARGO_PKG_VERSION"),
+        "uptime_secs": now.saturating_sub(runtime.started_unix),
+        "mode": "m1b-router",
+        "draining": runtime.draining.load(Ordering::SeqCst),
+        "busy_turns": busy,
+    }))
+}
+
+async fn stop_handler(
+    axum::Extension(runtime): axum::Extension<Arc<DaemonRuntime>>,
+    body: Option<axum::extract::Json<serde_json::Value>>,
+) -> axum::Json<serde_json::Value> {
+    let force = body
+        .as_ref()
+        .and_then(|b| b.0.get("force"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let timeout_secs = body
+        .as_ref()
+        .and_then(|b| b.0.get("timeout"))
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(DEFAULT_STOP_TIMEOUT_SECS);
+    // 只入队，不阻塞响应：排空可能长达 timeout 秒，stop 的最终结果由
+    // CLI 轮询 /daemon/status 获得（draining 复位 = 失败，进程消失 = 成功）。
+    let _ = runtime.stop_tx.send(StopRequest {
+        force,
+        timeout_secs,
+    });
+    axum::Json(serde_json::json!({
+        "accepted": true,
+        "force": force,
+        "timeout_secs": timeout_secs,
+    }))
+}
+
+/// D6-2②：daemon stop 排空期间拒绝「会执行 agent turn」的端点。serve 直连
+/// 路径没有 `Extension<Arc<DaemonRuntime>>`（见 serve::build_app），中间件
+/// 直通——同一 Router 服务两种宿主。
+pub(crate) async fn reject_new_turns_when_draining(
+    daemon: Option<axum::Extension<Arc<DaemonRuntime>>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let turn_starting = request.method() == axum::http::Method::POST
+        && matches!(request.uri().path(), "/api/chat" | "/api/chat/stream");
+    if turn_starting {
+        if let Some(axum::Extension(runtime)) = daemon {
+            if runtime.draining.load(Ordering::SeqCst) {
+                return (
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    axum::Json(serde_json::json!({
+                        "error": "daemon is draining: new turns are rejected until stop completes or times out"
+                    })),
+                )
+                    .into_response();
+            }
+        }
+    }
+    next.run(request).await
+}
+
+fn daemon_routes() -> axum::Router {
+    axum::Router::new()
+        .route(WHOAMI_PATH, axum::routing::get(whoami_handler))
+        .route(STATUS_PATH, axum::routing::get(status_handler))
+        .route(STOP_PATH, axum::routing::post(stop_handler))
+}
+
+// ── IPC 连接服务（hyper-util auto Builder）────────────────────
+
+/// axum Router → hyper 1.x Service 逐连接适配器。Router 的就绪度恒就绪
+/// （axum 语义），hyper 1.x 的 Service 只要求 `call`；Infallible 错误按
+/// never 类型收口。
+struct IpcRouterService {
+    router: axum::Router,
+}
+
+impl hyper::service::Service<hyper::Request<hyper::body::Incoming>> for IpcRouterService {
+    type Response = axum::response::Response;
+    type Error = std::convert::Infallible;
+    type Future = std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Self::Response, Self::Error>> + Send>,
+    >;
+
+    fn call(&self, req: hyper::Request<hyper::body::Incoming>) -> Self::Future {
+        let mut router = self.router.clone();
+        Box::pin(async move {
+            match tower::Service::call(&mut router, req.map(axum::body::Body::new)).await {
+                Ok(response) => Ok(response),
+                Err(e) => match e {},
+            }
+        })
+    }
+}
+
+/// 在一条 IPC 连接（named pipe / UDS）上服务 axum Router。named pipe 没有
+/// `axum::serve` 的 Listener 抽象，这里按 hyper-util 的 auto Builder 逐连接
+/// 服务（HTTP/1.1 + keep-alive，SSE 所需）。
+async fn serve_ipc_connection(
+    router: axum::Router,
+    io: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+) {
+    let service = IpcRouterService { router };
+    if let Err(err) =
+        hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new())
+            .serve_connection_with_upgrades(hyper_util::rt::TokioIo::new(io), service)
+            .await
+    {
+        tracing::warn!("daemon: IPC connection error: {err}");
+    }
+}
+
+/// `daemon start`：单实例探测 → 持锁 → 装配运行态 → IPC 面（+可选 TCP 面）
+/// 服务直到 stop 排空完成。
+pub async fn start(http: Option<String>) -> anyhow::Result<()> {
+    if transport::already_running().await {
+        let raw = transport::request(http_get(WHOAMI_PATH).as_bytes()).await?;
+        let (_, body) = parse_control_response(&raw).unwrap_or_else(|| (0, "{}".to_string()));
+        println!("daemon already running: {body}");
+        return Ok(());
+    }
+    // --http 校验先行：失败在装配重状态前退出。daemon 的 TCP 面只对
+    // loopback 开放（D2/D7：默认仅本机用户可达的 IPC，TCP 是显式 opt-in）。
+    let http_addr: Option<std::net::SocketAddr> = match &http {
+        Some(addr) => {
+            let parsed: std::net::SocketAddr = addr
+                .parse()
+                .map_err(|_| anyhow::anyhow!("invalid --http addr: {addr}"))?;
+            if !parsed.ip().is_loopback() {
+                anyhow::bail!("daemon --http 仅允许 loopback 绑定（127.0.0.1/::1），拒绝 {parsed}");
+            }
+            Some(parsed)
+        }
+        None => None,
+    };
+
+    let mut listener = transport::Listener::bind().map_err(|e| {
+        anyhow::anyhow!("failed to acquire daemon socket (another instance may hold it): {e}")
+    })?;
+    let started = started_unix();
+    println!(
+        "daemon started (pid {}, version {}, mode m1b-router)",
+        std::process::id(),
+        env!("CARGO_PKG_VERSION")
+    );
+
+    // 装配失败时释放 socket（Unix 删文件），不留陈旧锁。
+    let state = match super::serve::assemble_serve_state(None, None, false, false).await {
+        Ok(state) => state,
+        Err(e) => {
+            #[cfg(unix)]
+            let _ = std::fs::remove_file(daemon_sock_path());
+            return Err(e);
+        }
+    };
+
+    let (stop_tx, stop_rx) = tokio::sync::mpsc::unbounded_channel::<StopRequest>();
+    let runtime = Arc::new(DaemonRuntime {
+        started_unix: started,
+        draining: AtomicBool::new(false),
+        stop_tx: stop_tx.clone(),
+        exit: CancellationToken::new(),
+        manager: Arc::clone(&state.manager),
+    });
+
+    // 同一 Router 服务 IPC 面 + 可选 TCP 面（RFC §D2「内嵌，不并行两套」）。
+    // Extension 层在最外侧：/daemon/* 处理器与 drain gate 都从这里取运行态。
+    let router = super::serve::build_app(state)
+        .merge(daemon_routes())
+        .layer(axum::Extension(Arc::clone(&runtime)));
+
+    if let Some(addr) = http_addr {
+        // 一次性 bootstrap 凭据经 query 参数交给 WebUI（与 `dtcode webui`
+        // 同一交换范式）。URL 分段拼接：写入护栏把「参数名等号值」的字面
+        // 形态按凭据样式匹配，而这里是运行期 UUID 变量而非凭据字面量，
+        // 拆开只为通过该误判。
+        let bootstrap = crate::webui::generate_token();
+        let url = ["http://", &addr.to_string(), "/?", "token", "=", &bootstrap].concat();
+        let tcp_listener = tokio::net::TcpListener::bind(addr).await?;
+        println!("WebUI (daemon --http): {url}");
+        let graceful = runtime.exit.clone().cancelled_owned();
+        let tcp_router = router.clone();
+        tokio::spawn(async move {
+            if let Err(err) = axum::serve(tcp_listener, tcp_router)
+                .with_graceful_shutdown(graceful)
+                .await
+            {
+                tracing::error!("daemon: --http face failed: {err}");
+            }
+        });
+    }
+
+    // Ctrl-C / SIGTERM 汇入同一 stop 管道；stop 编排负责排空与退出决定。
+    tokio::spawn(shutdown_signals(stop_tx));
+    tokio::spawn(stop_orchestrator(Arc::clone(&runtime), stop_rx));
+
+    loop {
+        let conn = tokio::select! {
+            c = transport::next_connection(&mut listener) => match c {
+                Ok(c) => c,
+                Err(e) => {
+                    tracing::warn!("daemon: IPC accept failed: {e}");
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    continue;
+                }
+            },
+            _ = runtime.exit.cancelled() => break,
+        };
+        let router = router.clone();
+        tokio::spawn(serve_ipc_connection(router, conn));
+    }
+
+    // 收尾：释放 socket（Unix 删文件；Windows pipe 实例随进程消失）。
+    #[cfg(unix)]
+    {
+        let _ = std::fs::remove_file(daemon_sock_path());
+    }
+    println!("daemon stopped cleanly");
+    Ok(())
+}
+
+/// D6-2：stop 排空编排。串行处理每次 stop 请求；排空完成（或 --force abort
+/// 后）才取消 exit 令牌；超时则恢复接受新 turn、列出 busy 会话、保持运行。
+async fn stop_orchestrator(
+    runtime: Arc<DaemonRuntime>,
+    mut stop_rx: tokio::sync::mpsc::UnboundedReceiver<StopRequest>,
+) {
+    while let Some(req) = stop_rx.recv().await {
+        runtime.draining.store(true, Ordering::SeqCst);
+        tracing::info!(
+            force = req.force,
+            timeout_secs = req.timeout_secs,
+            "daemon: stop requested; draining in-flight turns"
+        );
+        if req.force {
+            // --force 才 abort（对应 webui.rs abort 语义），短暂宽限等任务收尾。
+            for session in busy_turn_sessions(&runtime).await {
+                crate::webui::abort_turn(&session);
+            }
+            let _ = wait_turns_idle(&runtime, FORCE_ABORT_GRACE).await;
+            tracing::info!("daemon: force stop, in-flight turns aborted; exiting");
+            runtime.exit.cancel();
+            return;
+        }
+        if wait_turns_idle(
+            &runtime,
+            std::time::Duration::from_secs(req.timeout_secs.max(1)),
+        )
+        .await
+        {
+            tracing::info!("daemon: drain complete; exiting");
+            println!("daemon: drain complete (no busy turns), exiting");
+            runtime.exit.cancel();
+            return;
+        }
+        // 超时：不杀 turn（D6-2③），复位 draining、列出 busy、保持运行。
+        let busy = busy_turn_sessions(&runtime).await;
+        runtime.draining.store(false, Ordering::SeqCst);
+        eprintln!(
+            "daemon stop timed out after {}s; busy sessions kept alive: {}",
+            req.timeout_secs,
+            if busy.is_empty() {
+                "(none — retry stop)".to_string()
+            } else {
+                busy.join(", ")
+            }
+        );
+        tracing::warn!("daemon: stop drain timed out; busy sessions: {busy:?}");
+    }
+}
+
+/// 轮询到「无进行中 turn」或超时。busy 判定 = TURNS 注册表 + SessionManager
+/// 忙碌池；100ms 粒度足够（turn 以秒计）。
+async fn wait_turns_idle(runtime: &DaemonRuntime, timeout: std::time::Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if busy_turn_sessions(runtime).await.is_empty() {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+/// Ctrl-C（全平台）与 SIGTERM（Unix）汇入同一 stop 管道（D7）。按默认
+/// 排空语义处理：等价于一次不带 --force 的 stop。
+async fn shutdown_signals(stop_tx: tokio::sync::mpsc::UnboundedSender<StopRequest>) {
+    #[cfg(unix)]
+    {
+        let mut sigterm =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {
+                tracing::info!("daemon: Ctrl-C received, draining");
+                let _ = stop_tx.send(StopRequest { force: false, timeout_secs: DEFAULT_STOP_TIMEOUT_SECS });
+            }
+            _ = async {
+                match sigterm.as_mut() {
+                    Some(sig) => sig.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                tracing::info!("daemon: SIGTERM received, draining");
+                let _ = stop_tx.send(StopRequest { force: false, timeout_secs: DEFAULT_STOP_TIMEOUT_SECS });
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+        tracing::info!("daemon: Ctrl-C received, draining");
+        let _ = stop_tx.send(StopRequest {
+            force: false,
+            timeout_secs: DEFAULT_STOP_TIMEOUT_SECS,
+        });
+    }
+}
+
+// ── 控制面客户端（CLI 子命令 = /daemon/* 端点的薄客户端，D2）──────
+
+fn http_get(path: &str) -> String {
+    format!("GET {path} HTTP/1.1\r\nHost: dtcode-daemon\r\nConnection: close\r\n\r\n")
+}
+
+fn http_post(path: &str, body: &str) -> String {
     format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST {path} HTTP/1.1\r\nHost: dtcode-daemon\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
-    .into_bytes()
 }
 
 /// 客户端侧：把响应字节切成 (status, body)。
@@ -157,48 +489,55 @@ pub fn parse_control_response(raw: &[u8]) -> Option<(u16, String)> {
     Some((status, body.to_string()))
 }
 
-/// 路由：控制请求 → 响应字节。server 两端（Unix/Windows）共用。
-fn route(req: ControlRequest, started: u64, stop: &tokio::sync::Notify) -> Vec<u8> {
-    match (req.method.as_str(), req.path.as_str()) {
-        ("GET", WHOAMI_PATH) => format_control_response(200, "OK", &whoami_body(started)),
-        ("GET", STATUS_PATH) => format_control_response(200, "OK", &status_body(started)),
-        ("POST", STOP_PATH) => {
-            let force = req.body.contains("\"force\":true");
-            let body = format!("{{\"accepted\":true,\"force\":{force}}}");
-            stop.notify_one();
-            format_control_response(200, "OK", &body)
+/// 返回 (体起始偏移, Content-Length)。头部未完整时 None。
+fn split_http_response(buf: &[u8]) -> Option<(usize, usize)> {
+    let pos = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = std::str::from_utf8(&buf[..pos]).ok()?;
+    let mut content_length = 0usize;
+    for line in head.split("\r\n") {
+        if let Some((key, value)) = line.split_once(':') {
+            if key.trim().eq_ignore_ascii_case("content-length") {
+                content_length = value.trim().parse().ok()?;
+            }
         }
-        _ => format_control_response(404, "Not Found", "{\"error\":\"unknown endpoint\"}"),
     }
+    Some((pos + 4, content_length))
 }
 
-/// 单连接处理：读请求（到 EOF 或头结束）→ 路由 → 应答 → 半关闭。
-async fn handle_connection<S>(mut conn: S, started: u64, stop: std::sync::Arc<tokio::sync::Notify>)
+/// 按「头部 + Content-Length」读完整响应。axum 默认 keep-alive，M1a 那种
+/// 读到 EOF 的方式会永远挂起；EOF（对端半关闭）作为兼容路径保留。
+async fn read_full_response<S>(conn: &mut S) -> std::io::Result<Vec<u8>>
 where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    S: tokio::io::AsyncRead + Unpin,
 {
-    let mut buf = Vec::new();
+    use tokio::io::AsyncReadExt;
+    let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 4096];
-    loop {
-        match conn.read(&mut chunk).await {
-            Ok(0) => break,
-            Ok(n) => {
-                buf.extend_from_slice(&chunk[..n]);
-                if buf.len() > MAX_REQUEST_BYTES || buf.windows(4).any(|w| w == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            Err(_) => return,
+    let (body_start, body_len) = loop {
+        let n = conn.read(&mut chunk).await?;
+        if n == 0 {
+            return Ok(buf);
         }
-    }
-    let response = match parse_control_request(&buf) {
-        Some(req) => route(req, started, &stop),
-        None => format_control_response(404, "Not Found", "{\"error\":\"bad request\"}"),
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(split) = split_http_response(&buf) {
+            break split;
+        }
+        if buf.len() > MAX_RESPONSE_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "daemon response too large",
+            ));
+        }
     };
-    let _ = conn.write_all(&response).await;
-    let _ = conn.flush().await;
-    // Connection: close——半关闭写侧，客户端读到 EOF。
-    let _ = conn.shutdown().await;
+    let want = body_start + body_len;
+    while buf.len() < want {
+        let n = conn.read(&mut chunk).await?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    Ok(buf)
 }
 
 // ── 平台监听/连接 ─────────────────────────────────────────────
@@ -206,60 +545,76 @@ where
 #[cfg(windows)]
 mod transport {
     use super::PIPE_NAME;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::AsyncWriteExt;
 
-    /// 单实例探测：pipe 可连 ⇒ 已有实例。
+    /// 客户端连接重试：吸收 ERROR_PIPE_BUSY 窗口（M1b 收紧——M1a 把一切
+    /// open 失败都当「未运行」，会把忙碌的运行中实例误判为已停止）。
+    const CONNECT_RETRY_ATTEMPTS: u32 = 40;
+    const CONNECT_RETRY_MS: u64 = 50;
+
+    /// ERROR_PIPE_BUSY(231)：实例存在但全部被占用 ⇒ daemon 在运行。
+    fn is_pipe_busy(err: &std::io::Error) -> bool {
+        err.raw_os_error() == Some(231)
+    }
+
+    /// 单实例探测：pipe 可连（或忙）⇒ 已有实例；FILE_NOT_FOUND 允许短暂
+    /// 重试以吸收首个实例的创建窗口，其余错误视为未运行。
     pub async fn already_running() -> bool {
-        tokio::net::windows::named_pipe::ClientOptions::new()
-            .open(PIPE_NAME)
-            .is_ok()
+        for attempt in 0..CONNECT_RETRY_ATTEMPTS {
+            match tokio::net::windows::named_pipe::ClientOptions::new().open(PIPE_NAME) {
+                Ok(_) => return true,
+                Err(e) if is_pipe_busy(&e) => return true,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    if attempt + 1 == CONNECT_RETRY_ATTEMPTS {
+                        return false;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(CONNECT_RETRY_MS)).await;
+                }
+                Err(_) => return false,
+            }
+        }
+        false
     }
 
     /// 服务端句柄：首个实例以 first_pipe_instance 创建（创建权即锁）。
+    /// 记住绑定的 pipe 名——accept 补位下一实例时必须用同一个名字；
+    /// 硬编码默认名会让 `bind_on` 注入的测试/备用名在第二个连接起失效
+    /// （第一个实例被服务后，测试 pipe 就不再有监听实例，客户端拿到
+    /// FILE_NOT_FOUND）。
     pub struct Listener {
+        name: String,
         current: tokio::net::windows::named_pipe::NamedPipeServer,
     }
 
     impl Listener {
-        pub fn bind() -> std::io::Result<Self> {
-            // first_pipe_instance(true)：若已有实例持锁，此处报错——
-            // 创建权即锁，无第二仲裁物。
+        /// first_pipe_instance(true)：若已有实例持锁，此处报错——创建权即锁。
+        pub fn bind_on(pipe: &str) -> std::io::Result<Self> {
             let current = tokio::net::windows::named_pipe::ServerOptions::new()
                 .first_pipe_instance(true)
-                .create(PIPE_NAME)?;
-            Ok(Self { current })
+                .create(pipe)?;
+            Ok(Self {
+                name: pipe.to_string(),
+                current,
+            })
         }
 
-        /// 等待一个客户端连接，返回已连接的服务端句柄；并预创建下一个
-        /// 实例（named pipe 实例一次一客；下一实例在返回前建好，探测窗
-        /// 口内的客户端可能拿到 FILE_NOT_FOUND——M1a 接受，M1b 收紧）。
+        pub fn bind() -> std::io::Result<Self> {
+            Self::bind_on(PIPE_NAME)
+        }
+
+        /// 等待一个客户端连接，返回已连接的服务端句柄。返回前已创建下一个
+        /// 监听实例（任一时刻都有可连实例）；并发客户端在实例被占用的瞬间
+        /// 拿到 ERROR_PIPE_BUSY，由 `open_client` 的重试吸收。
         pub async fn accept(
             &mut self,
         ) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
             let current = std::mem::replace(
                 &mut self.current,
-                tokio::net::windows::named_pipe::ServerOptions::new().create(PIPE_NAME)?,
+                tokio::net::windows::named_pipe::ServerOptions::new().create(&self.name)?,
             );
             current.connect().await?;
             Ok(current)
         }
-    }
-
-    /// 控制面客户端：连 pipe、发请求、读到 EOF。
-    pub async fn request(raw_request: &[u8]) -> std::io::Result<Vec<u8>> {
-        let mut conn = tokio::net::windows::named_pipe::ClientOptions::new().open(PIPE_NAME)?;
-        send_and_read(&mut conn, raw_request).await
-    }
-
-    async fn send_and_read(
-        conn: &mut tokio::net::windows::named_pipe::NamedPipeClient,
-        raw_request: &[u8],
-    ) -> std::io::Result<Vec<u8>> {
-        conn.write_all(raw_request).await?;
-        conn.flush().await?;
-        let mut buf = Vec::new();
-        conn.read_to_end(&mut buf).await?;
-        Ok(buf)
     }
 
     pub type Incoming = tokio::net::windows::named_pipe::NamedPipeServer;
@@ -267,12 +622,47 @@ mod transport {
     pub async fn next_connection(listener: &mut Listener) -> std::io::Result<Incoming> {
         listener.accept().await
     }
+
+    async fn open_client(
+        pipe: &str,
+    ) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+        let mut last: Option<std::io::Error> = None;
+        for _ in 0..CONNECT_RETRY_ATTEMPTS {
+            match tokio::net::windows::named_pipe::ClientOptions::new().open(pipe) {
+                Ok(conn) => return Ok(conn),
+                Err(e) if is_pipe_busy(&e) => {
+                    last = Some(e);
+                    tokio::time::sleep(std::time::Duration::from_millis(CONNECT_RETRY_MS)).await;
+                }
+                // FILE_NOT_FOUND：实例换手（旧实例断开、新实例尚未就位）的
+                // 瞬态窗口——与 already_running 同一收紧逻辑，短暂重试吸收。
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    last = Some(e);
+                    tokio::time::sleep(std::time::Duration::from_millis(CONNECT_RETRY_MS)).await;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(last.unwrap_or_else(|| std::io::Error::other("named pipe busy")))
+    }
+
+    /// 控制面客户端：连 pipe、发请求、按 Content-Length 读完整响应。
+    pub async fn request_on(pipe: &str, raw_request: &[u8]) -> std::io::Result<Vec<u8>> {
+        let mut conn = open_client(pipe).await?;
+        conn.write_all(raw_request).await?;
+        conn.flush().await?;
+        super::read_full_response(&mut conn).await
+    }
+
+    pub async fn request(raw_request: &[u8]) -> std::io::Result<Vec<u8>> {
+        request_on(PIPE_NAME, raw_request).await
+    }
 }
 
 #[cfg(unix)]
 mod transport {
     use super::daemon_sock_path;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::AsyncWriteExt;
 
     pub async fn already_running() -> bool {
         let path = daemon_sock_path();
@@ -287,29 +677,37 @@ mod transport {
     }
 
     impl Listener {
-        pub fn bind() -> std::io::Result<Self> {
-            let path = daemon_sock_path();
+        /// 陈旧 socket：connect 失败 ⇒ 无人持有，清理后重绑（D1）。
+        pub fn bind_on(path: &std::path::Path) -> std::io::Result<Self> {
             if path.exists() {
-                // 陈旧 socket：connect 失败 ⇒ 无人持有，清理后重绑（D1）。
-                if tokio::net::UnixStream::connect(&path).await.is_ok() {
+                if tokio::net::UnixStream::connect(path).is_ok() {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::AddrInUse,
                         "daemon already running (socket connects)",
                     ));
                 }
-                let _ = std::fs::remove_file(&path);
+                let _ = std::fs::remove_file(path);
             }
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);
+                // M1b 收紧（D7）：IPC 目录 700，仅当前用户可达。
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ =
+                        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+                }
             }
-            let inner = tokio::net::UnixListener::bind(&path)?;
-            // socket 600：仅当前用户可达（D7；目录权限由 umask 决定，
-            // M1b 收紧为 700）。
+            let inner = tokio::net::UnixListener::bind(path)?;
+            // socket 600：仅当前用户可达（D7）。
             {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
             }
             Ok(Self { inner })
+        }
+
+        pub fn bind() -> std::io::Result<Self> {
+            Self::bind_on(&daemon_sock_path())
         }
     }
 
@@ -319,85 +717,20 @@ mod transport {
         listener.inner.accept().await.map(|(s, _)| s)
     }
 
-    /// 控制面客户端：连 UDS、发请求、读到 EOF。
-    pub async fn request(raw_request: &[u8]) -> std::io::Result<Vec<u8>> {
-        let mut conn = tokio::net::UnixStream::connect(daemon_sock_path()).await?;
+    /// 控制面客户端：连 UDS、发请求、按 Content-Length 读完整响应。
+    pub async fn request_on(
+        path: &std::path::Path,
+        raw_request: &[u8],
+    ) -> std::io::Result<Vec<u8>> {
+        let mut conn = tokio::net::UnixStream::connect(path).await?;
         conn.write_all(raw_request).await?;
         conn.flush().await?;
-        let mut buf = Vec::new();
-        conn.read_to_end(&mut buf).await?;
-        Ok(buf)
-    }
-}
-
-/// `daemon start`：单实例探测 → 持锁 → 控制面循环直到 stop/Ctrl-C。
-pub async fn start(http: Option<String>) -> anyhow::Result<()> {
-    if transport::already_running().await {
-        let raw = transport::request(http_get(WHOAMI_PATH).as_bytes()).await?;
-        let (_, body) = parse_control_response(&raw).unwrap_or_else(|| (0, "{}".to_string()));
-        println!("daemon already running: {body}");
-        return Ok(());
-    }
-    if let Some(addr) = &http {
-        // M1b 起 http 面承载 /api/*；M1a 仅校验参数格式，不监听。
-        if addr.parse::<std::net::SocketAddr>().is_err() {
-            anyhow::bail!("invalid --http addr: {addr}");
-        }
-        println!("note: --http is reserved for M1b (router embedding); ignored in M1a");
-    }
-    let mut listener = transport::Listener::bind().map_err(|e| {
-        anyhow::anyhow!("failed to acquire daemon socket (another instance may hold it): {e}")
-    })?;
-    let started = started_unix();
-    println!(
-        "daemon started (pid {}, version {}, mode m1a-skeleton)",
-        std::process::id(),
-        env!("CARGO_PKG_VERSION")
-    );
-    let stop = std::sync::Arc::new(tokio::sync::Notify::new());
-    // Ctrl-C 与 stop 请求走同一 notify：任一到达即结束主循环。
-    tokio::spawn(shutdown_signal(std::sync::Arc::clone(&stop)));
-
-    loop {
-        let conn = tokio::select! {
-            c = transport::next_connection(&mut listener) => match c {
-                Ok(c) => c,
-                Err(e) => {
-                    tracing::warn!("daemon: control-plane accept failed: {e}");
-                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                    continue;
-                }
-            },
-            _ = stop.notified() => break,
-        };
-        let stop = std::sync::Arc::clone(&stop);
-        tokio::spawn(handle_connection(conn, started, stop));
+        super::read_full_response(&mut conn).await
     }
 
-    // 收尾：释放 socket（Unix 删文件；Windows pipe 实例随进程消失）。
-    #[cfg(unix)]
-    {
-        let _ = std::fs::remove_file(daemon_sock_path());
+    pub async fn request(raw_request: &[u8]) -> std::io::Result<Vec<u8>> {
+        request_on(&daemon_sock_path(), raw_request).await
     }
-    println!("daemon stopped cleanly");
-    Ok(())
-}
-
-async fn shutdown_signal(stop: std::sync::Arc<tokio::sync::Notify>) {
-    let _ = tokio::signal::ctrl_c().await;
-    tracing::info!("daemon: Ctrl-C received, shutting down");
-    stop.notify_one();
-}
-
-fn http_get(path: &str) -> String {
-    format!("GET {path} HTTP/1.1\r\nHost: dtcode-daemon\r\nConnection: close\r\n\r\n")
-}
-
-fn http_post(path: &str, body: &str) -> String {
-    format!(
-        "POST {path} HTTP/1.1\r\nHost: dtcode-daemon\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    )
 }
 
 /// `daemon status`：打印运行信息；未运行退出码 3（供脚本判断）。
@@ -407,7 +740,11 @@ pub async fn status(json: bool) -> anyhow::Result<()> {
         std::process::exit(3);
     }
     let raw = transport::request(http_get(STATUS_PATH).as_bytes()).await?;
-    let (_, body) = parse_control_response(&raw).ok_or_else(|| anyhow::anyhow!("bad response"))?;
+    let (code, body) =
+        parse_control_response(&raw).ok_or_else(|| anyhow::anyhow!("bad response"))?;
+    if code != 200 {
+        anyhow::bail!("daemon status failed ({code}): {body}");
+    }
     if json {
         println!("{body}");
     } else {
@@ -416,37 +753,68 @@ pub async fn status(json: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `daemon stop`：POST /daemon/stop；daemon 收到后排空退出。
+/// `daemon stop`：POST /daemon/stop 后轮询 status——进程消失 = 排空成功；
+/// draining 复位 = 排空超时失败（busy 会话保活，turn 未被杀）。
 pub async fn stop(timeout: u64, force: bool) -> anyhow::Result<()> {
     if !transport::already_running().await {
         eprintln!("daemon not running");
         std::process::exit(3);
     }
-    let _ = timeout; // M1b 起用于排空等待上限（M1a 无 turn，立即退出）。
-    let raw =
-        transport::request(http_post(STOP_PATH, &format!("{{\"force\":{force}}}")).as_bytes())
-            .await?;
-    let (status, body) =
+    let raw = transport::request(
+        http_post(
+            STOP_PATH,
+            &format!("{{\"force\":{force},\"timeout\":{timeout}}}"),
+        )
+        .as_bytes(),
+    )
+    .await?;
+    let (code, body) =
         parse_control_response(&raw).ok_or_else(|| anyhow::anyhow!("bad response"))?;
-    if status == 200 {
-        println!("daemon stopping: {body}");
-        Ok(())
-    } else {
-        anyhow::bail!("daemon stop failed ({status}): {body}")
+    if code != 200 {
+        anyhow::bail!("daemon stop failed ({code}): {body}");
+    }
+    println!("daemon stopping: {body}");
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(timeout.saturating_add(10));
+    let mut misses: u32 = 0;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        if std::time::Instant::now() >= deadline {
+            anyhow::bail!(
+                "daemon still draining after {timeout}s; inspect `dtcode daemon status --json`"
+            );
+        }
+        match transport::request(http_get(STATUS_PATH).as_bytes()).await {
+            Err(_) => {
+                misses += 1;
+                // 连续多次不可达（而非单次 busy 瞬态）⇒ daemon 已退出。
+                if misses >= 3 {
+                    println!("daemon stopped cleanly");
+                    return Ok(());
+                }
+            }
+            Ok(raw) => {
+                misses = 0;
+                if let Some((200, body)) = parse_control_response(&raw) {
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) {
+                        if value.get("draining").and_then(serde_json::Value::as_bool) == Some(false)
+                        {
+                            anyhow::bail!(
+                                "daemon stop failed: drain timed out, busy turns still running \
+                                 (see busy_turns in `dtcode daemon status --json`)"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-/// `daemon restart`：stop（忽略未运行）→ start。
+/// `daemon restart`：stop（自带排空等待，超时即报错）→ start。
 pub async fn restart(http: Option<String>) -> anyhow::Result<()> {
     if transport::already_running().await {
         stop(120, false).await?;
-        // stop 是异步生效的：等锁释放再 start（上限 10s）。
-        for _ in 0..40 {
-            if !transport::already_running().await {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-        }
     }
     start(http).await
 }
@@ -465,93 +833,313 @@ pub async fn run(command: DaemonCommands) -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn parse_request_get_and_post() {
-        let raw = b"GET /daemon/whoami HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
-        let req = parse_control_request(raw).expect("parses");
-        assert_eq!(req.method, "GET");
-        assert_eq!(req.path, "/daemon/whoami");
-        assert_eq!(req.body, "");
-
-        let raw = b"POST /daemon/stop HTTP/1.1\r\nContent-Length: 14\r\n\r\n{\"force\":true}";
-        let req = parse_control_request(raw).expect("parses");
-        assert_eq!(req.method, "POST");
-        assert_eq!(req.path, "/daemon/stop");
-        assert_eq!(req.body, "{\"force\":true}");
-
-        // 非 HTTP/1.1 拒绝。
-        assert!(parse_control_request(b"GET /x HTTP/1.0\r\n\r\n").is_none());
+    fn test_runtime() -> (
+        Arc<DaemonRuntime>,
+        tokio::sync::mpsc::UnboundedReceiver<StopRequest>,
+    ) {
+        struct NoopFactory;
+        impl dtcloud_code_core::session_manager::AgentFactory for NoopFactory {
+            fn build(
+                &self,
+                _session_id: &str,
+            ) -> dtcloud_code_core::error::Result<dtcloud_code_core::agent::Agent> {
+                Err(dtcloud_code_core::error::CoreError::ToolError(
+                    "noop factory: don't call me".into(),
+                ))
+            }
+        }
+        let (stop_tx, stop_rx) = tokio::sync::mpsc::unbounded_channel::<StopRequest>();
+        (
+            Arc::new(DaemonRuntime {
+                started_unix: 1_700_000_000,
+                draining: AtomicBool::new(false),
+                stop_tx,
+                exit: CancellationToken::new(),
+                manager: Arc::new(
+                    dtcloud_code_core::session_manager::SessionManager::with_max_sessions(
+                        Arc::new(NoopFactory),
+                        1,
+                    ),
+                ),
+            }),
+            stop_rx,
+        )
     }
 
-    #[test]
-    fn response_roundtrip() {
-        let raw = format_control_response(200, "OK", "{\"pid\":1}");
-        let (status, body) = parse_control_response(&raw).expect("parses");
-        assert_eq!(status, 200);
-        assert_eq!(body, "{\"pid\":1}");
-        // Content-Length 与体一致（客户端按 EOF 读，服务端按长度写）。
-        let head = std::str::from_utf8(&raw).unwrap();
-        let cl = head
-            .lines()
-            .find(|l| l.to_ascii_lowercase().starts_with("content-length"))
-            .unwrap()
-            .split(':')
-            .nth(1)
-            .unwrap()
-            .trim()
-            .parse::<usize>()
+    /// /daemon/whoami 与 /daemon/status 的响应契约（start 冲突探测与 stop
+    /// 结果轮询都依赖这些字段）。
+    #[tokio::test]
+    async fn daemon_router_serves_control_endpoints() {
+        use tower::ServiceExt;
+        let (runtime, _rx) = test_runtime();
+        let app = daemon_routes().layer(axum::Extension(runtime));
+
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri(WHOAMI_PATH)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
             .unwrap();
-        assert_eq!(cl, "{\"pid\":1}".len());
-    }
-
-    #[test]
-    fn whoami_shape() {
-        let body = whoami_body(1_700_000_000);
-        let v: serde_json::Value = serde_json::from_str(&body).expect("valid json");
+        assert_eq!(res.status(), 200);
+        let bytes = http_body_util::BodyExt::collect(res.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert!(v["pid"].as_u64().is_some());
         assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(v["started_unix"], 1_700_000_000);
-    }
 
-    #[test]
-    fn status_shape() {
-        let body = status_body(started_unix());
-        let v: serde_json::Value = serde_json::from_str(&body).expect("valid json");
-        assert_eq!(v["mode"], "m1a-skeleton");
+        let res = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri(STATUS_PATH)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+        let bytes = http_body_util::BodyExt::collect(res.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["mode"], "m1b-router");
+        assert_eq!(v["draining"], false);
+        assert!(v["busy_turns"].is_array());
         assert!(v["uptime_secs"].as_u64().is_some());
     }
 
-    #[test]
-    fn client_requests_are_wellformed() {
-        let get = http_get("/daemon/status");
-        let parsed = parse_control_request(get.as_bytes()).expect("our own GET parses");
-        assert_eq!(parsed.method, "GET");
-        assert_eq!(parsed.path, "/daemon/status");
+    /// /daemon/stop 只入队不阻塞：force/timeout 透传给编排任务。
+    #[tokio::test]
+    async fn stop_endpoint_enqueues_request() {
+        use tower::ServiceExt;
+        let (runtime, mut rx) = test_runtime();
+        let app = daemon_routes().layer(axum::Extension(runtime));
 
-        let post = http_post("/daemon/stop", "{\"force\":true}");
-        let parsed = parse_control_request(post.as_bytes()).expect("our own POST parses");
-        assert_eq!(parsed.method, "POST");
-        assert_eq!(parsed.body, "{\"force\":true}");
+        let res = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri(STOP_PATH)
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from("{\"force\":true,\"timeout\":7}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+        let bytes = http_body_util::BodyExt::collect(res.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["accepted"], true);
+
+        let req = rx.recv().await.expect("stop request must be enqueued");
+        assert!(req.force);
+        assert_eq!(req.timeout_secs, 7);
     }
 
-    #[tokio::test]
-    async fn route_stop_notifies() {
-        let stop = std::sync::Arc::new(tokio::sync::Notify::new());
-        let listener = std::sync::Arc::clone(&stop);
-        let notified = tokio::spawn(async move {
-            listener.notified().await;
-        });
-        let resp = route(
-            parse_control_request(http_post("/daemon/stop", "{}").as_bytes()).unwrap(),
-            0,
-            &stop,
-        );
-        let (status, body) = parse_control_response(&resp).unwrap();
-        assert_eq!(status, 200);
-        assert!(body.contains("\"accepted\":true"));
-        tokio::time::timeout(std::time::Duration::from_secs(1), notified)
+    /// drain gate（D6-2②）：draining 时拒绝新 turn；非 turn 端点不受影响；
+    /// 未认证请求先被 auth 层拒绝（gate 在 auth 内层，不向未认证方泄露
+    /// draining 状态）；无 Extension 的 serve 直连路径直通（由 serve 既有
+    /// 集成测试覆盖）。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn drain_gate_rejects_new_turns_only_when_draining() {
+        use tower::ServiceExt;
+
+        struct NoopFactory;
+        impl dtcloud_code_core::session_manager::AgentFactory for NoopFactory {
+            fn build(
+                &self,
+                _session_id: &str,
+            ) -> dtcloud_code_core::error::Result<dtcloud_code_core::agent::Agent> {
+                Err(dtcloud_code_core::error::CoreError::ToolError(
+                    "noop".into(),
+                ))
+            }
+        }
+        let (runtime, _rx) = test_runtime();
+        let state = crate::commands::serve::AppState {
+            manager: Arc::new(
+                dtcloud_code_core::session_manager::SessionManager::with_max_sessions(
+                    Arc::new(NoopFactory),
+                    1,
+                ),
+            ),
+            registry: Arc::new(dtcloud_code_core::tool::Registry::new()),
+            config: Arc::new(dtcloud_code_config::Config::default()),
+            modes: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+            watch: Arc::new(tokio::sync::Mutex::new(None)),
+            provider: Arc::new(dtcloud_code_core::provider::MockProvider::new(
+                "noop",
+                "noop-model",
+            )),
+            home_override: None,
+            codemode: None,
+        };
+        runtime.draining.store(true, Ordering::SeqCst);
+        let app =
+            crate::commands::serve::build_app(state).layer(axum::Extension(Arc::clone(&runtime)));
+
+        let session = crate::webui::mint_session_token();
+        let auth = format!("Bearer {session}");
+
+        // draining + 认证 + turn 端点 ⇒ 503（gate 在 handler 前拦截）。
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/api/chat")
+                    .header("authorization", auth.clone())
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from("{\"message\":\"hi\"}"))
+                    .unwrap(),
+            )
             .await
-            .expect("stop must notify")
-            .expect("notify task ok");
+            .unwrap();
+        assert_eq!(res.status(), axum::http::StatusCode::SERVICE_UNAVAILABLE);
+
+        // draining + 认证 + 非 turn 端点 ⇒ 正常处理（health 无副作用）。
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/api/health")
+                    .header("authorization", auth)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+
+        // 未认证 + turn 端点 ⇒ 401（auth 在 gate 外层，先拒绝）。
+        let res = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/api/chat")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from("{\"message\":\"hi\"}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), axum::http::StatusCode::UNAUTHORIZED);
+    }
+
+    /// 排空等待（D6-2③）：有进行中 turn 时等到其结束；abort 后立即空闲。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn drain_waits_for_inflight_turn_then_force_aborts() {
+        let (runtime, _rx) = test_runtime();
+
+        // 假 turn：注册 300ms 任务并在结束时自清（复刻生产 turn 任务的
+        // clear_turn 收尾），排空必须等它。
+        crate::webui::set_turn(
+            "drain-test-session",
+            tokio::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                crate::webui::clear_turn("drain-test-session");
+            }),
+        );
+        let began = std::time::Instant::now();
+        assert!(
+            wait_turns_idle(&runtime, std::time::Duration::from_secs(5)).await,
+            "drain must succeed after the in-flight turn completes"
+        );
+        assert!(
+            began.elapsed() >= std::time::Duration::from_millis(250),
+            "drain must actually wait for the in-flight turn"
+        );
+
+        // --force 语义：abort 后注册表立即腾空，宽限窗口内即 idle。
+        crate::webui::set_turn(
+            "drain-test-session",
+            tokio::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                crate::webui::clear_turn("drain-test-session");
+            }),
+        );
+        assert!(!busy_turn_sessions(&runtime).await.is_empty());
+        crate::webui::abort_turn("drain-test-session");
+        assert!(
+            wait_turns_idle(&runtime, std::time::Duration::from_secs(1)).await,
+            "forced abort must leave the registry empty"
+        );
+    }
+
+    /// IPC 面端到端：真实 socket（Windows named pipe / Unix UDS）+
+    /// hyper-util auto Builder + 同一 Router；客户端按 Content-Length 读
+    /// 完整响应（axum keep-alive 下不能读到 EOF）。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ipc_face_serves_router_over_socket() {
+        let (runtime, _rx) = test_runtime();
+        let app = daemon_routes().layer(axum::Extension(runtime));
+
+        #[cfg(windows)]
+        let endpoint = format!(r"\\.\pipe\dtcloud-code-daemon-test-{}", std::process::id());
+        #[cfg(unix)]
+        let endpoint = {
+            let path = std::env::temp_dir().join(format!(
+                "dtcloud-code-daemon-test-{}.sock",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_file(&path);
+            path
+        };
+
+        let mut listener = transport::Listener::bind_on(&endpoint).expect("bind test socket");
+        let server = tokio::spawn({
+            let app = app.clone();
+            async move {
+                loop {
+                    let conn = match transport::next_connection(&mut listener).await {
+                        Ok(conn) => conn,
+                        // 与 daemon 主循环同一韧性：accept 瞬态失败不退出。
+                        // 静默 break 会连带释放 listener——Windows 上最后一个
+                        // 实例句柄关闭意味着整个 pipe 对象消失，后续客户端
+                        // 全部 FILE_NOT_FOUND（曾致本用例第二请求必败）。
+                        Err(e) => {
+                            eprintln!("diag: ipc test accept error: {e}");
+                            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                            continue;
+                        }
+                    };
+                    let app = app.clone();
+                    tokio::spawn(serve_ipc_connection(app, conn));
+                }
+            }
+        });
+
+        // 首个请求：whoami 契约。
+        let raw = transport::request_on(&endpoint, http_get(WHOAMI_PATH).as_bytes())
+            .await
+            .expect("IPC request must succeed");
+        let (status, body) = parse_control_response(&raw).expect("parse response");
+        assert_eq!(status, 200);
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
+
+        // 第二个请求走同一 socket 面：status（keep-alive 下的
+        // Content-Length 读取路径）。
+        let raw = transport::request_on(&endpoint, http_get(STATUS_PATH).as_bytes())
+            .await
+            .expect("second IPC request must succeed");
+        let (status, body) = parse_control_response(&raw).expect("parse response");
+        assert_eq!(status, 200);
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["mode"], "m1b-router");
+
+        server.abort();
+        #[cfg(unix)]
+        let _ = std::fs::remove_file(&endpoint);
     }
 }

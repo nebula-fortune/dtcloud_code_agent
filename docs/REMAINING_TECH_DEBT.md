@@ -402,10 +402,16 @@ webui cmd.help 文案进 canonical i18n 后 280.1/276。根因是
   演进；已实现 POST /api/session 重命名端点 + 会话行内编辑（见
   fix/ui-audit-batch6-followups）。
 
-- **rustls RUSTSEC-2026-0285（TLS 1.3 跨加密级别握手消息接受）** —
-  root 与 tauri 两个 workspace 的 Cargo.lock 均锁定在受影响线
-  （0.23.43 / 0.23.41，2026-09 复审；0.23.43 已是当时最新，补丁未发布）。
-  advisory 原文确认握手转录仍被认证、网络位置攻击者无法借此篡改或完成
-  握手，实际危害有限；两侧 deny.toml 已按惯例 ignore + 理由留账。
-  上游发布修复版后：`cargo update -p rustls`（两个 workspace 各一次）、
-  复跑 `cargo deny check`，并删除两侧 ignore 条目与本条。
+- ~~**rustls RUSTSEC-2026-0285（TLS 1.3 跨加密级别握手消息接受）**~~ —
+  ✅ 已解决（2026-10-23）：上游发布 0.23.46（连带修 RUSTSEC-2026-0346/
+  0348/0349），两个 workspace 已 `cargo update -p rustls`（0.23.43→0.23.46、
+  0.23.41→0.23.46；连带 rustls-webpki 0.103.16、webpki-roots/
+  webpki-root-certs 1.0.11），两侧 0285 ignore 条目已删除，deny advisories
+  全绿。
+
+- **zip RUSTSEC-2026-0367/0368/0369（2026-10 批量披露，修复版 9.0.0）** —
+  修复版跨大版本：root 锁 zip 6.0.0 由 self_update 0.44 约束、tauri 锁
+  4.6.1 由 tauri updater 约束，均无法在本仓库单侧升级。两侧 deny.toml
+  已按惯例 ignore + 理由留账（2026-10-23）。上游（self_update / tauri）
+  适配 zip ≥9 后：两侧各执行 `cargo update -p zip`、复跑
+  `cargo deny check`，并删除两侧 ignore 条目与本条。

@@ -36,6 +36,7 @@ pub mod setup;
 pub(crate) mod slash_catalog;
 pub mod task_run;
 pub mod trust_cmd;
+pub mod turn_hub;
 pub mod update;
 pub mod webui_cmd;
 pub mod wecom;
