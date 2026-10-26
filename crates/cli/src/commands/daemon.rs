@@ -314,9 +314,57 @@ pub async fn start(http: Option<String>) -> anyhow::Result<()> {
 
     // 同一 Router 服务 IPC 面 + 可选 TCP 面（RFC §D2「内嵌，不并行两套」）。
     // Extension 层在最外侧：/daemon/* 处理器与 drain gate 都从这里取运行态。
-    let router = super::serve::build_app(state)
-        .merge(daemon_routes())
-        .layer(axum::Extension(Arc::clone(&runtime)));
+    // M2 automations（§D4/§D5）：store 打开失败则降级运行（不挂 automation
+    // 面，错误可诊断），其余 daemon 能力不受影响。TCP 面的 automation 端点
+    // 叠加 session 鉴权（本地任意进程可连 loopback TCP，管理权不能裸露），
+    // IPC 面直通（DACL 仅当前用户，CLI/TUI 薄客户端无凭据）。
+    let automation = match super::automation_api::open_store().await {
+        Ok((st, endpoints)) => {
+            let exec = Arc::new(super::automation_api::DaemonAutomationExecutor {
+                manager: Arc::clone(&state.manager),
+                config: Arc::clone(&state.config),
+            });
+            let sched = dtcloud_code_core::automation::AutomationScheduler::new(
+                Arc::clone(&st.repo),
+                exec,
+                st.control.clone(),
+                endpoints,
+            );
+            // handle 随 daemon 进程生命周期；stop 排空由 drain 等待在途 run。
+            let _scheduler = sched.spawn();
+            // pause 镜像 draining（D6-2②：stop 排空期间调度器不发新触发；
+            // 200ms 粒度足够——排空以秒计）。
+            let pause = st.control.pause.clone();
+            let mirror_runtime = Arc::clone(&runtime);
+            tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = mirror_runtime.exit.cancelled() => break,
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {
+                            pause.store(
+                                mirror_runtime.draining.load(Ordering::SeqCst),
+                                Ordering::SeqCst,
+                            );
+                        }
+                    }
+                }
+            });
+            Some(st)
+        }
+        Err(e) => {
+            tracing::error!("automation subsystem disabled: {e}");
+            None
+        }
+    };
+
+    let mut router = super::serve::build_app(state.clone()).merge(daemon_routes());
+    if let Some(st) = &automation {
+        router = router.merge(super::automation_api::automation_routes(
+            Arc::clone(st),
+            false,
+        ));
+    }
+    let router = router.layer(axum::Extension(Arc::clone(&runtime)));
 
     if let Some(addr) = http_addr {
         // 一次性 bootstrap 凭据经 query 参数交给 WebUI（与 `dtcode webui`
@@ -328,7 +376,14 @@ pub async fn start(http: Option<String>) -> anyhow::Result<()> {
         let tcp_listener = tokio::net::TcpListener::bind(addr).await?;
         println!("WebUI (daemon --http): {url}");
         let graceful = runtime.exit.clone().cancelled_owned();
-        let tcp_router = router.clone();
+        let mut tcp_router = super::serve::build_app(state).merge(daemon_routes());
+        if let Some(st) = &automation {
+            tcp_router = tcp_router.merge(super::automation_api::automation_routes(
+                Arc::clone(st),
+                true,
+            ));
+        }
+        let tcp_router = tcp_router.layer(axum::Extension(Arc::clone(&runtime)));
         tokio::spawn(async move {
             if let Err(err) = axum::serve(tcp_listener, tcp_router)
                 .with_graceful_shutdown(graceful)
@@ -487,6 +542,30 @@ pub fn parse_control_response(raw: &[u8]) -> Option<(u16, String)> {
     let status_line = head.lines().next()?;
     let status: u16 = status_line.split_whitespace().nth(1)?.parse().ok()?;
     Some((status, body.to_string()))
+}
+
+/// 通用控制面客户端（CLI 子命令与 TUI `/automation` 等薄客户端复用）：
+/// 带 body 的任意 method 请求，返回 (status, body)。daemon 未运行时 Err。
+pub(crate) async fn control_request(
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> anyhow::Result<(u16, String)> {
+    if !transport::already_running().await {
+        anyhow::bail!("daemon not running");
+    }
+    let raw = match body {
+        Some(b) => format!(
+            "{method} {path} HTTP/1.1\r\nHost: dtcode-daemon\r\nContent-Type: application/json\
+             \r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
+            b.len()
+        ),
+        None => {
+            format!("{method} {path} HTTP/1.1\r\nHost: dtcode-daemon\r\nConnection: close\r\n\r\n")
+        }
+    };
+    let resp = transport::request(raw.as_bytes()).await?;
+    parse_control_response(&resp).ok_or_else(|| anyhow::anyhow!("bad daemon response"))
 }
 
 /// 返回 (体起始偏移, Content-Length)。头部未完整时 None。

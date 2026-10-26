@@ -25,6 +25,7 @@
     "git": "源代码管理",
     "rules": "规则",
     "memories": "记忆",
+    "automations": "定时任务",
     "mcp": "插件",
     "tools": "工具",
     "settings": "设置",

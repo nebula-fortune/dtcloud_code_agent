@@ -59,6 +59,9 @@ inefficient_to_string = "warn"
 [workspace.dependencies]
 # Code Mode 切片 1:QuickJS 沙箱(rquickjs,MSVC 预生成绑定)
 rquickjs = "0.14"
+# Batch 7.2 M2 automations：cron 表达式解析（RFC batch7_rfc_daemon_automations
+# §D4；5 字段表达式由 core::automation::parse_cron 归一化后交给本 crate）
+cron = "0.17"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", "process", "io-util", "time", "net", "rt", "signal", "test-util"] }
 # OS 沙箱一期：landlock（Linux LSM 文件隔离）、seccompiler（纯 Rust BPF seccomp）、
 # trash（跨平台系统回收站，rm 改写用）、libc（unix 下取 SYS_* 常量）

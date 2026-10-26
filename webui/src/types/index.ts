@@ -41,5 +41,6 @@ export type SidebarPanel =
   | "memories"
   | "mcp"
   | "tools"
+  | "automations"
   | "settings"
   | "sessions";

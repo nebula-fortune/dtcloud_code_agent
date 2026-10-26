@@ -660,6 +660,9 @@ impl TuiRuntime {
             s if s.starts_with("/resume ") => self.cmd_resume(s).await,
             s if s.starts_with("/distill") => self.cmd_distill(s),
             s if s.starts_with("/bg ") => self.cmd_bg(s),
+            s if s == "/automation" || s.starts_with("/automation ") => {
+                self.cmd_automation(s).await
+            }
             s if s.starts_with("/plugin") => Self::cmd_plugin(s).await,
             s if s.starts_with("/image") => Self::cmd_image(s),
             "/" => Self::slash_menu_text(),
@@ -859,6 +862,109 @@ impl TuiRuntime {
         }
     }
 
+    /// `/automation` — daemon automations 管理（Batch 7.2 M2，RFC §D4/§D5）。
+    /// 薄客户端：全部走 daemon 的 `/daemon/automation/*` 端点（IPC 面，
+    /// 无需凭据）；daemon 未运行时给出明确指引，不在 TUI 进程内自建调度。
+    async fn cmd_automation(&self, s: &str) -> String {
+        let args = s.strip_prefix("/automation").unwrap_or("").trim();
+        let (sub, rest) = match args.split_once(' ') {
+            Some((a, b)) => (a, b.trim()),
+            None => (args, ""),
+        };
+        match sub {
+            "" | "list" => match crate::commands::daemon::control_request("GET", "/daemon/automation", None).await {
+                Ok((200, body)) => render_automation_list(&body),
+                Ok((code, body)) => format!("\x1b[31mdaemon automation 列表失败 ({code}): {body}\x1b[0m"),
+                Err(e) => automation_daemon_hint(&e),
+            },
+            "add" => {
+                // /automation add <cron> | <名称> | <prompt>
+                let parts: Vec<&str> = rest.splitn(3, '|').map(str::trim).collect();
+                if parts.len() != 3 || parts.iter().any(|p| p.is_empty()) {
+                    return "用法: /automation add <cron> | <名称> | <prompt>\n  例: /automation add 0 9 * * * | 每日晨报 | 汇总昨日会话要点".to_string();
+                }
+                let body = serde_json::json!({
+                    "cron": parts[0],
+                    "name": parts[1],
+                    "prompt": parts[2],
+                });
+                match crate::commands::daemon::control_request(
+                    "POST",
+                    "/daemon/automation",
+                    Some(&body.to_string()),
+                )
+                .await
+                {
+                    Ok((200, body)) => {
+                        let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+                        let a = &v["automation"];
+                        format!(
+                            "\x1b[32m已创建 automation\x1b[0m\n  id: {}\n  cron: {} → 下次: {}\n  权限: mode preset {}（restricted posture，ask 即拒）",
+                            a["id"].as_str().unwrap_or("?").chars().take(8).collect::<String>(),
+                            a["cron"].as_str().unwrap_or("?"),
+                            a["next_run_at"].as_str().unwrap_or("?"),
+                            a["mode_preset"].as_str().unwrap_or("plan"),
+                        )
+                    }
+                    Ok((code, body)) => format!("\x1b[31m创建失败 ({code}): {body}\x1b[0m"),
+                    Err(e) => automation_daemon_hint(&e),
+                }
+            }
+            "on" | "off" => {
+                if rest.is_empty() {
+                    return format!("用法: /automation {sub} <id>");
+                }
+                let enabled = sub == "on";
+                let body = serde_json::json!({ "enabled": enabled });
+                match crate::commands::daemon::control_request(
+                    "PATCH",
+                    &format!("/daemon/automation/{rest}"),
+                    Some(&body.to_string()),
+                )
+                .await
+                {
+                    Ok((200, _)) => format!("已{} {}", if enabled { "启用" } else { "停用" }, rest),
+                    Ok((code, body)) => format!("\x1b[31m更新失败 ({code}): {body}\x1b[0m"),
+                    Err(e) => automation_daemon_hint(&e),
+                }
+            }
+            "rm" => {
+                if rest.is_empty() {
+                    return "用法: /automation rm <id>".to_string();
+                }
+                match crate::commands::daemon::control_request(
+                    "DELETE",
+                    &format!("/daemon/automation/{rest}"),
+                    None,
+                )
+                .await
+                {
+                    Ok((200, _)) => format!("已删除 {rest}（run 历史保留）"),
+                    Ok((404, _)) => format!("未找到 automation: {rest}"),
+                    Ok((code, body)) => format!("\x1b[31m删除失败 ({code}): {body}\x1b[0m"),
+                    Err(e) => automation_daemon_hint(&e),
+                }
+            }
+            "runs" => {
+                if rest.is_empty() {
+                    return "用法: /automation runs <id>".to_string();
+                }
+                match crate::commands::daemon::control_request(
+                    "GET",
+                    &format!("/daemon/automation/{rest}/runs?limit=20"),
+                    None,
+                )
+                .await
+                {
+                    Ok((200, body)) => render_automation_runs(&body),
+                    Ok((code, body)) => format!("\x1b[31mrun 历史读取失败 ({code}): {body}\x1b[0m"),
+                    Err(e) => automation_daemon_hint(&e),
+                }
+            }
+            _ => "\x1b[1m/automation — daemon 定时任务\x1b[0m\n  /automation            列表\n  /automation add <cron> | <名称> | <prompt>\n  /automation on|off <id前缀>  启停\n  /automation rm <id前缀>      删除\n  /automation runs <id前缀>    最近 20 条 run\n  （id 可用列表里的前缀，需唯一；歧义时报 409）".to_string(),
+        }
+    }
+
     async fn cmd_plugin(s: &str) -> String {
         let rest = s.strip_prefix("/plugin").unwrap_or("").trim();
         let mut parts = rest.split_whitespace();
@@ -929,4 +1035,82 @@ impl TuiRuntime {
             }
         }
     }
+}
+
+/// daemon 未运行时的统一指引（automation 由 daemon 托管，TUI 不自建调度）。
+fn automation_daemon_hint(err: &anyhow::Error) -> String {
+    if err.to_string().contains("daemon not running") {
+        "automations 由 daemon 托管（无人值守执行）。请先运行 `dtcode daemon start`。\n  需要浏览器面板时可加 `--http 127.0.0.1:8788`。".to_string()
+    } else {
+        format!("\x1b[31mdaemon 请求失败: {err}\x1b[0m")
+    }
+}
+
+fn render_automation_list(body: &str) -> String {
+    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let items = v["automations"].as_array().cloned().unwrap_or_default();
+    if items.is_empty() {
+        return "（无 automation）用 /automation add <cron> | <名称> | <prompt> 创建".to_string();
+    }
+    let mut out = String::from("\x1b[1mdaemon automations\x1b[0m\n");
+    for a in items {
+        let enabled = a["enabled"].as_bool().unwrap_or(false);
+        let dot = if enabled {
+            "\x1b[32m●\x1b[0m"
+        } else {
+            "\x1b[90m○\x1b[0m"
+        };
+        let id = a["id"]
+            .as_str()
+            .unwrap_or("?")
+            .chars()
+            .take(8)
+            .collect::<String>();
+        let name = a["name"].as_str().unwrap_or("?");
+        let cron = a["cron"].as_str().unwrap_or("?");
+        let next = a["next_run_at"].as_str().unwrap_or("-").replace("T", " ");
+        let policy = a["missed_policy"].as_str().unwrap_or("run_once");
+        out.push_str(&format!(
+            "  {dot} \x1b[36m{id}\x1b[0m  {name}  [{cron}]  下次: {next}  missed: {policy}\n    prompt: {}\n",
+            a["prompt"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .take(60)
+                .collect::<String>(),
+        ));
+    }
+    out.push_str("  on|off <id> 启停 · rm <id> 删除 · runs <id> 执行历史");
+    out
+}
+
+fn render_automation_runs(body: &str) -> String {
+    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let runs = v["runs"].as_array().cloned().unwrap_or_default();
+    if runs.is_empty() {
+        return "（尚无 run 记录）".to_string();
+    }
+    let mut out = String::from("\x1b[1m最近 run\x1b[0m\n");
+    for r in runs {
+        let status = r["status"].as_str().unwrap_or("?");
+        let (icon, color) = match status {
+            "done" => ("●", "\x1b[32m"),
+            "failed" => ("●", "\x1b[31m"),
+            "interrupted" => ("◐", "\x1b[33m"),
+            "skipped" => ("○", "\x1b[90m"),
+            _ => ("◐", "\x1b[36m"),
+        };
+        let fired = r["fired_at"].as_str().unwrap_or("?").replace("T", " ");
+        let missed = r["missed_count"].as_u64().unwrap_or(0);
+        let denied = r["denied_count"].as_u64().unwrap_or(0);
+        let mut line =
+            format!("  {color}{icon}\x1b[0m {status:12} {fired}  missed:{missed} denied:{denied}");
+        if let Some(err) = r["error"].as_str() {
+            let short: String = err.chars().take(70).collect();
+            line.push_str(&format!("\n    \x1b[90m{short}\x1b[0m"));
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out
 }

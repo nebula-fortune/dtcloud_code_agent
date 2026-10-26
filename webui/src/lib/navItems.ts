@@ -15,6 +15,7 @@ export const navRegistry = createNavRegistry([
   { id: "skills", icon: "skills", labelKey: "panel.skills", placement: "overflow" },
   { id: "rules", icon: "rules", labelKey: "panel.rules", placement: "overflow" },
   { id: "memories", icon: "memories", labelKey: "panel.memories", placement: "overflow" },
+  { id: "automations", icon: "clock", labelKey: "panel.automations", placement: "overflow" },
   { id: "mcp", icon: "mcp", labelKey: "panel.mcp", placement: "overflow" },
   { id: "settings", icon: "settings", labelKey: "panel.settings", placement: "primary" },
   { id: "tools", icon: "tools", labelKey: "panel.tools", placement: "overflow" },

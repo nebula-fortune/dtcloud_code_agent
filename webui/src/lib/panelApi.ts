@@ -6,6 +6,11 @@ import type { DiffTransport } from "@dtcloud/shared-ui/components/panels/DiffPan
 import type { ReviewTransport } from "@dtcloud/shared-ui/components/panels/ReviewPanel";
 import type { RulesTransport, RuleFile } from "@dtcloud/shared-ui/components/panels/RulesPanel";
 import type { MemoriesTransport, MemoryEntry } from "@dtcloud/shared-ui/components/panels/MemoriesPanel";
+import type {
+  AutomationsTransport,
+  AutomationRecord,
+  AutomationRunRecord,
+} from "@dtcloud/shared-ui/components/panels/AutomationsPanel";
 import type { GatewayTransport } from "@dtcloud/shared-ui/components/settings/OfficialAccountSection";
 
 // 面板区 HTTP 适配层：与 desktop 的 Tauri 命令一一对应，
@@ -136,6 +141,30 @@ export const httpMemoriesTransport: MemoriesTransport = {
   list: () => jsonFetch<{ memories?: MemoryEntry[] }>("/api/memories").then((data) => data.memories ?? []),
   set: (key, value) => postJson<void>("/api/memories", { key, value }),
   delete: (key) => postJson<void>("/api/memories/delete", { key }),
+};
+
+// daemon automations 管理：/daemon/automation*（daemon --http 面，session
+// cookie 鉴权；PATCH/DELETE 不走 postJson，直接 jsonFetch 指定 method）。
+export const httpAutomationsTransport: AutomationsTransport = {
+  list: () =>
+    jsonFetch<{ automations?: AutomationRecord[] }>("/daemon/automation").then(
+      (data) => data.automations ?? [],
+    ),
+  create: (input) => postJson<{ automation: AutomationRecord }>("/daemon/automation", input).then((d) => d.automation),
+  patch: (id, patch) =>
+    jsonFetch<{ automation: AutomationRecord }>(`/daemon/automation/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    }).then((d) => d.automation),
+  remove: (id) =>
+    jsonFetch<{ deleted?: boolean }>(`/daemon/automation/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }).then(() => undefined),
+  runs: (id, limit = 50) =>
+    jsonFetch<{ runs?: AutomationRunRecord[] }>(
+      `/daemon/automation/${encodeURIComponent(id)}/runs?limit=${limit}`,
+    ).then((data) => data.runs ?? []),
 };
 
 // 公众号激活（免费通道配额绑定）：serve /api/gateway/* 适配层。

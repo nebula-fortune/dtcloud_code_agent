@@ -30,7 +30,10 @@ const budgets = [
     // 加载），总量 466.8 → 468.4。新基线 470 KiB。
     // 2026-10-05 dompurify 3.4.13 → 3.4.16（GHSA-p98j-92pf-mc4p 安全补丁）：
     // 总量 470.0 → 470.1。无新增功能代码可拆，新基线 472 KiB 留安全补丁余量。
-    maxTotal: 472 * KB,
+    // 2026-10-24 Batch 7.2 M2 automations：新增 AutomationsPanel（shared-ui
+    // 面板 + HTTP transport + canonical i18n），全部走 lazy chunk（entry
+    // 280.9/281 达标），总量 472 → 480.1 KiB。新基线 482 KiB 留余量。
+    maxTotal: 482 * KB,
     chunks: [
       // 2026-08 UI 架构重组（聊天栈与 i18n 上收 @dtcloud/shared-ui）后 entry
       // 静态依赖增加 ~18 KiB：245.4 → 262.9 KiB。新基线 270 KiB 留少量余量。

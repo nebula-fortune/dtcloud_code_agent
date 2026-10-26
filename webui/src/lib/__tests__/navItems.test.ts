@@ -20,6 +20,7 @@ describe("navItems registry", () => {
       "skills",
       "rules",
       "memories",
+      "automations",
       "mcp",
       "settings",
       "tools",

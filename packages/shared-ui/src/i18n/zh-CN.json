@@ -323,5 +323,37 @@
     "createFailed": "创建失败",
     "deleteFailed": "删除失败",
     "deleteConfirm": "确定删除\"{{name}}\"？"
+  },
+  "automationPanel": {
+    "title": "定时任务 (Automations)",
+    "create": "新建",
+    "fieldName": "名称",
+    "fieldCron": "cron 表达式（如 0 9 * * *）",
+    "fieldPrompt": "触发时投给 agent 的任务描述",
+    "fieldMissedPolicy": "错过触发：",
+    "missedRunOnce": "合并为一次执行（默认）",
+    "missedSkip": "跳过",
+    "missedCatchup": "逐次补跑（上限 5 次）",
+    "saving": "保存中…",
+    "submitCreate": "创建",
+    "restrictedNote": "无人值守运行：默认只读权限（plan），ask 类授权一律自动拒绝并记入执行历史。",
+    "loading": "加载中…",
+    "loadingRuns": "执行历史加载中…",
+    "empty": "暂无定时任务，点击右上角新建",
+    "noRuns": "尚无执行记录",
+    "next": "下次触发",
+    "enable": "启用",
+    "disable": "停用",
+    "delete": "删除",
+    "showRuns": "查看执行历史",
+    "created": "定时任务已创建",
+    "createFailed": "创建失败：cron 表达式或权限模式无效",
+    "deleted": "定时任务已删除",
+    "confirmDelete": "删除定时任务 \"{{name}}\"？（执行历史保留）",
+    "missed": {
+      "run_once": "合并补跑",
+      "skip": "跳过",
+      "catchup": "逐次补跑"
+    }
   }
 }
