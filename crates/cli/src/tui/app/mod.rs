@@ -32,6 +32,9 @@ pub struct TuiConfig {
     pub network_sandbox: Option<std::sync::Arc<dyn dtcloud_code_core::network::NetworkSandbox>>,
     pub config: dtcloud_code_config::Config,
     pub yolo: bool,
+    /// M3：daemon attach 客户端（`chat_tui --daemon` 时 Some）——/bg 经
+    /// /daemon/bg 在 daemon 内执行，跨 TUI 退出存活；前台 turn 仍本地。
+    pub daemon_bg: Option<crate::commands::attach::AttachClient>,
     /// Shared usage log handle. Attached via `with_quota_log` so every
     /// `Chunk::Usage` from the provider is appended to
     /// `~/.dtcloud-code/usage.jsonl`. Same handle as the one passed to the
@@ -49,6 +52,8 @@ pub(crate) struct TuiSetup {
     pub(crate) registry: Arc<dtcloud_code_core::tool::Registry>,
     pub(crate) config: dtcloud_code_config::Config,
     pub(crate) yolo: bool,
+    /// M3：daemon attach 客户端（/bg 双模式）。
+    pub(crate) daemon_bg: Option<crate::commands::attach::AttachClient>,
     pub(crate) quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
     pub(crate) quota_config: Arc<dtcloud_code_config::quota::QuotaConfig>,
     pub(crate) shared_terminal: Arc<Mutex<Terminal<CrosstermBackend<std::io::Stdout>>>>,

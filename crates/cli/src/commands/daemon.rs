@@ -117,12 +117,14 @@ pub(crate) struct StopRequest {
 }
 
 /// 进行中 turn 的会话快照：TURNS 注册表（SSE 异步路径）+ SessionManager
-/// 忙碌池（/api/chat 同步路径不经 TURNS，排空也要等它）。
+/// 忙碌池（agent 锁被持有 = "running"——评审 M4：既往判定用 "busy"，
+/// 而runtime_sessions 只产出 "idle"/"running"，永不命中；修复后同步
+/// turn、bg run、automation run（都持 agent 锁）一并被排空等待覆盖）。
 async fn busy_turn_sessions(runtime: &DaemonRuntime) -> Vec<String> {
     let mut busy: std::collections::BTreeSet<String> =
         crate::webui::running_turn_sessions().into_iter().collect();
     for session in runtime.manager.runtime_sessions().await {
-        if session.status == "busy" {
+        if session.status == "running" {
             busy.insert(session.id);
         }
     }
@@ -191,7 +193,10 @@ pub(crate) async fn reject_new_turns_when_draining(
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     let turn_starting = request.method() == axum::http::Method::POST
-        && matches!(request.uri().path(), "/api/chat" | "/api/chat/stream");
+        && matches!(
+            request.uri().path(),
+            "/api/chat" | "/api/chat/stream" | "/daemon/bg"
+        );
     if turn_starting {
         if let Some(axum::Extension(runtime)) = daemon {
             if runtime.draining.load(Ordering::SeqCst) {
@@ -357,14 +362,21 @@ pub async fn start(http: Option<String>) -> anyhow::Result<()> {
         }
     };
 
-    let mut router = super::serve::build_app(state.clone()).merge(daemon_routes());
+    // M3（§D3/§D8）：BgManager 上移 daemon——bg 任务跑在 daemon 进程内，
+    // REPL/TUI attach 模式的 /bg 经 /daemon/bg 薄客户端操作，跨端存活；
+    // stop 排空经 agent 锁判 busy 等待在途 bg run，--force 取消全部。
+    let bg_hub = super::bg_api::BgHub::new(Arc::clone(&state.manager));
+
+    let mut router = super::serve::build_app_ipc(state.clone()).merge(daemon_routes());
     if let Some(st) = &automation {
         router = router.merge(super::automation_api::automation_routes(
             Arc::clone(st),
             false,
         ));
     }
-    let router = router.layer(axum::Extension(Arc::clone(&runtime)));
+    let router = router
+        .merge(super::bg_api::bg_routes(Arc::clone(&bg_hub), false))
+        .layer(axum::Extension(Arc::clone(&runtime)));
 
     if let Some(addr) = http_addr {
         // 一次性 bootstrap 凭据经 query 参数交给 WebUI（与 `dtcode webui`
@@ -383,7 +395,9 @@ pub async fn start(http: Option<String>) -> anyhow::Result<()> {
                 true,
             ));
         }
-        let tcp_router = tcp_router.layer(axum::Extension(Arc::clone(&runtime)));
+        let tcp_router = tcp_router
+            .merge(super::bg_api::bg_routes(Arc::clone(&bg_hub), true))
+            .layer(axum::Extension(Arc::clone(&runtime)));
         tokio::spawn(async move {
             if let Err(err) = axum::serve(tcp_listener, tcp_router)
                 .with_graceful_shutdown(graceful)
@@ -396,7 +410,11 @@ pub async fn start(http: Option<String>) -> anyhow::Result<()> {
 
     // Ctrl-C / SIGTERM 汇入同一 stop 管道；stop 编排负责排空与退出决定。
     tokio::spawn(shutdown_signals(stop_tx));
-    tokio::spawn(stop_orchestrator(Arc::clone(&runtime), stop_rx));
+    tokio::spawn(stop_orchestrator(
+        Arc::clone(&runtime),
+        stop_rx,
+        Some(bg_hub),
+    ));
 
     loop {
         let conn = tokio::select! {
@@ -425,9 +443,11 @@ pub async fn start(http: Option<String>) -> anyhow::Result<()> {
 
 /// D6-2：stop 排空编排。串行处理每次 stop 请求；排空完成（或 --force abort
 /// 后）才取消 exit 令牌；超时则恢复接受新 turn、列出 busy 会话、保持运行。
+/// `bg` 供 --force 取消在途 bg 任务（M3：BgManager 上移后它们在 daemon 内）。
 async fn stop_orchestrator(
     runtime: Arc<DaemonRuntime>,
     mut stop_rx: tokio::sync::mpsc::UnboundedReceiver<StopRequest>,
+    bg: Option<Arc<super::bg_api::BgHub>>,
 ) {
     while let Some(req) = stop_rx.recv().await {
         runtime.draining.store(true, Ordering::SeqCst);
@@ -438,6 +458,10 @@ async fn stop_orchestrator(
         );
         if req.force {
             // --force 才 abort（对应 webui.rs abort 语义），短暂宽限等任务收尾。
+            // M3：bg 任务也一并取消（BgManager 上移后它们在 daemon 内）。
+            if let Some(hub) = &bg {
+                hub.cancel_all().await;
+            }
             for session in busy_turn_sessions(&runtime).await {
                 crate::webui::abort_turn(&session);
             }
@@ -622,7 +646,7 @@ where
 // ── 平台监听/连接 ─────────────────────────────────────────────
 
 #[cfg(windows)]
-mod transport {
+pub(crate) mod transport {
     use super::PIPE_NAME;
     use tokio::io::AsyncWriteExt;
 
@@ -736,10 +760,22 @@ mod transport {
     pub async fn request(raw_request: &[u8]) -> std::io::Result<Vec<u8>> {
         request_on(PIPE_NAME, raw_request).await
     }
+
+    /// 流式客户端（attach/SSE 用）：连 pipe、发请求，把连接交回调用方增量读
+    /// 响应体——SSE 无 Content-Length，控制面的整读不适用。连接复用
+    /// `open_client` 的 ERROR_PIPE_BUSY 重试。
+    pub async fn connect_write(
+        raw_request: &[u8],
+    ) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+        let mut conn = open_client(PIPE_NAME).await?;
+        conn.write_all(raw_request).await?;
+        conn.flush().await?;
+        Ok(conn)
+    }
 }
 
 #[cfg(unix)]
-mod transport {
+pub(crate) mod transport {
     use super::daemon_sock_path;
     use tokio::io::AsyncWriteExt;
 
@@ -809,6 +845,15 @@ mod transport {
 
     pub async fn request(raw_request: &[u8]) -> std::io::Result<Vec<u8>> {
         request_on(&daemon_sock_path(), raw_request).await
+    }
+
+    /// 流式客户端（attach/SSE 用）：连 socket、发请求，把连接交回调用方
+    /// 增量读响应体（SSE 无 Content-Length，控制面的整读不适用）。
+    pub async fn connect_write(raw_request: &[u8]) -> std::io::Result<tokio::net::UnixStream> {
+        let mut conn = tokio::net::UnixStream::connect(daemon_sock_path()).await?;
+        conn.write_all(raw_request).await?;
+        conn.flush().await?;
+        Ok(conn)
     }
 }
 
@@ -1220,5 +1265,147 @@ mod tests {
         server.abort();
         #[cfg(unix)]
         let _ = std::fs::remove_file(&endpoint);
+    }
+
+    /// 评审 M4 回归：SessionManager 忙碌池的 "running"（agent 锁被持有）
+    /// 必须计入 busy_turn_sessions——既往判定用 "busy" 永不命中，导致
+    /// bg run / 同步 turn / automation run 对 stop 排空不可见。
+    #[tokio::test]
+    async fn busy_turn_sessions_covers_running_agent_locks() {
+        use dtcloud_code_core::agent::Agent;
+        use dtcloud_code_core::provider::{Chunk, Provider, Request};
+        use dtcloud_code_core::session_manager::AgentFactory;
+
+        struct TrivialProvider;
+        #[async_trait::async_trait]
+        impl Provider for TrivialProvider {
+            fn name(&self) -> &str {
+                "trivial"
+            }
+            fn model(&self) -> &str {
+                "trivial-model"
+            }
+            async fn stream(
+                &self,
+                _request: Request,
+                _cancel: CancellationToken,
+            ) -> dtcloud_code_core::error::Result<
+                tokio::sync::mpsc::Receiver<dtcloud_code_core::error::Result<Chunk>>,
+            > {
+                let (_tx, rx) = tokio::sync::mpsc::channel(1);
+                Ok(rx)
+            }
+        }
+        struct LockFactory;
+        impl AgentFactory for LockFactory {
+            fn build(&self, _session_id: &str) -> dtcloud_code_core::error::Result<Agent> {
+                Ok(Agent::new(
+                    Arc::new(TrivialProvider),
+                    Arc::new(dtcloud_code_core::tool::Registry::new()),
+                    dtcloud_code_core::agent::AgentConfig::default(),
+                ))
+            }
+        }
+
+        let manager = Arc::new(
+            dtcloud_code_core::session_manager::SessionManager::with_max_sessions(
+                Arc::new(LockFactory),
+                2,
+            ),
+        );
+        let (stop_tx, stop_rx) = tokio::sync::mpsc::unbounded_channel::<StopRequest>();
+        let runtime = Arc::new(DaemonRuntime {
+            started_unix: 1_700_000_000,
+            draining: AtomicBool::new(false),
+            stop_tx,
+            exit: CancellationToken::new(),
+            manager: Arc::clone(&manager),
+        });
+        drop(stop_rx);
+
+        let (sid, agent) = manager.create_new().await.expect("session");
+        // 持锁任务：模拟 bg run / 同步 turn 在途。
+        let guard_task = tokio::spawn(async move {
+            let _guard = agent.lock().await;
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        });
+        // 等锁真正被持有。
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        let busy = busy_turn_sessions(&runtime).await;
+        assert!(
+            busy.contains(&sid),
+            "持锁会话必须计入 busy（既往的 busy 判定永不命中）：{busy:?}"
+        );
+
+        guard_task.await.expect("guard task");
+        // 锁释放后不再 busy。
+        let busy = busy_turn_sessions(&runtime).await;
+        assert!(!busy.contains(&sid), "锁释放后应退出 busy：{busy:?}");
+    }
+
+    /// 评审值得考虑 #5：IPC/TCP 鉴权不对称必须钉住——IPC 面（pipe/UDS
+    /// DACL 即权限边界）放行无凭据 /api/*（M3 attach 客户端依赖），TCP 面
+    /// （loopback 可被本机任意进程连接）仍全量鉴权。/api/health 无状态
+    /// 依赖，恰好隔离两个面的中间件差异。
+    #[tokio::test]
+    async fn ipc_face_api_open_tcp_face_requires_session() {
+        use tower::ServiceExt;
+
+        struct NoopFactory;
+        impl dtcloud_code_core::session_manager::AgentFactory for NoopFactory {
+            fn build(
+                &self,
+                _session_id: &str,
+            ) -> dtcloud_code_core::error::Result<dtcloud_code_core::agent::Agent> {
+                Err(dtcloud_code_core::error::CoreError::ToolError(
+                    "noop".into(),
+                ))
+            }
+        }
+        let state = crate::commands::serve::AppState {
+            manager: Arc::new(
+                dtcloud_code_core::session_manager::SessionManager::with_max_sessions(
+                    Arc::new(NoopFactory),
+                    1,
+                ),
+            ),
+            registry: Arc::new(dtcloud_code_core::tool::Registry::new()),
+            config: Arc::new(dtcloud_code_config::Config::default()),
+            modes: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+            watch: Arc::new(tokio::sync::Mutex::new(None)),
+            provider: Arc::new(dtcloud_code_core::provider::MockProvider::new(
+                "noop",
+                "noop-model",
+            )),
+            home_override: None,
+            codemode: None,
+        };
+
+        // IPC 面：无 cookie 直达 handler。
+        let ipc = crate::commands::serve::build_app_ipc(state.clone());
+        let res = ipc
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/api/health")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200, "IPC 面 /api/* 应免凭据可达");
+
+        // TCP 面：无 cookie 必 401（/api/* 不能对 loopback 裸露）。
+        let tcp = crate::commands::serve::build_app(state);
+        let res = tcp
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/api/health")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 401, "TCP 面 /api/* 必须鉴权");
     }
 }

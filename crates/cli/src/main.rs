@@ -198,6 +198,10 @@ enum Commands {
         /// Use simple line-based UI instead of TUI.
         #[arg(long)]
         simple: bool,
+        /// Attach to a running daemon（turns/bg 经 IPC 走 daemon，本地不建 Agent）。
+        /// RFC Batch 7.2 §D3：M3 attach 模式。
+        #[arg(long)]
+        daemon: bool,
         /// Resume an existing session by id (from `/sessions` or the startup banner).
         #[arg(long)]
         resume: Option<String>,
@@ -584,6 +588,7 @@ async fn main() -> anyhow::Result<()> {
                         cli.yolo,
                         cli.auto,
                         None,
+                        false,
                     )
                     .await?;
                 } else {
@@ -593,6 +598,7 @@ async fn main() -> anyhow::Result<()> {
                         cli.yolo,
                         cli.auto,
                         None,
+                        false,
                     )
                     .await?;
                 }
@@ -651,18 +657,22 @@ async fn main() -> anyhow::Result<()> {
             max_steps,
             yolo,
             simple,
+            daemon,
             resume,
         }) => {
             let model = model.or_else(|| cli.model.clone());
             let max_steps = max_steps.or(cli.max_steps);
             let yolo = yolo || cli.yolo;
-            if simple || cli.simple {
+            // attach（M3）当前为行式界面：`chat --daemon` 走 attach REPL，
+            // 不进 TUI（TUI turn attach 属后续切片，见 m2-complete 遗留清单）。
+            if daemon || simple || cli.simple {
                 commands::chat::chat(
                     model.as_deref(),
                     max_steps,
                     yolo,
                     cli.auto,
                     resume.as_deref(),
+                    daemon,
                 )
                 .await?;
             } else {
@@ -672,6 +682,7 @@ async fn main() -> anyhow::Result<()> {
                     yolo,
                     cli.auto,
                     resume.as_deref(),
+                    daemon,
                 )
                 .await?;
             }

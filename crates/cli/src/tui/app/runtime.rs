@@ -35,6 +35,8 @@ pub(crate) struct TuiRuntime {
     pub(crate) registry: std::sync::Arc<dtcloud_code_core::tool::Registry>,
     pub(crate) config: dtcloud_code_config::Config,
     pub(crate) yolo: bool,
+    /// M3：daemon attach 客户端（/bg 双模式；None = 本地 detached spawn）。
+    pub(crate) daemon_bg: Option<crate::commands::attach::AttachClient>,
     pub(crate) quota_log: std::sync::Arc<dtcloud_code_core::quota_log::UsageLog>,
     pub(crate) quota_config: std::sync::Arc<dtcloud_code_config::quota::QuotaConfig>,
     pub(crate) shared_terminal: std::sync::Arc<
@@ -68,6 +70,7 @@ impl TuiRuntime {
             registry,
             config,
             yolo,
+            daemon_bg,
             quota_log,
             quota_config,
             shared_terminal,
@@ -95,6 +98,7 @@ impl TuiRuntime {
             registry,
             config,
             yolo,
+            daemon_bg,
             quota_log,
             quota_config,
             shared_terminal,
