@@ -58,7 +58,20 @@ export type {
   ChatSendContext,
   ChatStreamEvent,
   ChatTransport,
+  FailoverEventData,
   Message,
+  RoutedEventData,
   ToolAnnotation,
   ToolEventData,
 } from "./types/chat";
+export {
+  DAEMON_CONNECTION_MODES,
+  drainDaemonSseFrames,
+  isDaemonConnectionMode,
+  parseDaemonSseChunk,
+  parseDaemonWireEvent,
+  type DaemonConnectionMode,
+  type DaemonSessionSummary,
+  type DaemonSessionsResponse,
+  type DaemonSseWireFrame,
+} from "./types/daemon";

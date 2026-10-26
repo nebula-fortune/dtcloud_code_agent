@@ -327,3 +327,43 @@ fn mcp_on_demand_mode_falls_back_to_auto_on_bogus_value() {
         "off"
     );
 }
+
+// ── M4：[daemon] 连接模式（RFC §D3 Desktop 行）─────────────────
+
+#[test]
+fn daemon_mode_defaults_to_in_process() {
+    let d = DaemonConfig::default();
+    assert_eq!(d.mode, DaemonMode::InProcess);
+}
+
+#[test]
+fn daemon_mode_empty_toml_uses_defaults() {
+    let c: Config = toml::from_str("").unwrap();
+    assert_eq!(c.daemon.mode, DaemonMode::InProcess);
+}
+
+#[test]
+fn daemon_mode_parses_from_toml() {
+    let c: Config = toml::from_str("[daemon]\nmode = \"shared\"").unwrap();
+    assert_eq!(c.daemon.mode, DaemonMode::Shared);
+    let c: Config = toml::from_str("[daemon]\nmode = \"in_process\"").unwrap();
+    assert_eq!(c.daemon.mode, DaemonMode::InProcess);
+}
+
+#[test]
+fn daemon_mode_parse_aliases_and_rejects_garbage() {
+    assert_eq!(DaemonMode::parse("shared"), Some(DaemonMode::Shared));
+    assert_eq!(DaemonMode::parse("daemon"), Some(DaemonMode::Shared));
+    assert_eq!(DaemonMode::parse("in_process"), Some(DaemonMode::InProcess));
+    assert_eq!(DaemonMode::parse("local"), Some(DaemonMode::InProcess));
+    assert_eq!(DaemonMode::parse("always"), None);
+}
+
+#[test]
+fn daemon_mode_serializes_snake_case() {
+    let text = toml::to_string(&DaemonConfig {
+        mode: DaemonMode::Shared,
+    })
+    .unwrap();
+    assert!(text.contains("shared"), "序列化形态: {text}");
+}

@@ -199,11 +199,13 @@
     "tabs": {
       "appearance": "Appearance",
       "model": "Model",
+      "daemon": "Connection",
       "performance": "Performance",
       "about": "About"
     },
     "descAppearance": "Editor and interface display options",
     "descModel": "Manage AI providers, API keys, and the default model",
+    "descDaemon": "Connection mode: in-process or a shared resident daemon",
     "descPerformance": "Local performance sampling and diagnostics",
     "performance": {
       "title": "Performance diagnostics",
@@ -216,6 +218,19 @@
       "metricOther": "{{name}}",
       "samples": "{{count}} samples",
       "percentiles": "P50 {{p50}} · P95 {{p95}}"
+    },
+    "daemon": {
+      "title": "Connection mode",
+      "hint": "In-process by default. Switch to a shared daemon to run chats and background tasks in a resident process (requires `dtcode daemon start`). Restart the app to apply.",
+      "mode_in_process": "In-process",
+      "mode_in_process_desc": "Current behavior: the agent runs inside the app and ends on exit",
+      "mode_shared": "Shared daemon",
+      "mode_shared_desc": "Chats and background tasks go over IPC to a resident daemon; background tasks survive app exit",
+      "restartHint": "Saved. Restart the app for the connection mode change to take effect.",
+      "sessionsTitle": "Sessions",
+      "sessionsRefresh": "Refresh",
+      "sessionsLoading": "Loading…",
+      "sessionsEmpty": "No sessions yet"
     },
     "about": {
       "title": "About",

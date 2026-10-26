@@ -1,5 +1,50 @@
 use serde::{Deserialize, Serialize};
 
+/// `[daemon]`：daemon 连接模式（Batch 7.2 M4，RFC §D3 Desktop 行）。
+///
+/// Desktop/TUI 等客户端默认在本进程内自建 Agent（现状行为，`in_process`）;
+/// 显式切换为 `shared` 后，chat 流与 session 列表经 IPC 走共享 daemon
+/// （`dtcode daemon start`）。改配置后需重启客户端生效。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DaemonConfig {
+    /// 连接模式：`in_process`（默认）| `shared`。
+    #[serde(default)]
+    pub mode: DaemonMode,
+}
+
+/// 客户端连接模式。序列化用小写下划线（TOML 形态与配置文件其它枚举一致）。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DaemonMode {
+    /// 本进程直调（现状，默认）：不依赖 daemon，行为与 M4 之前一致。
+    #[default]
+    InProcess,
+    /// 共享 daemon：turns/session 经 IPC 走 `dtcode daemon start` 的常驻
+    /// 进程（bg 任务跨客户端退出存活的前提）。
+    Shared,
+}
+
+impl DaemonMode {
+    /// 解析配置/命令行传入的模式字符串；非法值返回 None（调用方报错）。
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "in_process" | "in-process" | "local" => Some(Self::InProcess),
+            "shared" | "daemon" => Some(Self::Shared),
+            _ => None,
+        }
+    }
+
+    /// TOML/展示形态的规范字符串。
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::InProcess => "in_process",
+            Self::Shared => "shared",
+        }
+    }
+}
+
 /// Tool configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolsConfig {

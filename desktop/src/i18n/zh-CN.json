@@ -199,11 +199,13 @@
     "tabs": {
       "appearance": "外观",
       "model": "模型",
+      "daemon": "连接",
       "performance": "性能",
       "about": "关于"
     },
     "descAppearance": "编辑器与界面显示选项",
     "descModel": "管理 AI 模型服务商、密钥与默认模型",
+    "descDaemon": "连接模式：本进程直调或共享常驻 daemon",
     "descPerformance": "本地性能采样与诊断",
     "performance": {
       "title": "性能诊断",
@@ -216,6 +218,19 @@
       "metricOther": "{{name}}",
       "samples": "{{count}} 个样本",
       "percentiles": "P50 {{p50}} · P95 {{p95}}"
+    },
+    "daemon": {
+      "title": "连接模式",
+      "hint": "默认本进程直调；切换为共享 daemon 后，对话与后台任务在常驻进程中执行（需先运行 dtcode daemon start）。重启应用生效。",
+      "mode_in_process": "本进程",
+      "mode_in_process_desc": "现状行为：Agent 在应用内运行，退出即结束",
+      "mode_shared": "共享 daemon",
+      "mode_shared_desc": "对话与后台任务经 IPC 走常驻 daemon，后台任务跨应用退出存活",
+      "restartHint": "已保存。切换连接模式需重启应用生效。",
+      "sessionsTitle": "会话列表",
+      "sessionsRefresh": "刷新",
+      "sessionsLoading": "加载中…",
+      "sessionsEmpty": "暂无会话"
     },
     "about": {
       "title": "关于",
