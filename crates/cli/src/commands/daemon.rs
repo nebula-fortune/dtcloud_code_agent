@@ -1004,22 +1004,30 @@ mod tests {
     async fn drain_waits_for_inflight_turn_then_force_aborts() {
         let (runtime, _rx) = test_runtime();
 
-        // 假 turn：注册 300ms 任务并在结束时自清（复刻生产 turn 任务的
-        // clear_turn 收尾），排空必须等它。
+        // 假 turn：注册 300ms 任务，结束时先置完成标志再自清（复刻生产 turn
+        // 任务的 clear_turn 收尾），排空必须等它。
+        // 判据用"任务已完成"标志而非墙钟下限：tokio 时间驱动在 worker 饥饿
+        // 下用陈旧缓存时钟注册 deadline，sleep 相对 std Instant 可能提前触发
+        // ——全量门禁高负载（184 测试 × 多 runtime 挤 8 核）曾把 `elapsed >=
+        // 250ms` 负向断言打成误报。注册表项由 clear_turn 移除、clear 在置位
+        // 之后，故 wait_turns_idle 返回时标志必已为真——这才是"排空等到了
+        // turn 结束"的本义。
+        let turn_done = Arc::new(AtomicBool::new(false));
+        let done = Arc::clone(&turn_done);
         crate::webui::set_turn(
             "drain-test-session",
-            tokio::spawn(async {
+            tokio::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                done.store(true, Ordering::SeqCst);
                 crate::webui::clear_turn("drain-test-session");
             }),
         );
-        let began = std::time::Instant::now();
         assert!(
             wait_turns_idle(&runtime, std::time::Duration::from_secs(5)).await,
             "drain must succeed after the in-flight turn completes"
         );
         assert!(
-            began.elapsed() >= std::time::Duration::from_millis(250),
+            turn_done.load(Ordering::SeqCst),
             "drain must actually wait for the in-flight turn"
         );
 
