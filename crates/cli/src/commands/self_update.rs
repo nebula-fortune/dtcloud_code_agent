@@ -98,11 +98,13 @@ pub async fn apply_update(yes: bool) -> Result<()> {
         .context("更新失败（当前程序未被替换）")?;
 
     match status {
-        self_update::Status::UpToDate(_) => eprintln!("✅ 已是最新版本"),
-        self_update::Status::Updated(version) => {
+        self_update::VersionStatus::UpToDate(_) => eprintln!("✅ 已是最新版本"),
+        self_update::VersionStatus::Updated(version) => {
             eprintln!("🎉 已更新至 {version}");
             eprintln!("   新版本将在下次 `dtcode ...` 调用时生效");
         }
+        // VersionStatus 标记 #[non_exhaustive]：上游可能新增变体，兜底不 panic。
+        other => eprintln!("ℹ️ 更新状态: {}", other.version()),
     }
     Ok(())
 }
@@ -232,15 +234,15 @@ fn archive_name(url: &str) -> Result<String> {
         .context("CLI 更新包 URL 缺少文件名")
 }
 
-fn run_update(current: &str, show_progress: bool) -> Result<self_update::Status> {
+fn run_update(current: &str, show_progress: bool) -> Result<self_update::VersionStatus> {
     let Some(release) = fetch_latest_release(current)? else {
-        return Ok(self_update::Status::UpToDate(current.to_string()));
+        return Ok(self_update::VersionStatus::UpToDate(current.to_string()));
     };
     let temp_dir = tempfile::tempdir().context("创建更新临时目录失败")?;
     let archive_path = temp_dir.path().join(archive_name(&release.artifact.url)?);
     let archive_file = File::create(&archive_path).context("创建更新包临时文件失败")?;
     self_update::Download::from_url(&release.artifact.url)
-        .show_progress(show_progress)
+        .show_download_progress(show_progress)
         .download_to(archive_file)
         .context("下载 CLI 更新包失败")?;
 
@@ -261,9 +263,9 @@ fn run_update(current: &str, show_progress: bool) -> Result<self_update::Status>
     self_update::Extract::from_source(&archive_path)
         .extract_file(temp_dir.path(), binary_name)
         .context("解压 CLI 更新包失败")?;
-    self_update::self_replace::self_replace(temp_dir.path().join(binary_name))
+    self_replace::self_replace(temp_dir.path().join(binary_name))
         .context("替换当前 dtcode 可执行文件失败")?;
-    Ok(self_update::Status::Updated(release.version))
+    Ok(self_update::VersionStatus::Updated(release.version))
 }
 
 /// 启动时静默检查；只提示，不自动下载，以免打断当前命令。
