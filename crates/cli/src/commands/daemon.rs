@@ -642,9 +642,14 @@ pub(crate) mod transport {
 
     impl Listener {
         /// 陈旧 socket：connect 失败 ⇒ 无人持有，清理后重绑（D1）。
+        ///
+        /// 探测必须用同步 std UnixStream：bind_on 是同步函数（daemon 启动
+        /// 路径，与下方 remove_file/create_dir_all 同一批阻塞 I/O），tokio
+        /// 的 connect 返回 Future，漏 await 时 `is_ok()` 恒为 true——启动
+        /// 永远报 AddrInUse。语义对齐 Windows first_pipe_instance 创建即持锁。
         pub fn bind_on(path: &std::path::Path) -> std::io::Result<Self> {
             if path.exists() {
-                if tokio::net::UnixStream::connect(path).is_ok() {
+                if std::os::unix::net::UnixStream::connect(path).is_ok() {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::AddrInUse,
                         "daemon already running (socket connects)",

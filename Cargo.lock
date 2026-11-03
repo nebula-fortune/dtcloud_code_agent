@@ -1154,6 +1154,7 @@ dependencies = [
 name = "dtcloud-code-core"
 version = "0.8.0"
 dependencies = [
+ "anyhow",
  "async-trait",
  "base64",
  "chrono",

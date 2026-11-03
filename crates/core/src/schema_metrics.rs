@@ -95,9 +95,15 @@ mod tests {
     #[test]
     fn unwritable_path_is_silent_noop() {
         // 不存在的目录 → open 失败 → record 为 no-op，不得 panic。
-        let log = SchemaMetricsLog::open(PathBuf::from(
-            "Z:\\definitely\\missing\\dir\\schema_usage.jsonl",
+        // 旧写法用 "Z:\\..." 字面量：Windows 上是缺失盘符路径，Linux 上却是
+        // 一个合法的相对文件名——测试会在 crates/core/ 下留下垃圾文件（open
+        // 成功，断言静默通过）。改用 temp 下必然不存在的子目录，双平台语义
+        // 一致：父目录缺失 ⇒ open 失败（open 不创建父目录）。
+        let dir = std::env::temp_dir().join(format!(
+            "dtcloud-schema-metrics-missing-{}",
+            std::process::id()
         ));
+        let log = SchemaMetricsLog::open(dir.join("schema_usage.jsonl"));
         log.record(1, 2, 0);
     }
 }
