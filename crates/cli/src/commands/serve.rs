@@ -411,6 +411,27 @@ pub(crate) async fn assemble_serve_state(
     let provider_entry = setup.provider_entry;
     let quota_log = setup.quota_log;
 
+    // DT-AI-Free 档位探测（best-effort，见 core::gateway_probe）：活跃通道是
+    // 内置免费通道时，用缓存/实测刷新 /model 切换清单。任何失败静默保留
+    // 静态清单，且整体受预算约束——装配路径不允许被探测拖死。
+    let mut config = config;
+    if dtcloud_code_config::is_builtin_free(&provider_entry) {
+        let probe_budget =
+            std::time::Duration::from_secs(dtcloud_code_core::gateway_probe::REFRESH_BUDGET_SECS);
+        let refresh = async {
+            if let Some(entry) = config
+                .providers
+                .iter_mut()
+                .find(|p| p.name == provider_entry.name)
+            {
+                dtcloud_code_core::gateway_probe::refresh_entry_models(entry).await;
+            }
+        };
+        if tokio::time::timeout(probe_budget, refresh).await.is_err() {
+            tracing::debug!("gateway probe: assembly budget exceeded, skipped");
+        }
+    }
+
     let mut system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
         &super::default_system_prompt(),
     );
