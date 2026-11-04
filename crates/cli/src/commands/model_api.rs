@@ -80,7 +80,9 @@ fn user_config_path() -> Result<PathBuf, String> {
     if home.is_empty() {
         return Err("无法确定用户主目录（$HOME / %USERPROFILE% 均未设置）".into());
     }
-    Ok(PathBuf::from(home).join(".dtcloud-code").join("config.toml"))
+    Ok(PathBuf::from(home)
+        .join(".dtcloud-code")
+        .join("config.toml"))
 }
 
 /// 将 provider 配置写入 config.toml（toml_edit 往返保留注释/格式/未知字段；
@@ -305,8 +307,8 @@ pub async fn switch_model_handler(
         .to_string();
 
     // 阶段 1+2+3+4a 全部在 blocking 线程完成（config 读写 + provider 构建）。
-    let (message, new_provider) =
-        tokio::task::spawn_blocking(move || -> Result<(String, Arc<dyn dtcloud_code_core::provider::Provider>), String> {
+    let (message, new_provider) = tokio::task::spawn_blocking(
+        move || -> Result<(String, Arc<dyn dtcloud_code_core::provider::Provider>), String> {
             let mut config = dtcloud_code_config::loader::load_or_auto(None);
 
             let (provider_name, model_id) = if let Some((p, m)) = model_name.split_once('/') {
@@ -417,17 +419,18 @@ pub async fn switch_model_handler(
                     .map(|p| p.model.clone())
                     .unwrap_or_default()
             });
-            Ok((format!("已切换到: {provider_name}/{display_model}"), provider))
-        })
-        .await
-        .map_err(|e| internal_api_error("切换模型任务异常", e))?
-        .map_err(|e| internal_api_error("切换模型失败", e))?;
+            Ok((
+                format!("已切换到: {provider_name}/{display_model}"),
+                provider,
+            ))
+        },
+    )
+    .await
+    .map_err(|e| internal_api_error("切换模型任务异常", e))?
+    .map_err(|e| internal_api_error("切换模型失败", e))?;
 
     // 阶段 4b（异步侧）：热替换——共享 cell（新会话工厂 + 面板）+ 池内既有会话。
-    *state
-        .provider
-        .write()
-        .unwrap_or_else(|e| e.into_inner()) = Arc::clone(&new_provider);
+    *state.provider.write().unwrap_or_else(|e| e.into_inner()) = Arc::clone(&new_provider);
     state.manager.swap_provider(new_provider).await;
 
     Ok(axum::Json(serde_json::json!({ "message": message })))

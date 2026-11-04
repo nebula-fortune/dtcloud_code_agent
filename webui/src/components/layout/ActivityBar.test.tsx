@@ -52,8 +52,10 @@ describe("ActivityBar", () => {
     render(<ActivityBar activePanel={null} onPanelClick={onPanelClick} onChatClick={vi.fn()} onOpenCommandPalette={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "更多功能" }));
-    // 桌面浮层经 React.lazy + Popover 渲染，用 findBy 等 chunk 就位
-    const sheet = await screen.findByRole("dialog", { name: "更多功能" });
+    // 桌面浮层经 React.lazy + Popover 渲染，用 findBy 等 chunk 就位。默认
+    // 1s 在全套件并行（25 文件抢 worker）下偶发不够——quality:quick 实爆
+    // 一次、隔离跑 3/3 全过；放宽到 4s 只扩大等待上限，不改变断言语义。
+    const sheet = await screen.findByRole("dialog", { name: "更多功能" }, { timeout: 4000 });
     expect(sheet).toHaveTextContent("源代码管理");
     expect(sheet).toHaveTextContent("设置");
 

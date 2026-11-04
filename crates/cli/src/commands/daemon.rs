@@ -942,7 +942,8 @@ mod tests {
             watch: Arc::new(tokio::sync::Mutex::new(None)),
             provider: Arc::new(std::sync::RwLock::new(Arc::new(
                 dtcloud_code_core::provider::MockProvider::new("noop", "noop-model"),
-            ) as Arc<dyn dtcloud_code_core::provider::Provider>)),
+            )
+                as Arc<dyn dtcloud_code_core::provider::Provider>)),
             home_override: None,
             codemode: None,
         };
@@ -1222,7 +1223,8 @@ mod tests {
             watch: Arc::new(tokio::sync::Mutex::new(None)),
             provider: Arc::new(std::sync::RwLock::new(Arc::new(
                 dtcloud_code_core::provider::MockProvider::new("noop", "noop-model"),
-            ) as Arc<dyn dtcloud_code_core::provider::Provider>)),
+            )
+                as Arc<dyn dtcloud_code_core::provider::Provider>)),
             home_override: None,
             codemode: None,
         };
