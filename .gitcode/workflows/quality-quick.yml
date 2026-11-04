@@ -1,0 +1,56 @@
+name: quality-quick
+
+# MR 与 master 直推的统一门禁：Rust 双 workspace clippy/test + 前端
+# lint/typecheck/build/bundle + canonical i18n 检查（quality-gate.sh quick 档）。
+# 背景：!105/!107/2700093 三次"Windows 开发直合、Linux 事后救火"均因
+# 合并前未跑 Linux 门禁。发布/依赖/协议改动仍须按 AGENTS.md 本地跑 quality:full。
+on:
+  pull_request:
+    branches:
+      - master
+  push:
+    branches:
+      - master
+
+jobs:
+  quick-gate:
+    name: quality-quick
+    runs-on: [ubuntu-latest, x64, small]
+    steps:
+      - name: Checkout source code
+        uses: checkout
+
+      - name: Install Node 22 (engines 22)
+        run: |
+          curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+          apt-get install -y nodejs
+          node -v && npm -v
+
+      - name: Configure cargo rsproxy mirror
+        run: |
+          mkdir -p ~/.cargo
+          cat > ~/.cargo/config.toml <<'CARGO_EOF'
+          [source.crates-io]
+          replace-with = 'rsproxy-sparse'
+
+          [source.rsproxy-sparse]
+          registry = "sparse+https://rsproxy.cn/index/"
+
+          [net]
+          git-fetch-with-cli = true
+          CARGO_EOF
+
+      - name: Install Rust toolchain (rust-toolchain.toml)
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          source "$HOME/.cargo/env"
+          rustup show active-toolchain
+          rustc --version
+
+      - name: Install frontend dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run quality-quick gate
+        run: |
+          source "$HOME/.cargo/env"
+          bash scripts/quality-gate.sh quick
