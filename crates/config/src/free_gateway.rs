@@ -143,6 +143,10 @@ mod tests {
         }
     }
 
+    // 以下两个用例经 builtin_free_provider → free_gateway_base_url 读取
+    // DTCODE_FREE_GATEWAY_URL；与上方 env 优先级用例同为 serial——否则并行
+    // 调度撞进 env 设置窗口会误判（quality:quick 曾实爆"手配地址须保留"）。
+    #[serial_test::serial]
     #[test]
     fn injected_entry_shape_matches_gateway_contract() {
         let p = builtin_free_provider(None);
@@ -160,6 +164,7 @@ mod tests {
         assert_eq!(p.context_window, Some(1_000_000));
     }
 
+    #[serial_test::serial]
     #[test]
     fn injection_is_idempotent_and_respects_manual_config() {
         let mut providers = vec![builtin_free_provider(Some("https://custom.example/v1"))];
