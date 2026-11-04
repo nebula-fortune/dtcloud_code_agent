@@ -642,9 +642,14 @@ pub(crate) mod transport {
 
     impl Listener {
         /// 陈旧 socket：connect 失败 ⇒ 无人持有，清理后重绑（D1）。
+        ///
+        /// 探测必须用同步 std UnixStream：bind_on 是同步函数（daemon 启动
+        /// 路径，与下方 remove_file/create_dir_all 同一批阻塞 I/O），tokio
+        /// 的 connect 返回 Future，漏 await 时 `is_ok()` 恒为 true——启动
+        /// 永远报 AddrInUse。语义对齐 Windows first_pipe_instance 创建即持锁。
         pub fn bind_on(path: &std::path::Path) -> std::io::Result<Self> {
             if path.exists() {
-                if tokio::net::UnixStream::connect(path).is_ok() {
+                if std::os::unix::net::UnixStream::connect(path).is_ok() {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::AddrInUse,
                         "daemon already running (socket connects)",
@@ -998,22 +1003,30 @@ mod tests {
     async fn drain_waits_for_inflight_turn_then_force_aborts() {
         let (runtime, _rx) = test_runtime();
 
-        // 假 turn：注册 300ms 任务并在结束时自清（复刻生产 turn 任务的
-        // clear_turn 收尾），排空必须等它。
+        // 假 turn：注册 300ms 任务，结束时先置完成标志再自清（复刻生产 turn
+        // 任务的 clear_turn 收尾），排空必须等它。
+        // 判据用"任务已完成"标志而非墙钟下限：tokio 时间驱动在 worker 饥饿
+        // 下用陈旧缓存时钟注册 deadline，sleep 相对 std Instant 可能提前触发
+        // ——全量门禁高负载（184 测试 × 多 runtime 挤 8 核）曾把 `elapsed >=
+        // 250ms` 负向断言打成误报。注册表项由 clear_turn 移除、clear 在置位
+        // 之后，故 wait_turns_idle 返回时标志必已为真——这才是"排空等到了
+        // turn 结束"的本义。
+        let turn_done = Arc::new(AtomicBool::new(false));
+        let done = Arc::clone(&turn_done);
         crate::webui::set_turn(
             "drain-test-session",
-            tokio::spawn(async {
+            tokio::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                done.store(true, Ordering::SeqCst);
                 crate::webui::clear_turn("drain-test-session");
             }),
         );
-        let began = std::time::Instant::now();
         assert!(
             wait_turns_idle(&runtime, std::time::Duration::from_secs(5)).await,
             "drain must succeed after the in-flight turn completes"
         );
         assert!(
-            began.elapsed() >= std::time::Duration::from_millis(250),
+            turn_done.load(Ordering::SeqCst),
             "drain must actually wait for the in-flight turn"
         );
 
