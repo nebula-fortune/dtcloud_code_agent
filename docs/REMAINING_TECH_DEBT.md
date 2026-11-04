@@ -296,10 +296,15 @@ syntect 传递依赖的 2 项攻击面局限在本地 TUI 静态渲染（HTML/�
 - ~~**VerifyConfig 未暴露为 TOML 配置**~~（已解决，2026-09-01）：`VerifyConfig`
   移至 `dtcloud-code-config` 并以 `[verify]` 段暴露（`enabled`/`max_rounds`/
   `timeout_secs`/`commands`），CLI 各入口已接线。
-- **/checkpoint、/watch 为 CLI 专用命令**：未加入 slash_catalog（遵循"各端
-  只展示可用命令"原则）；serve/WebUI 如需同能力需另行接线。
-- **turn 恢复目前仅覆盖 REPL `/resume`**：serve 多会话场景的"中断 turn
-  提示"依赖各宿主自行读取 `pending_turn`，尚未统一接入 serve 恢复流程。
+- ~~**/checkpoint、/watch 为 CLI 专用命令**~~（已解决，2026-09-02，`4dc9c3c`）：
+  serve 侧已接线（`POST /api/checkpoint`、`GET /api/checkpoint`、
+  `POST /api/checkpoint/restore`、`POST /api/watch/off`），webui `api.ts`
+  全部消费；两命令已入共享 slash_catalog（`slash_commands.json`，标注
+  "serve/WebUI via API"），各端命令面板可见。
+- ~~**turn 恢复目前仅覆盖 REPL `/resume`**~~（已解决，2026-09-01，`10815c1`）：
+  serve 已提供 `GET /api/chat/pending`（中断 turn 查询）与
+  `POST /api/chat/resume`（注入恢复提示，REPL `/resume` 等价物），
+  webui 已接入——多会话恢复流程已统一，不再依赖各宿主自行读 `pending_turn`。
 
 ## 9. 2026-09-13 前端壳层重构轮（UI/交互全面重构）
 
