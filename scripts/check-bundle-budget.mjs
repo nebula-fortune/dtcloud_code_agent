@@ -34,10 +34,13 @@ const budgets = [
     // 面板 + HTTP transport + canonical i18n），全部走 lazy chunk（entry
     // 280.9/281 达标），总量 472 → 480.1 KiB。新基线 482 KiB 留余量。
     // 2026-11-04 设置中心「模型」分区（2700093 直接提交 master，provider 管理 +
-    // 切换热生效）：SettingsConnectionSection/模型设置随入口静态加载，entry
-    // 281 → 285.2 KiB、总量 482 → 503.3 KiB（该提交未跑 bundle 检查）。新基线
-    // entry 288 / 总量 504 KiB；后续可参照 SessionList 先例把模型设置懒加载
-    // 出 entry 再回收基线。
+    // 切换热生效）：entry 281 → 285.2 KiB、总量 482 → 503.3 KiB（该提交未跑
+    // bundle 检查）。新基线 entry 288 / 总量 504 KiB。注意归因：组件本体
+    // （SettingsModelSection）随 SettingsModalHost 已是 lazy chunk，entry 增量
+    // 实为 canonical i18n 静态串（settings.model 62 键 ×2 语言，随入口加载是
+    // 共享包 i18n 的既定取舍）+ panelApi httpModelTransport；若未来要回收，
+    // 需把该命名空间拆出静态 i18n bundle 懒注册（addResourceBundle），两端
+    // 设置宿主同步改造，收益 ~4 KiB，改动面较大，暂不推荐。
     maxTotal: 504 * KB,
     chunks: [
       // 2026-08 UI 架构重组（聊天栈与 i18n 上收 @dtcloud/shared-ui）后 entry
