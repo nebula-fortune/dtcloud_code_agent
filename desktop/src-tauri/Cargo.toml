@@ -5,6 +5,9 @@ description = "DTCode — 桌面版 AI 编程智能体"
 authors = ["DTCloud"]
 license = "MIT"
 edition = "2021"
+# tauri-plugin-updater 2.14.1（zip ^9，修 RUSTSEC-2026-0429）要求 rustc 1.90；
+# 根 workspace 的 MSRV 仍为 1.88（zip 9.3.0 在 1.88 下可编译），仅桌面端抬高。
+rust-version = "1.90"
 
 [lib]
 name = "dtcloud_code_desktop_lib"

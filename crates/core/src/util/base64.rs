@@ -36,7 +36,7 @@ pub fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
     if compact.is_empty() {
         return Ok(Vec::new());
     }
-    if compact.len() % 4 != 0 {
+    if !compact.len().is_multiple_of(4) {
         return Err(format!(
             "base64: 长度 {}(不合规（须为 4 的倍数）",
             compact.len()

@@ -61,9 +61,14 @@ regex = { workspace = true }
 qrcode = { version = "0.14", default-features = false }
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 # CLI 自身自更新：release 元数据与资产统一从 AtomGit 获取。
-# self_update 0.44 的 backend 默认包含，无 feature gate；
+# self_update 1.3：修 RUSTSEC-2026-0429（zip ^6 经此间接引入，1.x 改依赖
+# zip ^9）；0.44→1.x 迁移——compression-flate2 更名 compression-tar-gz、
+# Status 更名 VersionStatus、show_progress 更名 show_download_progress、
+# self_replace 拆为独立 crate（下方直接依赖）。
 # `reqwest` + `rustls` 用于自更新内部 http_client::get（必须有一个 HTTP client feature）。
-self_update = { version = "0.44", default-features = false, features = ["reqwest", "rustls", "archive-tar", "compression-flate2", "compression-zip-deflate"] }
+self_update = { version = "1.3", default-features = false, features = ["reqwest", "rustls", "archive-tar", "compression-tar-gz", "compression-zip-deflate"] }
+# 自更新替换磁盘上的当前可执行文件（self_update 1.x 拆出的独立 crate）。
+self-replace = { version = "1", default-features = false }
 sha2 = { workspace = true }
 tempfile.workspace = true
 
