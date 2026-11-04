@@ -627,7 +627,7 @@ mod tests {
     fn enable_is_idempotent_and_reports_unknown() {
         let d = sample_disclosure();
         let name = "mcp__github__list_prs".to_string();
-        let first = d.enable(&[name.clone()]);
+        let first = d.enable(std::slice::from_ref(&name));
         assert_eq!(first.enabled.len(), 1);
         let second = d.enable(&[name, "mcp__ghost__nope".to_string()]);
         assert!(second.enabled.is_empty());
