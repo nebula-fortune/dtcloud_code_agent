@@ -179,6 +179,34 @@ impl SessionManager {
         Ok((id, arc))
     }
 
+    /// Hot-swap the provider on every pooled agent（设置中心切换模型的运行时半场）。
+    ///
+    /// 锁序纪律：先在池锁内收集 agent 句柄、释放池锁后再逐个 `set_provider`——
+    /// 绝不跨 per-agent 锁持有池锁（`get_or_create` 的慢路径以相反顺序拿锁，
+    /// 反向持锁会死锁）。正忙（turn 进行中）的 agent 不阻塞端点：为其派生一个
+    /// 后台任务等当前轮锁释放后替换，下一条消息即走新 provider；空闲 agent
+    /// 立即替换。`Agent::set_provider` 会顺带清掉旧 provider 的 `model_override`。
+    pub async fn swap_provider(&self, provider: Arc<dyn crate::provider::Provider>) {
+        let handles: Vec<Arc<Mutex<Agent>>> = {
+            let state = self.state.lock().await;
+            state.agents.values().cloned().collect()
+        };
+        for agent in handles {
+            // 空闲：立即替换。借用（guard）在 if-let 块结束即释放，
+            // 之后才能把 agent move 进忙会话的补换任务。
+            if let Ok(mut idle) = agent.try_lock() {
+                idle.set_provider(Arc::clone(&provider));
+                continue;
+            }
+            // busy：turn 结束后补换（句柄由任务持有，agent 被逐出池也只是
+            // 孤儿 Arc 多活一会儿，替换无害）。
+            let p = Arc::clone(&provider);
+            tokio::spawn(async move {
+                agent.lock().await.set_provider(p);
+            });
+        }
+    }
+
     /// If the pool is at capacity, evict the oldest *idle* (lockable) session.
     /// All-busy ⇒ allow a temporary overshoot rather than interrupting a live turn.
     async fn ensure_capacity(&self, state: &mut PoolState) {
@@ -502,5 +530,40 @@ mod tests {
         let unbounded = SessionManager::new(Arc::new(CountingFactory::new()));
         let s2 = unbounded.stats().await;
         assert_eq!(s2.max_sessions, None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn swap_provider_updates_idle_and_busy_agents() {
+        // 工厂默认产 mock-model；切换后所有会话的下一条消息应走 other-model。
+        let mgr = SessionManager::new(Arc::new(CountingFactory::new()));
+        let a = mgr.get_or_create("a").await.unwrap();
+        let b = mgr.get_or_create("b").await.unwrap();
+        assert_eq!(a.lock().await.effective_model(), "mock-model");
+        assert_eq!(b.lock().await.effective_model(), "mock-model");
+
+        // b 正忙（持有锁模拟 turn 进行中）：swap 不得阻塞端点。
+        let guard = b.lock().await;
+        let next: Arc<dyn Provider> = Arc::new(MockProvider::new("mock", "other-model"));
+        // swap_provider 不返回结果；用 timeout 断言它在忙会话下立即返回。
+        let swapped = mgr.swap_provider(next);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(500), swapped)
+                .await
+                .is_ok(),
+            "swap_provider 不应被忙会话阻塞"
+        );
+        // a（空闲）已立即替换。
+        assert_eq!(a.lock().await.effective_model(), "other-model");
+        // b 仍是旧模型——当前轮尚未结束。
+        assert_eq!(guard.effective_model(), "mock-model");
+        drop(guard);
+        // b 的补换任务在锁释放后异步完成。
+        for _ in 0..50 {
+            if b.lock().await.effective_model() == "other-model" {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("忙会话在轮次结束后未补换新 provider");
     }
 }

@@ -12,6 +12,7 @@ import type {
   AutomationRunRecord,
 } from "@dtcloud/shared-ui/components/panels/AutomationsPanel";
 import type { GatewayTransport } from "@dtcloud/shared-ui/components/settings/OfficialAccountSection";
+import type { ModelTransport } from "@dtcloud/shared-ui/components/settings/SettingsModelSection";
 
 // 面板区 HTTP 适配层：与 desktop 的 Tauri 命令一一对应，
 // 共享面板组件（Git/Diff/Review）经 transport 注入复用。
@@ -171,4 +172,13 @@ export const httpAutomationsTransport: AutomationsTransport = {
 export const httpGatewayTransport: GatewayTransport = {
   fetchQrCode: () => jsonFetch("/api/gateway/qrcode"),
   fetchActivation: () => jsonFetch("/api/gateway/activation"),
+};
+
+// 模型/Provider 管理（设置中心「模型」分区）：serve /api/model/* 适配层。
+// 与 desktop 的 tauriModelTransport（desktop/src/lib/modelTransport.ts）同契约。
+export const httpModelTransport: ModelTransport = {
+  getConfig: () => jsonFetch("/api/model/config"),
+  setConfig: (config) => postJson("/api/model/config", config),
+  switchModel: (name) => postJson<{ message?: string }>("/api/model/switch", { model: name })
+    .then((data) => data.message ?? ""),
 };

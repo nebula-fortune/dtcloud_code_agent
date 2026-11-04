@@ -9,7 +9,10 @@ use tokio::sync::Mutex as AsyncMutex;
 /// Builds a fully-configured agent per session_id, replicating the assembly
 /// done by today's `serve()` startup. Captured deps are Arc-cloned per agent.
 pub struct ServeAgentFactory {
-    pub provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    /// 与 `AppState::provider` 共享同一 Arc<RwLock<…>>：switch 热切换写一次，
+    /// 之后 build 出的每个新会话都拿到新 provider。
+    pub provider:
+        Arc<std::sync::RwLock<Arc<dyn dtcloud_code_core::provider::Provider>>>,
     pub registry: Arc<dtcloud_code_core::tool::Registry>,
     pub config: Arc<dtcloud_code_config::Config>,
     pub system_prompt: String,
@@ -50,7 +53,10 @@ impl AgentFactory for ServeAgentFactory {
             verify: self.config.verify.clone(),
         };
         let agent = super::assemble_agent(
-            self.provider.clone(),
+            self.provider
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
             self.registry.clone(),
             agent_config,
             super::AgentAssembly {
@@ -88,7 +94,11 @@ pub struct AppState {
     pub watch: Arc<AsyncMutex<Option<ActiveWatch>>>,
     /// 审查（/api/review）等面板级 LLM 调用直接复用会话同款 provider，
     /// 不再各自装配。
-    pub provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    ///
+    /// 共享可变 cell（与 `ServeAgentFactory::provider` 指向同一 Arc）：设置中心
+    /// `POST /api/model/switch` 热切换时一次写入，新会话工厂与面板复用点同时
+    /// 生效。读侧短临界区、跨 await 不持锁，std RwLock 足够。
+    pub provider: Arc<std::sync::RwLock<Arc<dyn dtcloud_code_core::provider::Provider>>>,
     /// 面板 home 覆盖：rules 全局文件目录与 memory.db 都按 `$HOME` 解析，
     /// 集成测试注入临时 home 以隔离真实用户数据。生产恒为 None（走
     /// `util::home_dir()` 的真实 home）。
@@ -411,8 +421,11 @@ pub(crate) async fn assemble_serve_state(
         system_prompt.push_str(&vision_notice);
     }
 
+    // 共享 provider cell：工厂（新会话）与 AppState（面板复用点）指向同一
+    // Arc，`POST /api/model/switch` 热切换一次写入两端同时生效。
+    let provider_cell = Arc::new(std::sync::RwLock::new(provider));
     let factory = Arc::new(ServeAgentFactory {
-        provider: provider.clone(),
+        provider: Arc::clone(&provider_cell),
         registry: registry.clone(),
         config: Arc::new(config.clone()),
         system_prompt,
@@ -436,7 +449,7 @@ pub(crate) async fn assemble_serve_state(
         config: Arc::new(config),
         modes: Arc::new(AsyncMutex::new(HashMap::new())),
         watch: Arc::new(AsyncMutex::new(None)),
-        provider,
+        provider: provider_cell,
         home_override: None,
         codemode: setup.codemode.clone(),
     })
@@ -554,6 +567,16 @@ fn build_app_with_auth(state: AppState, require_auth: bool) -> axum::Router {
         .route("/api/tools", get(tools_handler))
         .route("/api/mode", get(get_mode_handler).post(post_mode_handler))
         .route("/api/modes", get(list_modes_handler))
+        // 模型/Provider 管理（设置中心「模型」分区；与 desktop Tauri 命令同语义）
+        .route(
+            "/api/model/config",
+            get(super::model_api::get_model_config_handler)
+                .post(super::model_api::set_model_config_handler),
+        )
+        .route(
+            "/api/model/switch",
+            post(super::model_api::switch_model_handler),
+        )
         .route("/api/admin/stats", get(admin_stats_handler))
         // 公众号激活（免费通道配额绑定）
         .route(
@@ -1910,7 +1933,7 @@ mod tests {
         let config = Arc::new(dtcloud_code_config::Config::default());
         let quota_log = Arc::new(UsageLog::open(std::path::PathBuf::from("/dev/null")));
         let factory = ServeAgentFactory {
-            provider: provider.clone(),
+            provider: Arc::new(std::sync::RwLock::new(provider)),
             registry,
             config,
             system_prompt: String::new(),

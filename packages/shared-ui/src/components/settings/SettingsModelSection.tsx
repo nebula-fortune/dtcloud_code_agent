@@ -1,14 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Icon } from "@dtcloud/shared-ui/components/Icons";
-import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
-import { Menu } from "@dtcloud/shared-ui/components/overlay/Menu";
-import { tauriGetModelConfig, tauriSetModelConfig, tauriSwitchModel } from "../../lib/tauri";
-import { formatError } from "../../lib/utils";
-import { useConfirm } from "../common/useConfirm";
-import { ConfirmDialog } from "../common/ConfirmDialog";
-import { useToast } from "../common/useToast";
-import type { ModelConfig, ProviderConfig } from "../../types";
+import { Icon } from "../Icons";
+import { Tooltip } from "../overlay/Tooltip";
+import { Menu } from "../overlay/Menu";
+import { useToast } from "../Toast";
+import { useConfirm } from "../../hooks/useConfirm";
+import { ConfirmDialog } from "../ConfirmDialog";
+import type { ModelConfig, ProviderConfig } from "./modelSettings";
 import {
   CONTEXT_WINDOW_OPTIONS,
   PROVIDER_PRESETS,
@@ -20,6 +18,37 @@ import {
   removeProvider,
   updateProvider,
 } from "./modelSettings";
+
+/**
+ * 模型配置传输层（desktop/webui 双端注入，同 OfficialAccountSection 的
+ * GatewayTransport 模式）：
+ * - desktop：`desktop/src/lib/modelTransport.ts` 包 Tauri 命令
+ *   （get_model_config / set_model_config / switch_model）；
+ * - webui：`webui/src/lib/panelApi.ts` 的 httpModelTransport 打
+ *   `GET|POST /api/model/config` + `POST /api/model/switch`。
+ * 后端语义两端一致：api_key 掩码返回、明文永不出后端。
+ */
+export interface ModelTransport {
+  /** 拉取模型配置（apiKey 已由后端掩码） */
+  getConfig(): Promise<ModelConfig>;
+  /** 全量保存；掩码 apiKey 原样传回时后端回填真实 key */
+  setConfig(config: ModelConfig): Promise<void>;
+  /** 切换活跃模型（"provider/model" 或 provider 名），返回结果消息 */
+  switchModel(name: string): Promise<string>;
+}
+
+/** 未知错误 → 可展示文本。message → string 本身 → fallback。 */
+function formatError(e: unknown, fallback: string): string {
+  if (typeof e === "string") return e || fallback;
+  if (e instanceof Error) return e.message || fallback;
+  if (e && typeof e === "object") {
+    const msg = (e as { message?: unknown }).message;
+    if (typeof msg === "string" && msg) return msg;
+    const str = String(e);
+    if (str && str !== "[object Object]") return str;
+  }
+  return fallback;
+}
 
 /** 字段行：label 在上、控件全宽。设置中心内容区限宽 max-w-2xl，
  *  基础信息组用两列网格排布，长字段（baseUrl/apiKey）独占一行。 */
@@ -44,7 +73,11 @@ function Field({ label, htmlFor, hint, children, className }: {
 const inputClass =
   "w-full rounded border border-border bg-base px-2 py-1.5 text-sm text-content outline-none focus:border-primary";
 
-export function SettingsModelSection() {
+export interface SettingsModelSectionProps {
+  transport: ModelTransport;
+}
+
+export function SettingsModelSection({ transport }: SettingsModelSectionProps) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const { confirm, state: confirmState, handleResult } = useConfirm();
@@ -72,7 +105,7 @@ export function SettingsModelSection() {
 
   const loadModelConfig = async () => {
     try {
-      const config = normalizeModelConfig(await tauriGetModelConfig());
+      const config = normalizeModelConfig(await transport.getConfig());
       setModelConfig(config);
       loadedRef.current = config;
       setLoadError(null);
@@ -182,7 +215,7 @@ export function SettingsModelSection() {
         ...p,
         apiKey: p.apiKey.includes("****") ? "" : p.apiKey, // 掩码不传回
       }));
-      await tauriSetModelConfig({
+      await transport.setConfig({
         defaultModel: modelConfig.defaultModel || (providers[0]?.name ?? ""),
         activeModel: currentProvider ? `${currentProvider.name}/${currentProvider.model}` : "",
         providers,
@@ -201,7 +234,7 @@ export function SettingsModelSection() {
     if (!currentProvider || !currentProvider.model) return;
     setTesting(true);
     try {
-      const result = await tauriSwitchModel(`${currentProvider.name}/${currentProvider.model}`);
+      const result = await transport.switchModel(`${currentProvider.name}/${currentProvider.model}`);
       toast(t("settings.switched", { result }), "success");
     } catch (e) {
       toast(t("settings.switchFailed", { error: formatError(e, t("error.operationFailed")) }), "error");

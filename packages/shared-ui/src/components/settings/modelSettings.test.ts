@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createProvider, hasDuplicateProviderNames, removeProvider, updateProvider } from "./modelSettings";
-import type { ModelConfig } from "../../types";
+import type { ModelConfig } from "./modelSettings";
 
 const config = (): ModelConfig => ({
   defaultModel: "deepseek",

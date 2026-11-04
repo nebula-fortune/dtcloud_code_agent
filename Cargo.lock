@@ -1128,6 +1128,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tokio-util",
+ "toml 0.8.23",
  "toml_edit 0.22.27",
  "tower",
  "tower-http",
@@ -1154,6 +1155,7 @@ dependencies = [
 name = "dtcloud-code-core"
 version = "0.8.0"
 dependencies = [
+ "anyhow",
  "async-trait",
  "base64",
  "chrono",
