@@ -11,8 +11,7 @@ use tokio::sync::Mutex as AsyncMutex;
 pub struct ServeAgentFactory {
     /// 与 `AppState::provider` 共享同一 Arc<RwLock<…>>：switch 热切换写一次，
     /// 之后 build 出的每个新会话都拿到新 provider。
-    pub provider:
-        Arc<std::sync::RwLock<Arc<dyn dtcloud_code_core::provider::Provider>>>,
+    pub provider: Arc<std::sync::RwLock<Arc<dyn dtcloud_code_core::provider::Provider>>>,
     pub registry: Arc<dtcloud_code_core::tool::Registry>,
     pub config: Arc<dtcloud_code_config::Config>,
     pub system_prompt: String,
