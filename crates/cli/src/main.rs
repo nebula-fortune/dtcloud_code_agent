@@ -121,6 +121,21 @@ struct Cli {
     #[arg(long, global = true)]
     resume: Option<String>,
 
+    /// Headless 输出格式（仅 `dtcode run` / 裸 prompt 路径生效）：
+    /// text=默认人类可读；json=结束后单个结果对象（result/session_id/usage…，
+    /// 适合 `jq` 消费与 CI 判定）；stream-json=JSONL 事件流
+    /// （text/tool_call/tool_result/turn_summary/done…，live 流式）。
+    /// 对齐 Claude Code `-p --output-format json` 与 `codex exec --json`
+    /// 的生态惯例，便于脚本/流水线编排。
+    #[arg(long, global = true, value_enum, default_value = "text")]
+    output_format: commands::OutputFormat,
+
+    /// 在已有会话上续跑（headless 会话链）：先 `run --output-format json`
+    /// 取 `session_id`，再 `run --session <id> "继续"` 多轮接力。会话与
+    /// `dtcode chat --resume <id>` 共享同一存储，可 headless ↔ 交互混用。
+    #[arg(long, global = true)]
+    session: Option<String>,
+
     /// Run inside an isolated git worktree branched from HEAD. Writes land on
     /// a throwaway branch (`dtcloud/<id>`); the user's working tree and
     /// current branch are untouched. Requires an existing git repo.
@@ -432,15 +447,23 @@ async fn main() -> anyhow::Result<()> {
         return commands::doctor::run();
     }
 
-    // Init tracing.
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
-        )
-        .init();
-
     let cli = Cli::parse();
+
+    // Init tracing。Headless 结构化输出（run + --output-format json/stream-json）
+    // 下 tracing 改道 stderr——订阅器默认写 stdout，WARN 会污染机器可读的
+    // JSON 输出（实爆过：provider 能力卡 WARN 混进 result 对象前面）。
+    // doctor 分支在 init 之前返回，本就无订阅器，行为不变。
+    let log_to_stderr = cli.output_format != commands::OutputFormat::Text;
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
+    if log_to_stderr {
+        tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_writer(std::io::stderr)
+            .init();
+    } else {
+        tracing_subscriber::fmt().with_env_filter(filter).init();
+    }
 
     // ── 后台自更新检查（仅普通命令触发；update/check-self/update-self 跳过，
     //    避免「更新过程中又检查更新」的递归）───────────────────────
@@ -575,6 +598,8 @@ async fn main() -> anyhow::Result<()> {
                     sandbox_mode,
                     approval_policy,
                     goal: goal_from_global.clone(),
+                    output_format: cli.output_format,
+                    resume_session: cli.session.as_deref(),
                 })
                 .await?;
             } else {
@@ -643,6 +668,8 @@ async fn main() -> anyhow::Result<()> {
                         sandbox_mode,
                         approval_policy,
                         goal: sub_goal,
+                        output_format: cli.output_format,
+                        resume_session: cli.session.as_deref(),
                     })
                     .await?
                 }

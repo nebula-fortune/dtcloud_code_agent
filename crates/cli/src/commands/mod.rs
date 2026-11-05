@@ -72,6 +72,25 @@ pub struct RunConfig<'a> {
     /// contract — replaces the old `Option<String>` sentinel where the
     /// literal `"new"` was overloaded to mean "create".
     pub goal: Option<GoalSelection>,
+    /// Headless 输出格式。`Json`/`StreamJson` 会给 agent 挂 StreamEvent 通道
+    /// （挂上即抑制 turn 循环的 stdout 直印，见 `agent::swap_chunk_sender`）。
+    pub output_format: OutputFormat,
+    /// 续跑的既有会话 id（headless 会话链）；None = 新会话。
+    pub resume_session: Option<&'a str>,
+}
+
+/// Headless 输出格式（对齐 `claude -p --output-format json` / `codex exec --json`
+/// 生态惯例；见 README「Headless / CI 集成」）。
+#[derive(clap::ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OutputFormat {
+    /// 人类可读（默认，行为与既有完全一致）。
+    #[default]
+    Text,
+    /// 结束后向 stdout 输出单个结果对象（result/session_id/usage/…）。
+    Json,
+    /// 事件逐行 JSONL live 输出（text/tool_call/tool_result/turn_summary/
+    /// done…），最后追加 result 对象。
+    StreamJson,
 }
 
 /// Goal Mode selection. Replaces the `Option<String>` shape where
@@ -141,6 +160,8 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         sandbox_mode,
         approval_policy,
         goal,
+        output_format,
+        resume_session,
     } = cfg;
     // Load config; if no API key is configured and we're on a TTY, guide the
     // user through entering one instead of bailing. Non-interactive calls
@@ -160,7 +181,19 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
     let codemode = setup.codemode.clone();
 
     // Build agent config with session persistence and project instructions.
-    let session_id = dtcloud_code_core::session_store::new_session_id();
+    // `--session <id>`（headless 会话链）：校验存在性后复用该会话——与
+    // `dtcode chat --resume <id>` 共享同一 sessions.db，headless ↔ 交互可混用。
+    let session_id = match resume_session {
+        Some(id) => {
+            if !dtcloud_code_core::session_store::session_exists(id)
+                .map_err(|e| anyhow::anyhow!("session lookup failed: {e}"))?
+            {
+                anyhow::bail!("session '{id}' 不存在（检查 id，或去掉 --session 新建会话）");
+            }
+            id.to_string()
+        }
+        None => dtcloud_code_core::session_store::new_session_id(),
+    };
     let mut system_prompt =
         dtcloud_code_core::project_instructions::build_system_prompt(&default_system_prompt());
     // Inject the vision-capability notice (mimo `system.ts` parity): tells the
@@ -189,7 +222,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
     let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
-        session_id,
+        session_id: session_id.clone(),
         max_subagent_depth: config.agent.max_subagent_depth,
         context_window: config.agent.context_window,
         auto_mode: auto || config.agent.auto_mode,
@@ -231,9 +264,24 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         cancel_clone.cancel();
     })?;
 
+    // headless 会话链：把既有会话历史灌进 agent（restore_session 会重注入
+    // system prompt、保留 tool_calls 序列）。失败向上抛——用户显式指定了
+    // --session，静默降级会导致上下文丢失的假成功。
+    if resume_session.is_some() {
+        agent
+            .restore_session()
+            .map_err(|e| anyhow::anyhow!("session restore failed: {e}"))?;
+    }
+
     // Run via coordinator if --planner is set OR a goal is active
     // (Goal Mode requires the planner→executor split to persist checkpoints).
     if use_planner || goal.is_some() {
+        if output_format != OutputFormat::Text {
+            anyhow::bail!(
+                "--output-format json/stream-json 暂只支持单 agent 路径；\
+                 --planner/--goal 的协调器输出结构不同，后续版本再支持"
+            );
+        }
         let planner_session = dtcloud_code_core::session_store::new_session_id();
         let planner_config = dtcloud_code_core::agent::AgentConfig {
             max_steps: config.agent.planner_max_steps,
@@ -331,15 +379,152 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         };
     }
 
-    // Run the agent.
-    match agent.run(prompt).await {
-        Ok(()) => Ok(()),
-        Err(dtcloud_code_core::error::CoreError::Cancelled) => {
-            eprintln!("\nCancelled.");
+    // Run the agent. Headless 结构化模式挂 StreamEvent 通道采集输出——挂上
+    // 即抑制 turn 循环的 stdout 直印（见 `agent::swap_chunk_sender`），保证
+    // stdout 只含 JSON。run 结束后释放发送端，采集循环自然退出。
+    let started = std::time::Instant::now();
+    let headless = output_format != OutputFormat::Text;
+    let mut collector = None;
+    if headless {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        if output_format == OutputFormat::StreamJson {
+            // Claude Code 风格的 init 事件：脚本可从此取 session_id。
+            println!(
+                "{}",
+                serde_json::json!({"type": "system", "subtype": "init", "session_id": session_id})
+            );
+        }
+        collector = Some(tokio::spawn(async move {
+            fold_headless_events(&mut rx, output_format).await
+        }));
+        agent.swap_chunk_sender(Some(tx));
+    }
+    let run_result = agent.run(prompt).await;
+    if headless {
+        // 释放发送端 → 采集循环 recv 到 None 自然退出（Cancelled 无 Done
+        // 事件也不会挂起）。
+        let _ = agent.swap_chunk_sender(None);
+    }
+    let mut outcome = HeadlessOutcome::default();
+    if headless {
+        // JoinError 仅在采集任务 panic 时出现——降级为空结果（正文/摘要缺失
+        // 优于进程崩溃），符合 ratchet 门禁的"生产路径零 unwrap/expect"。
+        if let Some(handle) = collector {
+            let (text, summary, error) = handle.await.unwrap_or_default();
+            outcome = HeadlessOutcome {
+                result_text: text,
+                summary,
+                error,
+                is_error: false,
+            };
+        }
+        if let Err(e) = &run_result {
+            if !matches!(e, dtcloud_code_core::error::CoreError::Cancelled) {
+                outcome.error.get_or_insert_with(|| e.to_string());
+                outcome.is_error = true;
+            }
+        }
+    }
+    match run_result {
+        Ok(()) => {
+            if headless {
+                print_headless_result(&outcome, &session_id, started);
+            }
             Ok(())
         }
-        Err(e) => Err(anyhow::anyhow!("agent error: {e}")),
+        Err(dtcloud_code_core::error::CoreError::Cancelled) => {
+            if headless {
+                outcome.is_error = false;
+                if outcome.error.is_none() {
+                    outcome.error = Some("cancelled".to_string());
+                }
+                print_headless_result(&outcome, &session_id, started);
+            } else {
+                eprintln!("\nCancelled.");
+            }
+            Ok(())
+        }
+        Err(e) => {
+            if headless {
+                outcome.is_error = true;
+                outcome.error.get_or_insert_with(|| e.to_string());
+                print_headless_result(&outcome, &session_id, started);
+            }
+            Err(anyhow::anyhow!("agent error: {e}"))
+        }
     }
+}
+
+/// Headless 采集产物：累计正文 + 轮次摘要 + 错误信息。
+#[derive(Default)]
+struct HeadlessOutcome {
+    result_text: String,
+    summary: Option<dtcloud_code_core::agent::TurnSummary>,
+    error: Option<String>,
+    is_error: bool,
+}
+
+/// 消费 StreamEvent 流：`StreamJson` 逐行 live 打印事件 JSONL；`Json` 只累计
+/// 正文/摘要/错误。发送端释放后 recv 返回 None 退出。
+async fn fold_headless_events(
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<dtcloud_code_core::agent::StreamEvent>,
+    format: OutputFormat,
+) -> (
+    String,
+    Option<dtcloud_code_core::agent::TurnSummary>,
+    Option<String>,
+) {
+    let mut text = String::new();
+    let mut summary = None;
+    let mut error = None;
+    while let Some(event) = rx.recv().await {
+        match &event {
+            dtcloud_code_core::agent::StreamEvent::TextDelta(t) => text.push_str(t),
+            dtcloud_code_core::agent::StreamEvent::TurnSummary(s) => summary = Some(s.clone()),
+            dtcloud_code_core::agent::StreamEvent::Error(e) => error = Some(e.clone()),
+            _ => {}
+        }
+        if format == OutputFormat::StreamJson {
+            if let Ok(line) = serde_json::to_string(&event) {
+                println!("{line}");
+            }
+        }
+    }
+    (text, summary, error)
+}
+
+/// 输出最终结果对象（`Json` 模式的唯一 stdout 产物；`StreamJson` 的收尾行）。
+fn print_headless_result(outcome: &HeadlessOutcome, session_id: &str, started: std::time::Instant) {
+    let (input, output, cached, rounds, tool_calls) = outcome
+        .summary
+        .as_ref()
+        .map(|s| {
+            (
+                s.prompt_tokens,
+                s.completion_tokens,
+                s.cached_tokens,
+                s.rounds,
+                s.tool_calls,
+            )
+        })
+        .unwrap_or((0, 0, 0, 0, 0));
+    let obj = serde_json::json!({
+        "type": "result",
+        "subtype": if outcome.is_error { "error" } else { "success" },
+        "is_error": outcome.is_error,
+        "result": outcome.result_text,
+        "error": outcome.error,
+        "session_id": session_id,
+        "duration_ms": started.elapsed().as_millis() as u64,
+        "rounds": rounds,
+        "tool_calls": tool_calls,
+        "usage": {
+            "input_tokens": input,
+            "output_tokens": output,
+            "cached_tokens": cached,
+        },
+    });
+    println!("{obj}");
 }
 
 // ---------------------------------------------------------------------------

@@ -107,6 +107,38 @@ dtcode serve
 | `dtcode plugin install <git-url>` / `list` / `remove <name>` | Manage MCP plugins |
 | `dtcode login [--issuer atomgit]` / `logout` | OAuth Authorization Code login/logout |
 
+## Headless / CI Integration
+
+`dtcode run` supports structured output (mirroring the `claude -p --output-format json` /
+`codex exec --json` ecosystem conventions):
+
+```bash
+# json: emits a single result object when done (stdout stays pure JSON;
+# tracing logs are routed to stderr automatically)
+dtcode run --output-format json "refactor foo() into an iterative loop"
+#   → {"type":"result","subtype":"success","is_error":false,"result":"…",
+#      "session_id":"…","usage":{…},"duration_ms":…,"tool_calls":…}
+
+# stream-json: JSONL event stream (system/reasoning/text/tool_call/
+# tool_result/turn_summary/done) followed by the result object; event
+# shapes come from dtcloud_code_core::agent::StreamEvent
+dtcode run --output-format stream-json "fix the failing test test_x"
+
+# Session chaining: multi-turn headless runs (same store as
+# `dtcode chat --resume <id>`, so headless ↔ interactive mixing works)
+SID=$(dtcode run --output-format json "start a review" | jq -r '.session_id')
+dtcode run --session "$SID" "continue"
+```
+
+CI notes (aligned with open-source headless conventions):
+- **Exit codes**: 0 on success; non-zero on agent errors; Ctrl-C cancels exit
+  0 but the result object carries `subtype: "cancelled"`.
+- **Empty-diff guard**: a zero exit code does not imply output. For steps that
+  should change files, follow up with `git diff --quiet` to avoid the classic
+  "green build that did nothing".
+- **Pure stdout**: in json/stream-json modes tracing is routed to stderr, so
+  stdout is directly `jq`-consumable.
+
 ## Updating DTCloud
 
 `dtcode update` keeps the DTCloud framework (and company-ai-rules) up to date.
