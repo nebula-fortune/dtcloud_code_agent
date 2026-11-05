@@ -81,6 +81,33 @@ dtcode serve
 | `dtcode login [--issuer atomgit]` | OAuth 授权码登录（浏览器 + 回调 server） |
 | `dtcode logout [--issuer atomgit]` | 删除已存储的 OAuth token |
 
+## Headless / CI 集成
+
+`dtcode run` 支持结构化输出（对齐 `claude -p --output-format json` 与 `codex exec --json` 生态惯例）：
+
+```bash
+# json：结束后输出单个结果对象（stdout 纯 JSON，日志走 stderr）
+dtcode run --output-format json "重构 foo() 为迭代实现"
+#   → {"type":"result","subtype":"success","is_error":false,"result":"…",
+#      "session_id":"…","usage":{…},"duration_ms":…,"tool_calls":…}
+
+# stream-json：JSONL 事件流（system/reasoning/text/tool_call/tool_result/
+# turn_summary/done），最后追加 result 对象；事件结构见
+# dtcloud_code_core::agent::StreamEvent
+dtcode run --output-format stream-json "修复单测 test_x"
+
+# 会话链：headless 多轮接力（与 `dtcode chat --resume <id>` 共享存储）
+SID=$(dtcode run --output-format json "启动评审" | jq -r '.session_id')
+dtcode run --session "$SID" "继续上一步"
+```
+
+CI 要点（对齐开源阵营 headless 惯例）：
+- **退出码**：成功 0；agent 错误非 0；Ctrl-C 取消为 0 但结果对象 `subtype="cancelled"`。
+- **空 diff 防护**：退出码 0 不代表有产出，预期改文件的步骤请追加
+  `git diff --quiet` 检查，防止"无操作的绿色构建"。
+- **stdout 纯净**：json/stream-json 模式下 tracing 日志自动改道 stderr，
+  stdout 可直接 `jq` 消费。
+
 ## 更新 DTCloud
 
 `dtcode update` 可使 DTCloud 框架（以及 company-ai-rules）保持最新。
