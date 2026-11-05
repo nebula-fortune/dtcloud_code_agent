@@ -359,3 +359,88 @@ async fn stream_aborts_when_cancel_token_fires() {
         "stream must close within 500ms after cancel; took {elapsed:?}"
     );
 }
+
+#[tokio::test]
+async fn stream_stop_reason_max_tokens_emits_output_truncated() {
+    // stop_reason=max_tokens 是正常完成态(达到输出上限):流上必须收到 OutputTruncated 信号,供 agent 循环决定 nudge 续跑。
+    let server = MockServer::start().await;
+
+    let sse_body = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hi\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":3}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+
+    Mock::given(method("POST"))
+        .and(path("/messages"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(sse_body),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let provider = test_provider(server.uri());
+    let rx = provider
+        .stream(
+            Request {
+                messages: Arc::new(vec![Message::user("hi")]),
+                tools: Arc::new(vec![]),
+                model: None,
+                reasoning_effort: None,
+                max_tokens: None,
+            },
+            CancellationToken::default(),
+        )
+        .await
+        .unwrap();
+
+    let mut saw_truncated = false;
+    let mut stream = ReceiverStream::new(rx);
+    while let Some(c) = stream.next().await {
+        if let Ok(dtcloud_code_core::provider::Chunk::OutputTruncated) = c {
+            saw_truncated = true;
+        }
+    }
+    assert!(
+        saw_truncated,
+        "stop_reason=max_tokens must emit Chunk::OutputTruncated"
+    );
+}
+
+#[tokio::test]
+async fn complete_reports_output_truncated_on_max_tokens() {
+    // stop_reason=max_tokens 是正常完成态(达到输出上限):complete() 汇总必须带 output_truncated 标志。
+    let server = MockServer::start().await;
+
+    let sse_body = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hi\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":3}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+
+    Mock::given(method("POST"))
+        .and(path("/messages"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(sse_body),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let provider = test_provider(server.uri());
+    let resp = provider
+        .complete(
+            Request {
+                messages: Arc::new(vec![Message::user("hi")]),
+                tools: Arc::new(vec![]),
+                model: None,
+                reasoning_effort: None,
+                max_tokens: None,
+            },
+            &CancellationToken::default(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        resp.output_truncated,
+        "complete() must surface the truncation flag"
+    );
+    assert_eq!(resp.text, "Hi");
+}
