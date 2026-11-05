@@ -189,10 +189,12 @@ pub(crate) async fn daemon_chat_send(
     }
 
     // plan/build 与 daemon 侧 gate 对齐（serve `/api/mode` 同一契约）。
-    // best-effort：失败不阻断 turn（daemon 缺省 gate 仍可用），stderr 留诊断。
+    // 评审 C2①：应用失败必须 fail-closed——放行会让计划轮以 daemon 会话
+    // 当前 gate（缺省 build/WorkspaceWrite）执行，可能产生写操作；前端
+    // 据 [daemon_mode_fail] 前缀机器判读（与 [daemon_off]/[plan_stale] 同范式）。
     if let Some(mode) = mode.filter(|m| !m.is_empty()) {
         let body = serde_json::json!({ "mode": mode }).to_string();
-        if let Err(e) = client
+        match client
             .request_json_with_headers(
                 "POST",
                 "/api/mode",
@@ -201,7 +203,19 @@ pub(crate) async fn daemon_chat_send(
             )
             .await
         {
-            eprintln!("[daemon_chat] /api/mode({mode}) 应用失败（不阻断）: {e}");
+            Ok((200, _)) => {}
+            Ok((code, v)) => {
+                let detail = v
+                    .get("error")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                eprintln!("[daemon_chat] /api/mode({mode}) 失败 ({code}){detail}，fail-closed");
+                return Err(daemon_mode_failure_message(mode, Some(code), detail));
+            }
+            Err(e) => {
+                eprintln!("[daemon_chat] /api/mode({mode}) 不可达: {e}，fail-closed");
+                return Err(daemon_mode_failure_message(mode, None, &e.to_string()));
+            }
         }
     }
 
@@ -365,6 +379,23 @@ pub(crate) async fn daemon_bg_command(app: &tauri::AppHandle, trimmed: &str) -> 
     Ok(())
 }
 
+/// `/api/mode` 应用失败的统一报错（fail-closed，评审 C2①）。前端可据
+/// `[daemon_mode_fail]` 前缀机器判读（与 [daemon_off]/[plan_stale] 同范式）。
+fn daemon_mode_failure_message(mode: &str, code: Option<u16>, detail: &str) -> String {
+    let where_ = match code {
+        Some(c) => format!("HTTP {c}"),
+        None => "IPC 不可达".to_string(),
+    };
+    let suffix = if detail.is_empty() {
+        String::new()
+    } else {
+        format!("：{detail}")
+    };
+    format!(
+        "[daemon_mode_fail] 无法为本轮建立 {mode} 模式预设（{where_}{suffix}），已取消本轮。请确认 daemon 正常运行（`dtcode daemon start`）后重试。"
+    )
+}
+
 /// 当前是否共享模式（配置读取；chat.rs 的分支判定用）。
 pub(crate) async fn is_shared_mode() -> bool {
     tokio::task::spawn_blocking(|| {
@@ -406,6 +437,23 @@ mod tests {
     fn daemon_mode_toml_rejects_corrupt_config() {
         // 现有文件损坏 → 显式报错，不静默改坏（与 write_config_toml 同纪律）。
         assert!(set_daemon_mode_in_toml("][ not toml ][", "shared").is_err());
+    }
+
+    #[test]
+    fn daemon_mode_failure_message_pins_machine_prefix() {
+        // [daemon_mode_fail] 是前端机器判读契约（同 [daemon_off]/[plan_stale]）。
+        let http = daemon_mode_failure_message("plan", Some(404), "session not found");
+        assert!(http.starts_with("[daemon_mode_fail]"));
+        assert!(http.contains("plan"));
+        assert!(http.contains("HTTP 404"));
+        assert!(http.contains("session not found"));
+        let ipc = daemon_mode_failure_message("build", None, "pipe busy");
+        assert!(ipc.starts_with("[daemon_mode_fail]"));
+        assert!(ipc.contains("IPC 不可达"));
+        // 空 detail 不留孤立的冒号。
+        let bare = daemon_mode_failure_message("build", Some(500), "");
+        assert!(bare.starts_with("[daemon_mode_fail]"));
+        assert!(!bare.ends_with('：'));
     }
 
     #[test]

@@ -979,6 +979,27 @@ async fn post_mode_handler(
                 handle.set_gate(agent.permission_gate_arc());
                 handle.set_nested_guard(agent.nested_guard_context());
             }
+            // 评审 C2②：plan preset 补齐与桌面端本地路径对齐的另外两重保证
+            // ——只读工具注册表（写面工具对模型隐藏，而非仅靠沙箱拒绝）与
+            // 回复式计划提示词（core::plan 共享白名单/文案）；sandbox/approval
+            // 已在上面设置。切回非 plan 时还原全量注册表与基础提示词
+            // （幂等：叠加前先剥离既有后缀）。
+            if preset.name == "plan" {
+                agent.set_tool_registry(Arc::new(
+                    dtcloud_code_core::plan::build_read_only_registry(&state.registry),
+                ));
+                let base = dtcloud_code_core::plan::strip_plan_reply_prompt(agent.system_prompt());
+                let mut prompt = base.to_string();
+                prompt.push_str("\n\n");
+                prompt.push_str(dtcloud_code_core::plan::plan_reply_prompt());
+                agent.set_system_prompt(prompt);
+            } else {
+                agent.set_tool_registry(Arc::clone(&state.registry));
+                let restored =
+                    dtcloud_code_core::plan::strip_plan_reply_prompt(agent.system_prompt())
+                        .to_string();
+                agent.set_system_prompt(restored);
+            }
             state
                 .modes
                 .lock()
