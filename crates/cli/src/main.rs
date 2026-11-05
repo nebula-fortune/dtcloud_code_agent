@@ -136,6 +136,16 @@ struct Cli {
     #[arg(long, global = true)]
     session: Option<String>,
 
+    /// 自动续跑本项目最近一次会话（对标 claude --continue）：等价于
+    /// `--session <最近会话>`，无需手查 id。与 --session 互斥。
+    #[arg(long = "continue", global = true)]
+    continue_session: bool,
+
+    /// 把最终回复正文写入该文件（codex exec -o 惯例）。仅
+    /// --output-format json/stream-json 生效（text 模式无采集，组合报错）。
+    #[arg(short = 'o', long = "output-file", global = true)]
+    output_file: Option<String>,
+
     /// Run inside an isolated git worktree branched from HEAD. Writes land on
     /// a throwaway branch (`dtcloud/<id>`); the user's working tree and
     /// current branch are untouched. Requires an existing git repo.
@@ -600,6 +610,8 @@ async fn main() -> anyhow::Result<()> {
                     goal: goal_from_global.clone(),
                     output_format: cli.output_format,
                     resume_session: cli.session.as_deref(),
+                    continue_session: cli.continue_session,
+                    output_file: cli.output_file.as_deref(),
                 })
                 .await?;
             } else {
@@ -670,6 +682,8 @@ async fn main() -> anyhow::Result<()> {
                         goal: sub_goal,
                         output_format: cli.output_format,
                         resume_session: cli.session.as_deref(),
+                        continue_session: cli.continue_session,
+                        output_file: cli.output_file.as_deref(),
                     })
                     .await?
                 }
