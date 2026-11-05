@@ -394,3 +394,92 @@ async fn stream_aborts_when_cancel_token_fires() {
         "stream must close within 500ms after cancel; took {elapsed:?}"
     );
 }
+
+#[tokio::test]
+async fn stream_finish_reason_length_emits_output_truncated() {
+    // finish_reason=length 是正常完成态(达到输出上限):流上除文本增量外
+    // 必须收到 OutputTruncated 信号,供 agent 循环决定 nudge 续跑。
+    let server = MockServer::start().await;
+
+    let sse_body = "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n                    data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n                    data: [DONE]\n\n";
+
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(sse_body),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let provider = test_provider(server.uri());
+    let rx = provider
+        .stream(
+            Request {
+                messages: Arc::new(vec![Message::user("hi")]),
+                tools: Arc::new(vec![]),
+                model: None,
+                reasoning_effort: None,
+                max_tokens: None,
+            },
+            CancellationToken::default(),
+        )
+        .await
+        .unwrap();
+
+    let mut text = String::new();
+    let mut saw_truncated = false;
+    let mut stream = ReceiverStream::new(rx);
+    while let Some(c) = stream.next().await {
+        match c {
+            Ok(dtcloud_code_core::provider::Chunk::TextDelta(s)) => text.push_str(&s),
+            Ok(dtcloud_code_core::provider::Chunk::OutputTruncated) => saw_truncated = true,
+            _ => {}
+        }
+    }
+    assert!(
+        saw_truncated,
+        "finish_reason=length must emit Chunk::OutputTruncated"
+    );
+    assert_eq!(text, "Hi");
+}
+
+#[tokio::test]
+async fn complete_reports_output_truncated_on_length() {
+    let server = MockServer::start().await;
+
+    let sse_body = "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n                    data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n                    data: [DONE]\n\n";
+
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(sse_body),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let provider = test_provider(server.uri());
+    let resp = provider
+        .complete(
+            Request {
+                messages: Arc::new(vec![Message::user("hi")]),
+                tools: Arc::new(vec![]),
+                model: None,
+                reasoning_effort: None,
+                max_tokens: None,
+            },
+            &CancellationToken::default(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        resp.output_truncated,
+        "complete() must surface the truncation flag"
+    );
+    assert_eq!(resp.text, "Hi");
+}
