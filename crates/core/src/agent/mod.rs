@@ -42,7 +42,9 @@ impl Agent {
     }
 
     /// Helper: emit a stream event if a sender is configured.
-    fn emit(&self, event: StreamEvent) {
+    /// pub(crate)：Coordinator 复用同通道发阶段标记（Phase 事件），见
+    /// coordinator::swap_chunk_senders。
+    pub(crate) fn emit(&self, event: StreamEvent) {
         if let Some(tx) = &self.chunk_tx {
             let _ = tx.send(event);
         }

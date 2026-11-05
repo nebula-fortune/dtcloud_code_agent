@@ -48,6 +48,8 @@ fn stream_event_payload(event: &StreamEvent) -> (&'static str, String) {
             "routed",
             serde_json::json!({"to": to, "tier": tier, "gate": gate}).to_string(),
         ),
+        // 协调器阶段标记：desktop 转发面透传（前端 switch 对未知类型忽略）。
+        StreamEvent::Phase { phase } => ("phase", phase.clone()),
     }
 }
 
