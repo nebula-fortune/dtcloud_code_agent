@@ -63,7 +63,7 @@ pub(crate) fn send(session_id: String, msg: Message, model: String) {
 /// 无 runtime（同步测试）时 no-op——该路径 `send` 本就直接写库，无滞后。
 /// 注意：屏障后仍有极小窗口（屏障与重写之间又有新 send），该竞态在
 /// 会话锁之外，接受为已知边界（重复消息仅为外观问题，原件有归档）。
-pub(crate) async fn flush_barrier() {
+pub async fn flush_barrier() {
     let Some(b) = BATCHER.get() else {
         return;
     };

@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 // Submodules: pure helpers and the struct construction factory. The main
 // `impl Agent` block stays in this file for now; the rest of the agent's
 // per-feature logic is split across the files in this module.
-pub(crate) mod batcher;
+pub mod batcher;
 pub(crate) mod cache_warming;
 mod config;
 mod dispatch;

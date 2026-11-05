@@ -128,11 +128,16 @@ dtcode run --output-format stream-json "fix the failing test test_x"
 # `dtcode chat --resume <id>`, so headless ↔ interactive mixing works)
 SID=$(dtcode run --output-format json "start a review" | jq -r '.session_id')
 dtcode run --session "$SID" "continue"
+# --continue auto-resumes the latest session (no id lookup needed);
+# -o writes the final reply to a file
+dtcode run --continue --output-format json "what was the conclusion?"
+dtcode run --output-format json -o /tmp/review-result.md "draft release notes"
 ```
 
 CI notes (aligned with open-source headless conventions):
-- **Exit codes**: 0 on success; non-zero on agent errors; Ctrl-C cancels exit
-  0 but the result object carries `subtype: "cancelled"`.
+- **Exit codes**: 0 on success; non-zero on agent errors; max-steps
+  exhaustion exits **53** with result `subtype: "max_turns"`; Ctrl-C cancels
+  exit 0 but the result object carries `subtype: "cancelled"`.
 - **Empty-diff guard**: a zero exit code does not imply output. For steps that
   should change files, follow up with `git diff --quiet` to avoid the classic
   "green build that did nothing".

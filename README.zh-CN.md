@@ -101,8 +101,14 @@ SID=$(dtcode run --output-format json "启动评审" | jq -r '.session_id')
 dtcode run --session "$SID" "继续上一步"
 ```
 
+# 会话链（--continue 自动续最近一次会话；-o 把最终回复写入文件）
+SID=$(dtcode run --output-format json "启动评审" | jq -r '.session_id')
+dtcode run --session "$SID" "继续上一步"
+dtcode run --continue --output-format json "上一步的结论是什么？"
+dtcode run --output-format json -o /tmp/review-result.md "起草发布说明"
+
 CI 要点（对齐开源阵营 headless 惯例）：
-- **退出码**：成功 0；agent 错误非 0；Ctrl-C 取消为 0 但结果对象 `subtype="cancelled"`。
+- **退出码**：成功 0；agent 错误非 0；`--max-steps` 耗尽为 **53**（结果对象 `subtype="max_turns"`）；Ctrl-C 取消为 0 但 `subtype="cancelled"`。
 - **空 diff 防护**：退出码 0 不代表有产出，预期改文件的步骤请追加
   `git diff --quiet` 检查，防止"无操作的绿色构建"。
 - **stdout 纯净**：json/stream-json 模式下 tracing 日志自动改道 stderr，

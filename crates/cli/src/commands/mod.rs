@@ -77,6 +77,11 @@ pub struct RunConfig<'a> {
     pub output_format: OutputFormat,
     /// 续跑的既有会话 id（headless 会话链）；None = 新会话。
     pub resume_session: Option<&'a str>,
+    /// 自动续跑本项目最近一次会话（`--continue`）。与 `resume_session`
+    /// 互斥（run 内校验）。
+    pub continue_session: bool,
+    /// 最终回复正文写入该文件（`-o`，codex exec 惯例）。仅 headless 格式。
+    pub output_file: Option<&'a str>,
 }
 
 /// Headless 输出格式（对齐 `claude -p --output-format json` / `codex exec --json`
@@ -162,7 +167,17 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         goal,
         output_format,
         resume_session,
+        continue_session,
+        output_file,
     } = cfg;
+    // --continue / --session 互斥（都是"续既有会话"的入口，混用是笔误）。
+    if continue_session && resume_session.is_some() {
+        anyhow::bail!("--continue 与 --session 不能同时使用（--continue 自动取最近会话）");
+    }
+    // -o 依赖 headless 采集的正文；text 模式无采集，组合必是误解。
+    if output_file.is_some() && output_format == OutputFormat::Text {
+        anyhow::bail!("--output-file 需要搭配 --output-format json 或 stream-json");
+    }
     // Load config; if no API key is configured and we're on a TTY, guide the
     // user through entering one instead of bailing. Non-interactive calls
     // (pipes/scripts) still get the original hard error.
@@ -183,6 +198,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
     // Build agent config with session persistence and project instructions.
     // `--session <id>`（headless 会话链）：校验存在性后复用该会话——与
     // `dtcode chat --resume <id>` 共享同一 sessions.db，headless ↔ 交互可混用。
+    // `--continue`：自动取本项目最近会话（claude --continue 惯例），免手查 id。
     let session_id = match resume_session {
         Some(id) => {
             if !dtcloud_code_core::session_store::session_exists(id)
@@ -193,6 +209,20 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             id.to_string()
         }
         None => dtcloud_code_core::session_store::new_session_id(),
+    };
+    let session_id = if continue_session {
+        // 互斥已校验（--continue 为真时 resume_session 必为 None），此处
+        // session_id 是刚生成的新 id，直接被最近会话覆盖。
+        let project_key = std::env::current_dir()
+            .ok()
+            .and_then(|p| p.canonicalize().ok())
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| ".".to_string());
+        dtcloud_code_core::session_store::load_last_session(&project_key).ok_or_else(|| {
+            anyhow::anyhow!("--continue：本项目没有历史会话（首次使用请去掉 --continue）")
+        })?
+    } else {
+        session_id
     };
     let mut system_prompt =
         dtcloud_code_core::project_instructions::build_system_prompt(&default_system_prompt());
@@ -266,8 +296,8 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
 
     // headless 会话链：把既有会话历史灌进 agent（restore_session 会重注入
     // system prompt、保留 tool_calls 序列）。失败向上抛——用户显式指定了
-    // --session，静默降级会导致上下文丢失的假成功。
-    if resume_session.is_some() {
+    // --session/--continue，静默降级会导致上下文丢失的假成功。
+    if resume_session.is_some() || continue_session {
         agent
             .restore_session()
             .map_err(|e| anyhow::anyhow!("session restore failed: {e}"))?;
@@ -405,6 +435,17 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         // 事件也不会挂起）。
         let _ = agent.swap_chunk_sender(None);
     }
+    // 保存"本项目最近会话"指针（TUI 路径已有此行为，run 此前缺失导致
+    // --continue 对 headless 会话失效）。best-effort：失败不影响本次结果。
+    // 注意：保存指针前必须先 flush 持久化 batcher——run 进程随即退出，
+    // 异步 tick flush 赶不上，消息会整批丢失（--session 恢复到空会话）。
+    dtcloud_code_core::agent::batcher::flush_barrier().await;
+    let project_key = std::env::current_dir()
+        .ok()
+        .and_then(|p| p.canonicalize().ok())
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| ".".to_string());
+    let _ = dtcloud_code_core::session_store::save_last_session(&project_key, &session_id);
     let mut outcome = HeadlessOutcome::default();
     if headless {
         // JoinError 仅在采集任务 panic 时出现——降级为空结果（正文/摘要缺失
@@ -416,6 +457,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
                 summary,
                 error,
                 is_error: false,
+                subtype: None,
             };
         }
         if let Err(e) = &run_result {
@@ -429,6 +471,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         Ok(()) => {
             if headless {
                 print_headless_result(&outcome, &session_id, started);
+                write_output_file(output_file, &outcome.result_text)?;
             }
             Ok(())
         }
@@ -444,6 +487,23 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             }
             Ok(())
         }
+        // max_steps 耗尽（CoreError::MaxStepsExceeded）：结果对象如实输出
+        // （subtype=max_turns），退出码 53 对齐 Gemini CLI 的"超过回合上限"
+        // 惯例（README Headless 章节有契约表）。process::exit 跳过收尾——
+        // 此路径无需要落盘的临时状态，与 main.rs 既有 exit(1) 先例一致。
+        Err(dtcloud_code_core::error::CoreError::MaxStepsExceeded) => {
+            if headless {
+                outcome.is_error = true;
+                outcome.subtype = Some("max_turns".to_string());
+                outcome
+                    .error
+                    .get_or_insert_with(|| "max steps exceeded".to_string());
+                print_headless_result(&outcome, &session_id, started);
+                write_output_file(output_file, &outcome.result_text)?;
+                std::process::exit(53);
+            }
+            Err(anyhow::anyhow!("max steps exceeded"))
+        }
         Err(e) => {
             if headless {
                 outcome.is_error = true;
@@ -455,6 +515,16 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
     }
 }
 
+/// `-o <file>`：把最终回复正文写入文件（成功与失败都写——失败时的半截
+/// 正文对调试有价值）。写失败向上抛（CI 语义下静默丢文件更糟）。
+fn write_output_file(path: Option<&str>, content: &str) -> anyhow::Result<()> {
+    if let Some(path) = path {
+        std::fs::write(path, content)
+            .map_err(|e| anyhow::anyhow!("写入 --output-file '{path}' 失败: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Headless 采集产物：累计正文 + 轮次摘要 + 错误信息。
 #[derive(Default)]
 struct HeadlessOutcome {
@@ -462,6 +532,8 @@ struct HeadlessOutcome {
     summary: Option<dtcloud_code_core::agent::TurnSummary>,
     error: Option<String>,
     is_error: bool,
+    /// 显式子类型（如 max_turns）；None 时按 is_error 推导 success/error。
+    subtype: Option<String>,
 }
 
 /// 消费 StreamEvent 流：`StreamJson` 逐行 live 打印事件 JSONL；`Json` 只累计
@@ -510,7 +582,10 @@ fn print_headless_result(outcome: &HeadlessOutcome, session_id: &str, started: s
         .unwrap_or((0, 0, 0, 0, 0));
     let obj = serde_json::json!({
         "type": "result",
-        "subtype": if outcome.is_error { "error" } else { "success" },
+        "subtype": outcome
+            .subtype
+            .as_deref()
+            .unwrap_or(if outcome.is_error { "error" } else { "success" }),
         "is_error": outcome.is_error,
         "result": outcome.result_text,
         "error": outcome.error,
