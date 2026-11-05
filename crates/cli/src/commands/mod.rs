@@ -306,12 +306,34 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
     // Run via coordinator if --planner is set OR a goal is active
     // (Goal Mode requires the planner→executor split to persist checkpoints).
     if use_planner || goal.is_some() {
-        if output_format != OutputFormat::Text {
+        // 会话链（--session/--continue）只对单 agent 路径生效：协调器的
+        // planner/executor 各自建新会话，restore 语义（灌哪个会话、恢复到
+        // 哪个 agent）未定义。此前该组合静默无效（restore 进了未使用的
+        // agent），改为显式报错防止假成功。
+        if resume_session.is_some() || continue_session {
             anyhow::bail!(
-                "--output-format json/stream-json 暂只支持单 agent 路径；\
-                 --planner/--goal 的协调器输出结构不同，后续版本再支持"
+                "--session/--continue 暂不支持与 --planner/--goal 组合（协调器会话模型不同）"
             );
         }
+        let headless_coord = output_format != OutputFormat::Text;
+        let mut chunk_tx_for_coord: Option<
+            tokio::sync::mpsc::UnboundedSender<dtcloud_code_core::agent::StreamEvent>,
+        > = None;
+        let coord_collector = if headless_coord {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            if output_format == OutputFormat::StreamJson {
+                println!(
+                    "{}",
+                    serde_json::json!({"type": "system", "subtype": "init", "mode": "coordinator"})
+                );
+            }
+            chunk_tx_for_coord = Some(tx.clone());
+            Some(tokio::spawn(async move {
+                fold_headless_events(&mut rx, output_format).await
+            }))
+        } else {
+            None
+        };
         let planner_session = dtcloud_code_core::session_store::new_session_id();
         let planner_config = dtcloud_code_core::agent::AgentConfig {
             max_steps: config.agent.planner_max_steps,
@@ -326,6 +348,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             guardian: config.guardian.clone(),
         };
         let executor_session = dtcloud_code_core::session_store::new_session_id();
+        let executor_session_for_result = executor_session.clone();
         let executor_config = dtcloud_code_core::agent::AgentConfig {
             max_steps: max_steps.unwrap_or(config.agent.max_steps),
             system_prompt: default_system_prompt(),
@@ -376,6 +399,11 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         if let Some(judge) = judge_provider {
             coord = coord.with_judge(judge);
         }
+        if headless_coord {
+            // 通道挂上即抑制 turn 循环 stdout 直印；Phase 事件由 coordinator
+            // 在进入 plan/execute 阶段前发出（见 swap_chunk_senders 文档）。
+            coord.swap_chunk_senders(chunk_tx_for_coord.clone());
+        }
         // Goal Mode: if a goal selection was provided, run a goal turn instead of
         // a plain plan→exec. The typed `GoalSelection` enum distinguishes
         // "create a new goal" from "resume an existing goal id" — there is
@@ -390,23 +418,25 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
                 }
                 GoalSelection::Resume { id } => id,
             };
-            return match coord.run_goal(&real_id).await {
-                Ok(()) => Ok(()),
-                Err(dtcloud_code_core::error::CoreError::Cancelled) => {
-                    eprintln!("\nCancelled.");
-                    Ok(())
-                }
-                Err(e) => Err(anyhow::anyhow!("goal coordinator error: {e}")),
-            };
+            let run_result = coord.run_goal(&real_id).await;
+            return finish_coordinator_headless(
+                coord_collector,
+                headless_coord,
+                run_result,
+                &executor_session_for_result,
+                output_file,
+            )
+            .await;
         }
-        return match coord.run(prompt).await {
-            Ok(()) => Ok(()),
-            Err(dtcloud_code_core::error::CoreError::Cancelled) => {
-                eprintln!("\nCancelled.");
-                Ok(())
-            }
-            Err(e) => Err(anyhow::anyhow!("coordinator error: {e}")),
-        };
+        let run_result = coord.run(prompt).await;
+        return finish_coordinator_headless(
+            coord_collector,
+            headless_coord,
+            run_result,
+            &executor_session_for_result,
+            output_file,
+        )
+        .await;
     }
 
     // Run the agent. Headless 结构化模式挂 StreamEvent 通道采集输出——挂上
@@ -525,6 +555,14 @@ fn write_output_file(path: Option<&str>, content: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 采集循环的返回三元组（正文 / 轮次摘要 / 错误）。独立别名兼顾
+/// clippy::type_complexity 与两处签名复用。
+type HeadlessFold = (
+    String,
+    Option<dtcloud_code_core::agent::TurnSummary>,
+    Option<String>,
+);
+
 /// Headless 采集产物：累计正文 + 轮次摘要 + 错误信息。
 #[derive(Default)]
 struct HeadlessOutcome {
@@ -541,17 +579,24 @@ struct HeadlessOutcome {
 async fn fold_headless_events(
     rx: &mut tokio::sync::mpsc::UnboundedReceiver<dtcloud_code_core::agent::StreamEvent>,
     format: OutputFormat,
-) -> (
-    String,
-    Option<dtcloud_code_core::agent::TurnSummary>,
-    Option<String>,
-) {
+) -> HeadlessFold {
     let mut text = String::new();
     let mut summary = None;
     let mut error = None;
+    // 协调器路径：planner 与 executor 共用通道，靠 Phase 事件分段——result
+    // 只取 execute 阶段的 TextDelta（planner 的计划正文不算最终回复）。
+    // 单 agent 路径无 Phase 事件（current_phase 恒为 None）→ 全量累计。
+    let mut current_phase: Option<String> = None;
     while let Some(event) = rx.recv().await {
         match &event {
-            dtcloud_code_core::agent::StreamEvent::TextDelta(t) => text.push_str(t),
+            dtcloud_code_core::agent::StreamEvent::TextDelta(t) => {
+                if current_phase.as_deref().is_none_or(|p| p == "execute") {
+                    text.push_str(t);
+                }
+            }
+            dtcloud_code_core::agent::StreamEvent::Phase { phase } => {
+                current_phase = Some(phase.clone());
+            }
             dtcloud_code_core::agent::StreamEvent::TurnSummary(s) => summary = Some(s.clone()),
             dtcloud_code_core::agent::StreamEvent::Error(e) => error = Some(e.clone()),
             _ => {}
@@ -600,6 +645,77 @@ fn print_headless_result(outcome: &HeadlessOutcome, session_id: &str, started: s
         },
     });
     println!("{obj}");
+}
+
+/// 协调器路径（--planner / Goal Mode）的 headless 收尾：flush 持久化
+/// batcher（planner/executor 消息同走一个 batcher，进程退出前必须落盘）、
+/// 打印 result 对象、按错误类型决定退出码。与单 agent 路径同一套契约
+/// （成功 0 / 错误非 0 / 取消 0 但 subtype=cancelled）。
+async fn finish_coordinator_headless(
+    collector: Option<tokio::task::JoinHandle<HeadlessFold>>,
+    headless: bool,
+    run_result: Result<(), dtcloud_code_core::error::CoreError>,
+    session_id: &str,
+    output_file: Option<&str>,
+) -> anyhow::Result<()> {
+    let started = std::time::Instant::now();
+    // 消息落盘：见单 agent 路径的 flush 说明（run 进程随即退出，tick 赶不上）。
+    dtcloud_code_core::agent::batcher::flush_barrier().await;
+    let mut outcome = HeadlessOutcome::default();
+    if headless {
+        if let Some(handle) = collector {
+            let (text, summary, error) = handle.await.unwrap_or_default();
+            outcome = HeadlessOutcome {
+                result_text: text,
+                summary,
+                error,
+                is_error: false,
+                subtype: None,
+            };
+        }
+    }
+    match run_result {
+        Ok(()) => {
+            if headless {
+                print_headless_result(&outcome, session_id, started);
+                write_output_file(output_file, &outcome.result_text)?;
+            }
+            Ok(())
+        }
+        Err(dtcloud_code_core::error::CoreError::Cancelled) => {
+            if headless {
+                if outcome.error.is_none() {
+                    outcome.error = Some("cancelled".to_string());
+                }
+                print_headless_result(&outcome, session_id, started);
+            } else {
+                eprintln!("\nCancelled.");
+            }
+            Ok(())
+        }
+        // 与单 agent 路径同一契约：max_steps 耗尽 → subtype=max_turns + exit 53。
+        Err(dtcloud_code_core::error::CoreError::MaxStepsExceeded) => {
+            if headless {
+                outcome.is_error = true;
+                outcome.subtype = Some("max_turns".to_string());
+                outcome
+                    .error
+                    .get_or_insert_with(|| "max steps exceeded".to_string());
+                print_headless_result(&outcome, session_id, started);
+                write_output_file(output_file, &outcome.result_text)?;
+                std::process::exit(53);
+            }
+            Err(anyhow::anyhow!("max steps exceeded"))
+        }
+        Err(e) => {
+            if headless {
+                outcome.is_error = true;
+                outcome.error.get_or_insert_with(|| e.to_string());
+                print_headless_result(&outcome, session_id, started);
+            }
+            Err(anyhow::anyhow!("coordinator error: {e}"))
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

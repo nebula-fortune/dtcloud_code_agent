@@ -106,6 +106,22 @@ impl Coordinator {
         self.cancel.clone()
     }
 
+    /// 给 planner 与 executor 挂同一个 StreamEvent 通道（headless 宿主用，
+    /// 见 `Agent::swap_chunk_sender` 的直印抑制语义）。两 agent 事件在通道
+    /// 上顺序交错——planner 先跑完、executor 后跑，宿主靠 Coordinator 发的
+    /// [`StreamEvent::Phase`] 标记分段。返回旧 sender（通常为 None）。
+    pub fn swap_chunk_senders(
+        &mut self,
+        tx: Option<tokio::sync::mpsc::UnboundedSender<crate::agent::StreamEvent>>,
+    ) -> (
+        Option<tokio::sync::mpsc::UnboundedSender<crate::agent::StreamEvent>>,
+        Option<tokio::sync::mpsc::UnboundedSender<crate::agent::StreamEvent>>,
+    ) {
+        let planner_old = self.planner.swap_chunk_sender(tx.clone());
+        let executor_old = self.executor.swap_chunk_sender(tx);
+        (planner_old, executor_old)
+    }
+
     /// Run the coordinated two-model loop.
     /// 1. Planner inspects and produces a plan (read-only tools only).
     /// 2. Plan is handed to the executor as structured context.
@@ -120,6 +136,11 @@ impl Coordinator {
         // sender attached (one-shot `run` / `--simple`). In serve/TUI mode the
         // structured StreamEvent channel is the sole output path.
         let render = !self.executor.has_chunk_sender();
+        // headless 宿主（run --output-format）靠 Phase 事件区分 planner /
+        // executor 的事件段（两 agent 共用同一通道，见 swap_chunk_senders）。
+        self.executor.emit(crate::agent::StreamEvent::Phase {
+            phase: "plan".into(),
+        });
         if render {
             eprintln!("\n\x1b[1;35m◆ Planning phase\x1b[0m");
         }
@@ -160,6 +181,9 @@ impl Coordinator {
         }
 
         // Phase 2: Execution.
+        self.executor.emit(crate::agent::StreamEvent::Phase {
+            phase: "execute".into(),
+        });
         if render {
             eprintln!("\n\x1b[1;35m◆ Execution phase\x1b[0m");
         }
@@ -206,6 +230,10 @@ impl Coordinator {
         let goal_context = crate::goal::render_goal_context(&goal, &checkpoints);
 
         let render = !self.executor.has_chunk_sender();
+        // 与 run() 同语义：headless 宿主靠 Phase 事件分段（见 swap_chunk_senders）。
+        self.executor.emit(crate::agent::StreamEvent::Phase {
+            phase: "plan".into(),
+        });
         if render {
             eprintln!("\n\x1b[1;35m◆ Goal: planning next step\x1b[0m");
         }
@@ -240,6 +268,9 @@ impl Coordinator {
         }
 
         // Phase 2: executor, carrying the plan + goal context.
+        self.executor.emit(crate::agent::StreamEvent::Phase {
+            phase: "execute".into(),
+        });
         if render {
             eprintln!("\n\x1b[1;35m◆ Goal: executing next step\x1b[0m");
         }

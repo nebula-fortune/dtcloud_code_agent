@@ -1749,6 +1749,9 @@ pub fn stream_event_to_sse(
             "routed",
             serde_json::json!({"to": to, "tier": tier, "gate": gate}).to_string(),
         ),
+        // 协调器阶段标记（headless run --output-format 消费；WebUI switch
+        // 对未知类型静默忽略，SSE 透传即可）。
+        dtcloud_code_core::agent::StreamEvent::Phase { phase } => ("phase", phase.clone()),
     }
 }
 

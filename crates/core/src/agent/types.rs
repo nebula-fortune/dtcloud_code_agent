@@ -169,6 +169,15 @@ pub enum StreamEvent {
         #[serde(default)]
         gate: bool,
     },
+    /// 协调器（--planner / Goal Mode）阶段切换标记。Coordinator 在进入
+    /// plan / execute 阶段前 emit，headless 宿主（run --output-format）据
+    /// 此区分哪个 agent 的 TextDelta 属于"最终结果"（execute 阶段）。
+    /// 通道上 planner 与 executor 共用一个 sender，事件靠本标记分段。
+    #[serde(rename = "phase")]
+    Phase {
+        /// 阶段名：plan / execute（后续阶段类型在此扩展）。
+        phase: String,
+    },
 }
 
 #[cfg(test)]
