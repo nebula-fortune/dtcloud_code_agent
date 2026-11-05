@@ -905,10 +905,10 @@ mod tests {
             config: std::sync::Arc::new(dtcloud_code_config::Config::default()),
             modes: std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             watch: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
-            provider: std::sync::Arc::new(dtcloud_code_core::provider::MockProvider::new(
-                "noop",
-                "noop-model",
-            )),
+            provider: std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
+                dtcloud_code_core::provider::MockProvider::new("noop", "noop-model"),
+            )
+                as std::sync::Arc<dyn dtcloud_code_core::provider::Provider>)),
             home_override: None,
             codemode: None,
         };

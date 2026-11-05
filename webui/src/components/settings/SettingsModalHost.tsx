@@ -2,8 +2,9 @@ import { useTranslation } from "react-i18next";
 import { SettingsModal } from "@dtcloud/shared-ui/components/settings/SettingsModal";
 import type { SettingsSection } from "@dtcloud/shared-ui/components/settings/SettingsLayout";
 import { OfficialAccountSection } from "@dtcloud/shared-ui/components/settings/OfficialAccountSection";
+import { SettingsModelSection } from "@dtcloud/shared-ui/components/settings/SettingsModelSection";
 import { changeLanguage, type AppLanguage } from "../../i18n";
-import { httpGatewayTransport } from "../../lib/panelApi";
+import { httpGatewayTransport, httpModelTransport } from "../../lib/panelApi";
 import { PerformanceDiagnostics } from "../panels/PerformanceDiagnostics";
 
 function LanguageSection() {
@@ -50,9 +51,10 @@ function RoutingSection() {
 
 const SECTIONS: readonly SettingsSection[] = [
   { id: "language", labelKey: "settings.language", icon: "dtcloud", render: () => <LanguageSection /> },
+  { id: "model", labelKey: "settings.tabs.model", icon: "agent", descriptionKey: "settings.descModel", render: () => <SettingsModelSection transport={httpModelTransport} /> },
   { id: "routing", labelKey: "settings.routing", icon: "tools", render: () => <RoutingSection /> },
   { id: "performance", labelKey: "settings.performance", icon: "clock", render: () => <PerformanceDiagnostics /> },
-  { id: "officialAccount", labelKey: "officialAccount.title", icon: "agent", render: () => <OfficialAccountSection transport={httpGatewayTransport} /> },
+  { id: "officialAccount", labelKey: "officialAccount.title", icon: "dtcloud", render: () => <OfficialAccountSection transport={httpGatewayTransport} /> },
 ];
 
 export interface SettingsModalHostProps {

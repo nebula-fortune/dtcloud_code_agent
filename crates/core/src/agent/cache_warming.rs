@@ -217,7 +217,11 @@ mod tests {
             max_tokens_seen: std::sync::Mutex::new(Vec::new()),
         });
         let gen = Arc::new(AtomicU64::new(1));
-        // 首轮 sleep 期间 bump 代数 → 一次都不该发。
+        // 首轮 sleep 期间 bump 代数 → 一次都不该发。bump 任务 spawn 后需被
+        // 调度才有首次 poll；满载并行测试下 20ms 间隔不足以保证「5ms bump
+        // 先于首次触碰」（与下方 cancellation_stops_warming 同一 flaky 根因，
+        // quality:full 已实际复现）。拉大间隔到 200ms 只放宽测试自身时序
+        // 余量；断言语义不变：代数变更、首次触碰前生效。
         let g = Arc::clone(&gen);
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -225,7 +229,7 @@ mod tests {
         });
         run_warming(
             warm_inputs(provider.clone(), gen, 1),
-            Duration::from_millis(20),
+            Duration::from_millis(200),
             5,
         )
         .await;

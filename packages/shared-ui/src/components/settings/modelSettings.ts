@@ -1,4 +1,31 @@
-import type { ModelConfig, ProviderConfig } from "../../types";
+/**
+ * 模型设置分区的纯数据层：预设、字段选项与不可变更新/对比工具。
+ * 从 desktop/src/components/settings/modelSettings.ts 下沉（desktop/webui 共用），
+ * 类型 `ProviderConfig` / `ModelConfig` 的唯一权威定义也在此（两端 re-export）。
+ */
+
+export interface ProviderConfig {
+  name: string;
+  kind: string;
+  baseUrl: string;
+  apiKey: string;
+  /** 环境变量名（如 DEEPSEEK_API_KEY），由后端返回，用于 UI 提示"已从环境变量识别" */
+  apiKeyEnv?: string;
+  /** 后端实际能否解析到 key（明文 or 环境变量非空），让前端区分"未配置/已就绪" */
+  apiKeyResolved?: boolean;
+  model: string;
+  models: string[];
+  /** 上下文窗口大小（token 数），0/undefined = 未知。影响自动压缩历史阈值 */
+  contextWindow?: number;
+  /** 思考程度："" / "low" / "high" / "max"，仅对推理模型生效 */
+  thinking?: string;
+}
+
+export interface ModelConfig {
+  defaultModel: string;
+  activeModel: string;
+  providers: ProviderConfig[];
+}
 
 export const PROVIDER_PRESETS: Record<string, { kind: string; baseUrl: string; models: string[]; apiKeyEnv: string; contextWindow: number }> = {
   deepseek: { kind: "openai", baseUrl: "https://api.deepseek.com", models: ["deepseek-chat", "deepseek-coder", "deepseek-reasoner"], apiKeyEnv: "DEEPSEEK_API_KEY", contextWindow: 65536 },
@@ -60,7 +87,7 @@ export function removeProvider(config: ModelConfig, index: number): ModelConfig 
 /**
  * 规范化后端返回的模型配置，补全前端需要的默认值。
  *
- * 后端 `set_model_config` 写入 TOML 时会跳过空字段，重新加载后某些字段可能缺失；
+ * 后端写入 TOML 时会跳过空字段，重新加载后某些字段可能缺失；
  * 前端在创建/更新 provider 时这些字段都有确定值（如 "" / 0）。直接用 JSON 对比
  * 会产生 false positive 的 dirty 状态。规范化后前后结构保持一致。
  */

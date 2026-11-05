@@ -65,25 +65,5 @@ export interface ChatEvent {
   data: string;
 }
 
-export interface ProviderConfig {
-  name: string;
-  kind: string;
-  baseUrl: string;
-  apiKey: string;
-  /** 环境变量名（如 DEEPSEEK_API_KEY），由后端返回，用于 UI 提示"已从环境变量识别" */
-  apiKeyEnv?: string;
-  /** 后端实际能否解析到 key（明文 or 环境变量非空），让前端区分"未配置/已就绪" */
-  apiKeyResolved?: boolean;
-  model: string;
-  models: string[];
-  /** 上下文窗口大小（token 数），0/undefined = 未知。影响自动压缩历史阈值 */
-  contextWindow?: number;
-  /** 思考程度："" / "low" / "high" / "max"，仅对推理模型生效 */
-  thinking?: string;
-}
-
-export interface ModelConfig {
-  defaultModel: string;
-  activeModel: string;
-  providers: ProviderConfig[];
-}
+// 模型配置类型已下沉 shared-ui（desktop/webui 共用），此处 re-export 保持既有导入路径兼容。
+export type { ProviderConfig, ModelConfig } from "@dtcloud/shared-ui/components/settings/modelSettings";

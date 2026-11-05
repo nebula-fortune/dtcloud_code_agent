@@ -7,7 +7,7 @@ const budgets = [
     name: "webui",
     directory: "webui/dist/assets",
     // entry 目前是最大 chunk（见下方 entry 预算注释），maxChunk 需 ≥ entry 预算。
-    maxChunk: 281 * KB,
+    maxChunk: 288 * KB,
     // Marked + DOMPurify live in the lazy chat surface; keep the entry chunk
     // capped separately while accounting for the audited parser payload.
     // 2026-08 UI 架构重组（见 entry 注释）同时推高总量 380 → 381.1 KiB，
@@ -33,7 +33,15 @@ const budgets = [
     // 2026-10-24 Batch 7.2 M2 automations：新增 AutomationsPanel（shared-ui
     // 面板 + HTTP transport + canonical i18n），全部走 lazy chunk（entry
     // 280.9/281 达标），总量 472 → 480.1 KiB。新基线 482 KiB 留余量。
-    maxTotal: 482 * KB,
+    // 2026-11-04 设置中心「模型」分区（2700093 直接提交 master，provider 管理 +
+    // 切换热生效）：entry 281 → 285.2 KiB、总量 482 → 503.3 KiB（该提交未跑
+    // bundle 检查）。新基线 entry 288 / 总量 504 KiB。注意归因：组件本体
+    // （SettingsModelSection）随 SettingsModalHost 已是 lazy chunk，entry 增量
+    // 实为 canonical i18n 静态串（settings.model 62 键 ×2 语言，随入口加载是
+    // 共享包 i18n 的既定取舍）+ panelApi httpModelTransport；若未来要回收，
+    // 需把该命名空间拆出静态 i18n bundle 懒注册（addResourceBundle），两端
+    // 设置宿主同步改造，收益 ~4 KiB，改动面较大，暂不推荐。
+    maxTotal: 504 * KB,
     chunks: [
       // 2026-08 UI 架构重组（聊天栈与 i18n 上收 @dtcloud/shared-ui）后 entry
       // 静态依赖增加 ~18 KiB：245.4 → 262.9 KiB。新基线 270 KiB 留少量余量。
@@ -50,7 +58,9 @@ const budgets = [
       // 出 entry。entry 275.2 → 280.1 KiB。新基线 281 KiB。
       // 同日 follow-up：SessionList（删除/重命名交互链）懒加载出 entry，
       // 280.1 → 277.2；总量 466.5 → 466.8（lazy chunk 增多）。总量基线 468 KiB。
-      { label: "entry", match: /^index-.*\.js$/, max: 281 * KB },
+      // 2026-11-04 设置中心「模型」分区静态加载（2700093）：entry 281 →
+      // 285.2 KiB。新基线 288 KiB；后续懒加载可回收（见 maxTotal 注释）。
+      { label: "entry", match: /^index-.*\.js$/, max: 288 * KB },
       { label: "chat", match: /^ChatPanel-.*\.js$/, max: 45 * KB },
       { label: "markdown", match: /^markdown-runtime-.*\.js$/, max: 80 * KB },
     ],

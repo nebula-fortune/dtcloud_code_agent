@@ -29,6 +29,8 @@
     "./components/panels/ReviewPanel": "./src/components/panels/ReviewPanel.tsx",
     "./components/panels/DiffText": "./src/components/panels/DiffText.tsx",
     "./components/settings/OfficialAccountSection": "./src/components/settings/OfficialAccountSection.tsx",
+    "./components/settings/SettingsModelSection": "./src/components/settings/SettingsModelSection.tsx",
+    "./components/settings/modelSettings": "./src/components/settings/modelSettings.ts",
     "./components/settings/SettingsLayout": "./src/components/settings/SettingsLayout.tsx",
     "./components/settings/SettingsModal": "./src/components/settings/SettingsModal.tsx",
     "./components/settings/SettingsRow": "./src/components/settings/SettingsRow.tsx",

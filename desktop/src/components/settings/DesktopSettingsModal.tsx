@@ -2,12 +2,13 @@ import { useState, useEffect } from "react";
 import { SettingsModal } from "@dtcloud/shared-ui/components/settings/SettingsModal";
 import type { SettingsSection } from "@dtcloud/shared-ui/components/settings/SettingsLayout";
 import { OfficialAccountSection } from "@dtcloud/shared-ui/components/settings/OfficialAccountSection";
+import { SettingsModelSection } from "@dtcloud/shared-ui/components/settings/SettingsModelSection";
 import i18n from "../../i18n";
 import { tauriGatewayTransport } from "../../lib/gatewayTransport";
+import { tauriModelTransport } from "../../lib/modelTransport";
 import { SettingsAboutSection } from "../settings/SettingsAboutSection";
 import { SettingsAppearanceSection, type EditorSettings } from "../settings/SettingsAppearanceSection";
 import { SettingsConnectionSection } from "../settings/SettingsConnectionSection";
-import { SettingsModelSection } from "../settings/SettingsModelSection";
 import { SettingsPerformanceSection } from "../settings/SettingsPerformanceSection";
 
 const DEFAULT_SETTINGS: EditorSettings = {
@@ -57,7 +58,7 @@ export function DesktopSettingsModal({ open, onClose }: DesktopSettingsModalProp
       labelKey: "settings.tabs.model",
       icon: "agent",
       descriptionKey: "settings.descModel",
-      render: () => <SettingsModelSection />,
+      render: () => <SettingsModelSection transport={tauriModelTransport} />,
     },
     {
       id: "daemon",

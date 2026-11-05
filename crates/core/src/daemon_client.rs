@@ -37,11 +37,6 @@ pub fn daemon_sock_path() -> std::path::PathBuf {
         .join("daemon.sock")
 }
 
-/// 客户端连接重试：吸收 ERROR_PIPE_BUSY / 实例换手窗口（M1b 收紧——把一切
-/// open 失败都当「未运行」，会把忙碌的运行中实例误判为已停止）。
-const CONNECT_RETRY_ATTEMPTS: u32 = 40;
-const CONNECT_RETRY_MS: u64 = 50;
-
 /// 客户端侧：把响应字节切成 (status, body)。
 pub fn parse_control_response(raw: &[u8]) -> Option<(u16, String)> {
     let text = std::str::from_utf8(raw).ok()?;
@@ -105,8 +100,15 @@ where
 #[cfg(windows)]
 pub mod transport {
     //! Windows named pipe 客户端。服务端（Listener）在 cli daemon.rs。
-    use super::{CONNECT_RETRY_ATTEMPTS, CONNECT_RETRY_MS, PIPE_NAME};
+    use super::PIPE_NAME;
     use tokio::io::AsyncWriteExt;
+
+    /// 客户端连接重试：吸收 ERROR_PIPE_BUSY / 实例换手窗口（M1b 收紧——
+    /// 把一切 open 失败都当「未运行」，会把忙碌的运行中实例误判为已停止）。
+    /// 仅 Windows 语义（named pipe 有 busy/换手窗口；UDS 连接即时成败，
+    /// Unix transport 无需重试），故收在本模块，避免 Unix 构建下死代码。
+    const CONNECT_RETRY_ATTEMPTS: u32 = 40;
+    const CONNECT_RETRY_MS: u64 = 50;
 
     /// ERROR_PIPE_BUSY(231)：实例存在但全部被占用 ⇒ daemon 在运行。
     fn is_pipe_busy(err: &std::io::Error) -> bool {

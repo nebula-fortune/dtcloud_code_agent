@@ -746,7 +746,12 @@ pub async fn review_handler(
 
     let root = resolve_workspace_root(query.root.as_deref())?;
     let paths = body.paths;
-    let provider = state.provider.clone();
+    // 共享 cell 读取（switch 热切换后审查面板随新 provider 走）。短临界区。
+    let provider = state
+        .provider
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
 
     let (tx, rx) = tokio::sync::mpsc::channel::<
         Result<axum::response::sse::Event, std::convert::Infallible>,

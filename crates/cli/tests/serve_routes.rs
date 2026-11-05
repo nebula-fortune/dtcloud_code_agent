@@ -75,7 +75,7 @@ mod tests {
             std::path::PathBuf::from("/dev/null"),
         ));
         let factory = Arc::new(ServeAgentFactory {
-            provider: provider.clone(),
+            provider: Arc::new(std::sync::RwLock::new(provider.clone())),
             registry: registry.clone(),
             config: config.clone(),
             system_prompt: String::new(),
@@ -98,7 +98,7 @@ mod tests {
             config,
             modes: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             watch: Arc::new(tokio::sync::Mutex::new(None)),
-            provider: provider.clone(),
+            provider: Arc::new(std::sync::RwLock::new(provider.clone())),
             home_override: None,
             codemode: None,
         }

@@ -41,12 +41,14 @@ pub async fn webui(
     let quota_log = setup.quota_log;
 
     // Build a per-session agent factory + pool (multi-session: each
-    // X-Session-Id gets its own agent). Mirrors `serve()`.
+    // X-Session-Id gets its own agent). Mirrors `serve()`——provider 走共享
+    // cell（与 AppState 同一 Arc，供 /api/model/switch 热切换）。
     let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
         &crate::commands::default_system_prompt(),
     );
+    let provider_cell = Arc::new(std::sync::RwLock::new(provider));
     let factory = Arc::new(crate::commands::serve::ServeAgentFactory {
-        provider: provider.clone(),
+        provider: Arc::clone(&provider_cell),
         registry: registry.clone(),
         config: Arc::new(config.clone()),
         system_prompt,
@@ -99,7 +101,7 @@ pub async fn webui(
         config: Arc::new(config),
         modes: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
         watch: Arc::new(tokio::sync::Mutex::new(None)),
-        provider,
+        provider: provider_cell,
         home_override: None,
         codemode: setup.codemode.clone(),
     };

@@ -18,6 +18,7 @@ pub mod login;
 pub mod mcp_cmd;
 pub mod mcp_token_source;
 pub mod memory_cmd;
+pub mod model_api;
 pub mod models_cmd;
 
 /// 长期记忆注入块（G1 接线）：MEMORY 摘要 + 最近条目。

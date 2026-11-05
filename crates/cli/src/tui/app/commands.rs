@@ -421,8 +421,10 @@ impl TuiRuntime {
             // NOTE: web-served turns use a non-interactive gate (ask ⇒ deny),
             // consistent with `serve()`. Interactive TUI approvals do not apply
             // to the HTTP surface. The TUI's own chat agent is unaffected.
+            // provider 走共享 cell（与 AppState 同一 Arc，/api/model/switch 热切换）。
+            let provider_cell = Arc::new(std::sync::RwLock::new(self.provider.clone()));
             let factory = Arc::new(crate::commands::serve::ServeAgentFactory {
-                provider: self.provider.clone(),
+                provider: Arc::clone(&provider_cell),
                 registry: self.registry.clone(),
                 config: Arc::new(self.config.clone()),
                 system_prompt: self.base_system_prompt.clone(),
@@ -447,7 +449,7 @@ impl TuiRuntime {
                 config: Arc::new(self.config.clone()),
                 modes: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
                 watch: Arc::new(tokio::sync::Mutex::new(None)),
-                provider: self.provider.clone(),
+                provider: provider_cell,
                 home_override: None,
                 codemode: self.codemode.clone(),
             }

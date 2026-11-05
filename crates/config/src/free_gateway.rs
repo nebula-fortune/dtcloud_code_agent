@@ -26,10 +26,21 @@ pub const BUILTIN_FREE_PROVIDER_NAME: &str = "DT-AI-Free";
 /// 环境变量覆盖。
 pub(crate) const DEFAULT_BUILTIN_FREE_BASE_URL: &str = "https://free-gateway.zyfdtsite.com/v1";
 
-/// 兜底模型清单（网关当前白名单快照）。仅静态预置；网关侧换模型后需同步
-/// 此处（后续批次可接启动拉取 `/v1/models` 自愈）。
-pub(crate) const DEFAULT_BUILTIN_FREE_MODEL: &str = "GLM-4.7-Flash";
-pub(crate) const DEFAULT_BUILTIN_FREE_MODELS: [&str; 2] = ["GLM-4.7-Flash", "glm-5.3"];
+/// 兜底模型清单（2026-11-04 以全新设备身份逐模型实测网关真实路由后更新）。
+///
+/// 网关已引入档位路由（探索者/领航员/架构师/觉醒者/奇点/超智），新设备默认
+/// 探索者档；`GLM-4.7-Flash`（仅领航员）与已下线的 `glm-5.3` 对新用户全部
+/// 403，零配置开箱即用的契约被打破。清单只收**最低档实测可用**的模型——
+/// 探索者档选更高档模型会直接 403，高档用户在 config 自行添加：
+/// - `LongCat-2.5-Preview`：全部六档可用，1M ctx（网关目录值），新默认；
+/// - `openrouter-free`：探索者/领航员可用。
+///
+/// 注意 `/v1/models` 是目录快照，与真实路由不符（doubao/ark 系列声明探索者
+/// 可用但后端无绑定渠道，实测 503），不得直接照抄目录。
+/// 仅静态预置；网关侧换模型后需同步此处（后续批次可接启动拉取自愈）。
+pub(crate) const DEFAULT_BUILTIN_FREE_MODEL: &str = "LongCat-2.5-Preview";
+pub(crate) const DEFAULT_BUILTIN_FREE_MODELS: [&str; 2] =
+    ["LongCat-2.5-Preview", "openrouter-free"];
 
 /// 内置免费通道网关地址解析，三级优先：
 /// `DTCODE_FREE_GATEWAY_URL` 环境变量（联调用）> 配置文件 `free_gateway_url`
@@ -66,7 +77,8 @@ pub fn builtin_free_provider(gateway_url: Option<&str>) -> ProviderEntry {
             .collect(),
         extra: HashMap::new(),
         model_alias: None,
-        context_window: Some(128_000),
+        // 默认模型 LongCat-2.5-Preview 的网关目录上下文值。
+        context_window: Some(1_000_000),
         thinking: None,
         compat: None,
     }
@@ -131,19 +143,28 @@ mod tests {
         }
     }
 
+    // 以下两个用例经 builtin_free_provider → free_gateway_base_url 读取
+    // DTCODE_FREE_GATEWAY_URL；与上方 env 优先级用例同为 serial——否则并行
+    // 调度撞进 env 设置窗口会误判（quality:quick 曾实爆"手配地址须保留"）。
+    #[serial_test::serial]
     #[test]
     fn injected_entry_shape_matches_gateway_contract() {
         let p = builtin_free_provider(None);
         assert_eq!(p.name, BUILTIN_FREE_PROVIDER_NAME);
         assert_eq!(p.kind, "openai");
         assert_eq!(p.model, DEFAULT_BUILTIN_FREE_MODEL);
-        assert_eq!(p.models, vec!["GLM-4.7-Flash", "glm-5.3"]);
+        assert_eq!(
+            p.models,
+            vec!["LongCat-2.5-Preview", "openrouter-free"],
+            "兜底清单必须是探索者档（新设备默认）实测可用模型"
+        );
         // 占位 key 非空（provider 层校验要求），且指向默认网关。
         assert!(!p.api_key.is_empty());
         assert_eq!(p.base_url, DEFAULT_BUILTIN_FREE_BASE_URL);
-        assert_eq!(p.context_window, Some(128_000));
+        assert_eq!(p.context_window, Some(1_000_000));
     }
 
+    #[serial_test::serial]
     #[test]
     fn injection_is_idempotent_and_respects_manual_config() {
         let mut providers = vec![builtin_free_provider(Some("https://custom.example/v1"))];

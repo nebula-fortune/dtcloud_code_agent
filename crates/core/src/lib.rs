@@ -31,6 +31,7 @@ pub mod dtcloud;
 pub mod error;
 pub mod file_context;
 pub mod file_locks;
+pub mod gateway_probe;
 pub mod git_workflow;
 pub mod goal;
 pub mod goal_judge;
