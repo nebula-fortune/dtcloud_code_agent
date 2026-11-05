@@ -43,8 +43,25 @@ fn mask_api_key(key: &str) -> String {
 
 #[tauri::command]
 pub async fn get_model_config() -> Result<serde_json::Value, String> {
-    tokio::task::spawn_blocking(|| {
-        let config = dtcloud_code_config::loader::load_or_auto(None);
+    // DT-AI-Free 档位探测（best-effort，与 serve/daemon 同一 budget 语义）：
+    // 模型面板打开即刷新清单，desktop 与 webui/daemon 三端一致。缓存 24h 内
+    // 直接命中零网络；首开探测 ~2s（8 候选并发），网关不可达静默回落静态
+    // 清单——面板是用户主动操作，短暂等待可接受。
+    let mut probed = dtcloud_code_config::loader::load_or_auto(None);
+    if let Some(entry) = probed
+        .providers
+        .iter_mut()
+        .find(|p| dtcloud_code_config::is_builtin_free(p))
+    {
+        let budget =
+            std::time::Duration::from_secs(dtcloud_code_core::gateway_probe::REFRESH_BUDGET_SECS);
+        let refresh = dtcloud_code_core::gateway_probe::refresh_entry_models(entry);
+        if tokio::time::timeout(budget, refresh).await.is_err() {
+            // 超时保留静态清单，不阻塞面板。
+        }
+    }
+    tokio::task::spawn_blocking(move || {
+        let config = probed;
         let providers: Vec<serde_json::Value> = config
             .providers
             .iter()
