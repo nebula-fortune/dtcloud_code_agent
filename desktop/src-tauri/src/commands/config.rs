@@ -5,13 +5,17 @@ use tauri::{AppHandle, Emitter, Manager};
 /// 返回用户主目录路径（String 形式），供各 commands 模块拼接
 /// `.dtcloud-code/...` 子路径。
 ///
-/// 用 core 的 `home_dir()`（$HOME 优先，Windows 回退 %USERPROFILE%），
-/// 与 config crate 的 `dtcloud_data_dir()` 路径保持一致。此前多个命令
-/// 直接读 `std::env::var("HOME")`，在 Windows 原生环境（无 HOME）下返回
-/// 空串，导致路径拼成 `/.dtcloud-code/...`（根目录），记忆/技能/MCP/规则
-/// /agent 配置等持久化功能全部失效。集中到此处统一修正。
+/// 用 config crate 的 `loader::home_dir()`（评审 C3：与 `load_or_auto()`
+/// 的读取路径**同一解析器**——$HOME 优先但过滤 MSYS 风格 `/c/Users/x`，
+/// 原生路径语义下它指向当前盘根的 `c\Users\x`；Windows 回退
+/// %USERPROFILE%，再回退 HOMEDRIVE+HOMEPATH）。此前走 core 的
+/// `util::home_dir()`（HOME 原样采用、无过滤）：MSYS 风格 HOME 下本
+/// 函数与 loader 各解析到不同路径，连接模式/模型配置等全部写路径
+/// 静默失效。更早版本直接读 `std::env::var("HOME")`，Windows 原生
+/// 环境（无 HOME）返回空串导致路径拼成根目录——集中到此处统一
+/// 修正的初衷不变。
 pub(crate) fn home_str() -> String {
-    dtcloud_code_core::util::home_dir()
+    dtcloud_code_config::loader::home_dir()
         .map(|h| h.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
@@ -96,8 +100,8 @@ fn write_full_user_config(config: &dtcloud_code_config::Config) -> Result<(), St
 }
 
 fn write_config_toml(default_model: &str, providers: &[serde_json::Value]) -> Result<(), String> {
-    // 用 home_str()（$HOME 优先，Windows 回退 %USERPROFILE%），与
-    // load_or_auto() 的读取路径保持一致。见 home_str() 文档。
+    // home_str() 与 load_or_auto() 同源（loader::home_dir，含 MSYS 防护），
+    // 见 home_str() 文档。
     let home = home_str();
     if home.is_empty() {
         return Err("无法确定用户主目录（$HOME / %USERPROFILE% 均未设置）".into());
@@ -397,6 +401,43 @@ pub async fn switch_model(app: AppHandle, model_name: String) -> Result<String, 
 mod tests {
     use super::*;
 
+    /// 两个改 HOME/USERPROFILE 的测试互斥：env 是进程级全局，并行线程
+    /// 互踩会让断言偶发失败。
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn home_str_ignores_msys_style_home_on_windows() {
+        // 评审 C3：home_str 必须与 loader::home_dir 同源——MSYS 风格 HOME
+        // 在原生路径语义下指向当前盘根的 c\Users\x，写路径若采用会导致
+        // 配置写进 loader 永远不读的位置（过滤逻辑本身 cfg(windows)）。
+        #[cfg(windows)]
+        {
+            let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+            let tmp = tempfile::TempDir::new().unwrap();
+            let prev_home = std::env::var_os("HOME");
+            let prev_userprofile = std::env::var_os("USERPROFILE");
+            // SAFETY: 测试隔离，保存恢复（与既有测试同一模式）。
+            unsafe {
+                std::env::set_var("HOME", "/c/Users/someone");
+                std::env::set_var("USERPROFILE", tmp.path());
+            }
+            let resolved = home_str();
+            unsafe {
+                if let Some(h) = prev_home {
+                    std::env::set_var("HOME", h);
+                }
+                if let Some(u) = prev_userprofile {
+                    std::env::set_var("USERPROFILE", u);
+                }
+            }
+            assert_eq!(
+                std::path::PathBuf::from(&resolved),
+                tmp.path(),
+                "MSYS 风格 HOME 必须被忽略，回落 USERPROFILE"
+            );
+        }
+    }
+
     #[test]
     fn build_providers_item_renders_full_block() {
         // 模拟前端 set_model_config 传来的 provider 结构。
@@ -525,8 +566,9 @@ allow_all = false
     fn write_config_toml_appends_providers_on_first_write() {
         // 首次写入：config.toml 原本不存在 [[providers]]，应追加完整块。
         // 用临时 HOME 隔离，避免污染真实配置。
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let tmp = tempfile::TempDir::new().unwrap();
-        // write_config_toml 用 home_str() → home_dir()；设 HOME 指向临时目录。
+        // write_config_toml 用 home_str() → loader::home_dir()；设 HOME 指向临时目录。
         // SAFETY: 测试隔离，保存恢复。
         let prev_home = std::env::var_os("HOME");
         let prev_userprofile = std::env::var_os("USERPROFILE");

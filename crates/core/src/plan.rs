@@ -25,6 +25,73 @@
 
 use std::path::{Path, PathBuf};
 
+/// plan 模式只读工具白名单（评审 C2②：单一事实源——桌面端本地 plan 路径
+/// 与 serve `/api/mode` 的 plan preset 共用；不在名单内的工具对模型隐藏，
+/// 而非依赖沙箱拒绝，避免模型反复尝试写操作）。
+pub const PLAN_READ_ONLY_TOOLS: &[&str] = &[
+    "read_file",
+    "ls",
+    "glob",
+    "grep",
+    "read_image",
+    "list_symbols",
+    "read_symbol",
+    "find_references",
+    "trace_callers",
+    "trace_callees",
+    "trace_chain",
+    "blast_radius",
+    "file_deps",
+    "repo_map",
+    "lsp_query",
+    "web_search",
+    "web_fetch",
+];
+
+/// 工具是否属于 plan 模式只读白名单。
+pub fn plan_read_only_tool(name: &str) -> bool {
+    PLAN_READ_ONLY_TOOLS.contains(&name)
+}
+
+/// 从全量注册表构建 plan 模式只读注册表：白名单外工具对模型隐藏。
+pub fn build_read_only_registry(base: &crate::tool::Registry) -> crate::tool::Registry {
+    let mut filtered = crate::tool::Registry::new();
+    for tool in base.list() {
+        if plan_read_only_tool(tool.name()) {
+            filtered.register(std::sync::Arc::clone(tool));
+        }
+    }
+    filtered
+}
+
+/// 「回复即计划」的 plan 提示词后缀。与 [`plan_prompt`]（TUI 落盘语义：
+/// 用 write_file 写 `.dtcloud-code/plans/*.md` + plan_exit 工具）不同：
+/// 本变体配只读注册表使用——write_file 对模型不可见，落盘工作流不可达；
+/// 计划产物以最终回复文本交付。桌面端本地 plan 路径与 serve plan preset
+/// 共用（Desktop Plan→Build 与 WebUI 同语义）。
+pub const PLAN_REPLY_PROMPT_MARKER: &str = "# Plan Mode — Read-Only Planning (reply-as-plan)";
+
+pub fn plan_reply_prompt() -> &'static str {
+    concat!
+    ("# Plan Mode — Read-Only Planning (reply-as-plan)\n",
+     "当前轮次是严格只读规划：只能探查和分析，不能修改文件、执行命令、调用子代理或外部 MCP。\n",
+     "最终回复必须是一份可直接审阅和执行的 Markdown 计划，包含目标、现状（探查到的关键文件/代码路径）、",
+     "实施步骤（写明文件路径）和验证方法（如何端到端测试）。\n",
+     "不要尝试落盘计划文件；上层会把最终回复保存为可审阅的 Plan → Build 交接产物。\n",
+     "plan 要 concise 但够 execute：只写推荐方案，含要改的文件路径 + 验证步骤。")
+}
+
+/// 从叠加了 [`plan_reply_prompt`] 的提示词还原基础提示词（serve 侧
+/// plan → build 切换用）；未叠加时原样返回。叠加方应以
+/// `base + "\n\n" + plan_reply_prompt()` 拼接，本函数按起始标记截断。
+#[must_use]
+pub fn strip_plan_reply_prompt(prompt: &str) -> &str {
+    match prompt.find(PLAN_REPLY_PROMPT_MARKER) {
+        Some(idx) => prompt[..idx].trim_end(),
+        None => prompt,
+    }
+}
+
 /// The system prompt for the plan agent. 对标 OpenCode `session/prompt/plan-mode.txt` +
 /// `plan.txt`,适配本仓 ReadOnly sandbox + `.dtcloud-code/plans/` 落盘路径。
 ///
@@ -160,6 +227,88 @@ mod tests {
 
     fn root() -> PathBuf {
         PathBuf::from("/tmp/ws")
+    }
+
+    #[test]
+    fn plan_read_only_allowlist_rejects_every_write_surface() {
+        // 与桌面端旧测同一断言面（现上移为共享事实源）：写面全部隐藏。
+        for name in [
+            "write_file",
+            "edit_file",
+            "move_file",
+            "bash",
+            "apply_patch",
+            "search_replace",
+            "subagent",
+            "memory_remember",
+            "mcp_custom_tool",
+        ] {
+            assert!(
+                !plan_read_only_tool(name),
+                "{name} must be hidden in plan mode"
+            );
+        }
+        assert!(plan_read_only_tool("read_file"));
+        assert!(plan_read_only_tool("find_references"));
+        assert!(plan_read_only_tool("web_search"));
+    }
+
+    #[test]
+    fn build_read_only_registry_hides_everything_off_allowlist() {
+        struct FakeTool(String);
+
+        #[async_trait::async_trait]
+        impl crate::tool::Tool for FakeTool {
+            fn name(&self) -> &str {
+                &self.0
+            }
+            fn description(&self) -> &str {
+                "fake"
+            }
+            fn schema(&self) -> serde_json::Value {
+                serde_json::json!({})
+            }
+            async fn execute(&self, _args: serde_json::Value) -> crate::error::Result<String> {
+                Ok("ok".to_string())
+            }
+        }
+
+        let mut base = crate::tool::Registry::new();
+        for name in ["read_file", "bash", "write_file", "web_search"] {
+            base.register(std::sync::Arc::new(FakeTool(name.to_string())));
+        }
+        let filtered = build_read_only_registry(&base);
+        let mut names: Vec<&str> = filtered.list().iter().map(|t| t.name()).collect();
+        names.sort_unstable();
+        assert_eq!(names, vec!["read_file", "web_search"]);
+    }
+
+    #[test]
+    fn plan_reply_prompt_is_reply_based_not_file_based() {
+        // 守护语义：回复式提示词不得指引 write_file 落盘（那与只读注册表
+        // 矛盾）；落盘语义属于 TUI 的 plan_prompt。
+        let reply = plan_reply_prompt();
+        assert!(reply.starts_with(PLAN_REPLY_PROMPT_MARKER));
+        assert!(reply.contains("最终回复必须是一份可直接审阅和执行的 Markdown 计划"));
+        assert!(!reply.contains("write_file"));
+        let tui = plan_prompt();
+        assert!(tui.contains("write_file"));
+    }
+
+    #[test]
+    fn strip_plan_reply_prompt_restores_base_idempotently() {
+        let base = "你是 DTCode，企业级 AI 编码助手";
+        let stacked = format!("{base}\n\n{}", plan_reply_prompt());
+        assert_eq!(strip_plan_reply_prompt(&stacked), base);
+        // 未叠加时原样返回。
+        assert_eq!(strip_plan_reply_prompt(base), base);
+        // plan → build → plan 循环后仍能还原（叠加前先 strip 的幂等性）。
+        let re_stacked = format!(
+            "{}\n\n{}",
+            strip_plan_reply_prompt(&stacked),
+            plan_reply_prompt()
+        );
+        assert_eq!(re_stacked, stacked);
     }
 
     #[test]

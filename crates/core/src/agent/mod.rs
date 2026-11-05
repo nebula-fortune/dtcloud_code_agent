@@ -811,6 +811,13 @@ impl Agent {
         self.session.replace_system_message(prompt);
     }
 
+    /// 当前生效的系统提示词（`set_system_prompt` 的对称读取；serve 侧
+    /// plan→build 还原与幂等判断用，评审 C2②）。
+    #[must_use]
+    pub fn system_prompt(&self) -> &str {
+        &self.config.system_prompt
+    }
+
     /// Get a reference to the session.
     #[must_use]
     pub fn session(&self) -> &Session {

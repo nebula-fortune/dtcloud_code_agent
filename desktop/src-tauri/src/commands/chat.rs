@@ -77,11 +77,6 @@ pub async fn chat_send(
             );
         }
     }
-    // M4（RFC §D3 Desktop 行）：shared 模式下 chat 流经 IPC 走共享 daemon
-    //（本地不建 Agent）；in_process 维持现状。传输层骨架之外的命令不分支。
-    if super::daemon::is_shared_mode().await {
-        return super::daemon::daemon_chat_send(&app, &state, &message, mode.as_deref()).await;
-    }
     // 按字符(非字节)截断日志预览，避免中文消息在多字节字符中间切断 panic。
     let preview: String = message.chars().take(50).collect();
     eprintln!("[chat_send] 收到消息: {preview}");
@@ -249,6 +244,11 @@ pub async fn chat_send(
         return Ok(());
     }
     if trimmed == "/bg" || trimmed.starts_with("/bg ") {
+        // 评审 C4：shared 模式下 /bg 路由到 daemon BgManager（/daemon/bg 族，
+        // AttachClient 现成方法），不再占位；in_process 维持原提示。
+        if super::daemon::is_shared_mode().await {
+            return super::daemon::daemon_bg_command(&app, trimmed).await;
+        }
         let text = "后台任务功能暂未在桌面端实现，请使用终端版 (`/bg <prompt>`) 执行。".to_string();
         let _ = app.emit(
             "chat-event",
@@ -285,6 +285,15 @@ pub async fn chat_send(
         return Ok(());
     }
 
+    // M4（RFC §D3 Desktop 行）：shared 模式下 chat 流经 IPC 走共享 daemon
+    //（本地不建 Agent）；in_process 维持现状。评审 C4：本分支必须在斜杠
+    // 命令拦截之后——/mode /model /compact /distill 是双模式一致的本地
+    // 展示型命令，/bg 在 shared 下已路由 daemon；拦截若在分支之后，斜杠
+    // 文本会被原样发给 daemon 当普通消息，静默失效并污染对话历史。
+    if super::daemon::is_shared_mode().await {
+        return super::daemon::daemon_chat_send(&app, &state, &message, mode.as_deref()).await;
+    }
+
     ensure_initialized(&state).await?;
 
     // 取出组件（不持锁运行 agent）
@@ -301,13 +310,8 @@ pub async fn chat_send(
         .clone()
         .ok_or("registry 未初始化")?;
     let registry = if plan_mode {
-        let mut read_only = dtcloud_code_core::tool::Registry::new();
-        for tool in registry.list() {
-            if is_plan_read_only_tool(tool.name()) {
-                read_only.register(Arc::clone(tool));
-            }
-        }
-        Arc::new(read_only)
+        // 评审 C2②：白名单下沉 core::plan，与 serve plan preset 同一事实源。
+        Arc::new(dtcloud_code_core::plan::build_read_only_registry(&registry))
     } else {
         registry
     };
@@ -334,12 +338,10 @@ pub async fn chat_send(
         system_prompt.push_str(&ctx);
     }
     if plan_mode {
-        system_prompt.push_str(
-            "\n\n# Desktop Plan Mode\n\
-             当前轮次是严格只读规划。只能探查和分析，不能修改文件、执行命令、调用子代理或外部 MCP。\
-             最终回复必须是一份可直接审阅和执行的 Markdown 计划，包含目标、现状、实施步骤（写明文件路径）和验证方法。\
-             不要尝试落盘计划；Desktop 会把最终回复保存为可审阅的 Plan -> Build 交接产物。",
-        );
+        // 评审 C2②：提示词上移 core::plan（回复式变体），与 serve plan
+        // preset 共用同一文案。
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(dtcloud_code_core::plan::plan_reply_prompt());
     }
 
     // 读当前 provider 配置：把 context_window（接自动压缩链）和 thinking（接
@@ -458,29 +460,6 @@ pub async fn chat_send(
             Ok(())
         }
     }
-}
-
-fn is_plan_read_only_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "read_file"
-            | "ls"
-            | "glob"
-            | "grep"
-            | "read_image"
-            | "list_symbols"
-            | "read_symbol"
-            | "find_references"
-            | "trace_callers"
-            | "trace_callees"
-            | "trace_chain"
-            | "blast_radius"
-            | "file_deps"
-            | "repo_map"
-            | "lsp_query"
-            | "web_search"
-            | "web_fetch"
-    )
 }
 
 /// 取消当前 AI 对话：触发 chat_send 存入 AppState 的取消令牌，
@@ -615,6 +594,9 @@ mod tests {
 
     #[test]
     fn plan_registry_allowlist_rejects_every_write_surface() {
+        // 白名单已上移 core::plan（与 serve plan preset 共享单一事实源）。
+        // 注册表过滤行为由 core 侧 build_read_only_registry 测试覆盖（含
+        // Fake Tool）；此处钉住桌面路径消费的名单契约本身。
         for name in [
             "write_file",
             "edit_file",
@@ -627,11 +609,13 @@ mod tests {
             "mcp_custom_tool",
         ] {
             assert!(
-                !is_plan_read_only_tool(name),
+                !dtcloud_code_core::plan::plan_read_only_tool(name),
                 "{name} must be hidden in plan mode"
             );
         }
-        assert!(is_plan_read_only_tool("read_file"));
-        assert!(is_plan_read_only_tool("find_references"));
+        assert!(dtcloud_code_core::plan::plan_read_only_tool("read_file"));
+        assert!(dtcloud_code_core::plan::plan_read_only_tool(
+            "find_references"
+        ));
     }
 }

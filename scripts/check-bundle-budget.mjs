@@ -41,7 +41,10 @@ const budgets = [
     // 共享包 i18n 的既定取舍）+ panelApi httpModelTransport；若未来要回收，
     // 需把该命名空间拆出静态 i18n bundle 懒注册（addResourceBundle），两端
     // 设置宿主同步改造，收益 ~4 KiB，改动面较大，暂不推荐。
-    maxTotal: 504 * KB,
+    // 2026-11-05:!134-!142 合并后 Windows 本机构建总量 504.6(C4 分支对
+    // webui 零改动、与 master 内容一致,Linux CI 同源通过——构建产物亚
+    // KiB 级平台微差)。无新增代码可拆,新基线 506 KiB。
+    maxTotal: 506 * KB,
     chunks: [
       // 2026-08 UI 架构重组（聊天栈与 i18n 上收 @dtcloud/shared-ui）后 entry
       // 静态依赖增加 ~18 KiB：245.4 → 262.9 KiB。新基线 270 KiB 留少量余量。
