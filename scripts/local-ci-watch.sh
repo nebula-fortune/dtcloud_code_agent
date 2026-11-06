@@ -19,6 +19,11 @@ WORKTREE="$STATUS_DIR/worktree"
 STATUS_JSON="$STATUS_DIR/status.json"
 LOG="$STATUS_DIR/ci-watch.log"
 INTERVAL="${DT_CI_INTERVAL:-60}"
+# 每日 full 档（quality:full ≈25min，含 e2e/deny/coverage）——quick 档无
+# e2e，满载 flaky 只有 full 能暴露（!153 的教训）。每天首次过阈值时把
+# 当轮门禁升级为 full。
+FULL_AT="${DT_CI_FULL_AT:-03:00}"
+LAST_FULL_FILE="$STATUS_DIR/last_full_date"
 
 mkdir -p "$STATUS_DIR"
 cd "$REPO"
@@ -62,6 +67,14 @@ while true; do
     if [ "$head_now" != "$last_head" ] && [ -n "$head_now" ]; then
         log "检测到新提交 ${head_now:0:12}，开始 quality:quick"
         ts_start=$(date +%s)
+        # 每日 full：新提交到达且过了 FULL_AT 时刻、今天还没跑过 → 升级 full。
+        gate="quick"
+        today="$(date +%F)"
+        if [ "$(date +%H:%M)" \> "$FULL_AT" ] && [ "$(cat "$LAST_FULL_FILE" 2>/dev/null || echo)" != "$today" ]; then
+            gate="full"
+            echo "$today" > "$LAST_FULL_FILE"
+            log "每日 full 档触发（上次: $(cat "$LAST_FULL_FILE" 2>/dev/null || echo '从未')）"
+        fi
 
         # worktree 更新到新提交（detached reset 安全，无本地改动可丢）。
         git -C "$WORKTREE" fetch origin master --quiet
@@ -73,7 +86,7 @@ while true; do
             (cd "$WORKTREE" && npm ci --no-audit --no-fund >>"$LOG" 2>&1)
         fi
 
-        if (cd "$WORKTREE" && npm run quality:quick >>"$LOG" 2>&1); then
+        if (cd "$WORKTREE" && npm run "quality:$gate" >>"$LOG" 2>&1); then
             verdict="pass"
         else
             verdict="fail"
@@ -83,8 +96,8 @@ while true; do
 
         printf '{"commit":"%s","verdict":"%s","duration_secs":%d,"finished_at":"%s"}\n' \
             "$head_now" "$verdict" "$dur" "$(date '+%F %T')" > "$STATUS_JSON"
-        printf '{"commit":"%s","verdict":"%s","duration_secs":%d}\n' \
-            "$head_now" "$verdict" "$dur" >> "$LOG"
+        printf '{"commit":"%s","gate":"%s","verdict":"%s","duration_secs":%d}\n' \
+            "$head_now" "$gate" "$verdict" "$dur" >> "$LOG"
         log "完成: $verdict（${dur}s）"
 
         last_head="$head_now"
