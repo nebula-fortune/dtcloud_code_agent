@@ -56,6 +56,7 @@ pub mod os_sandbox_msys;
 pub mod os_sandbox_win;
 pub mod plan;
 pub mod plugin_install;
+pub mod plugin_market;
 pub mod project_instructions;
 pub mod provider;
 pub mod provider_error_classify;

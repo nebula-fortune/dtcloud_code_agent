@@ -220,6 +220,15 @@ trash_rm         = true         # rewrite plain `rm` invocations into a move to 
 # env = { CUSTOM_VAR = "x" }
 # inherit_parent_env = false    # 默认 false；仅极少数依赖大量父环境的插件置 true
 #
+# ── 插件市场（可选）──
+# 索引源 URL：返回 {"version":1,"plugins":[{"name","description","url",
+# "tags"?,"official"?}]} JSON 的任意 HTTP 源。配置后 `dtcode plugin market`
+# 可浏览目录、`dtcode plugin install <名字>` 按名安装（解析到 url 后仍走
+# 既有 git clone 管道）。缓存 1 小时（cache_ttl_secs 可调）；
+# `dtcode plugin market --refresh` 强制刷新。未配置时 install 仅接受 git URL。
+# [plugin_market]
+# index_url = "https://plugins.example.com/dtcode-index.json"
+
 # [[plugins]]
 # 同上（兼容 opencode 风格 plugin 段），同样默认 inherit_parent_env = false
 

@@ -763,7 +763,7 @@ async fn main() -> anyhow::Result<()> {
             .await?
         }
         Some(Commands::Daemon { command }) => commands::daemon::run(command).await?,
-        Some(Commands::Plugin { action }) => commands::plugin::run(action)?,
+        Some(Commands::Plugin { action }) => commands::plugin::run(action).await?,
         Some(Commands::Mcp { action }) => commands::mcp_cmd::run(action).await?,
         Some(Commands::Trust { action }) => commands::trust_cmd::run(action)?,
         Some(Commands::Feishu {

@@ -580,6 +580,10 @@ fn merge_into(base: &mut Config, overlay: Config) {
     if !overlay.plugins.is_empty() {
         base.plugins = overlay.plugins;
     }
+    // 插件市场索引源：偏离默认才整体覆盖（与 [mcp] 段同一惯例）。
+    if overlay.plugin_market != crate::types::PluginMarketConfig::default() {
+        base.plugin_market = overlay.plugin_market;
+    }
     if !overlay.mcp_servers.is_empty() {
         base.mcp_servers = overlay.mcp_servers;
     }
