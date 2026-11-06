@@ -82,6 +82,8 @@ pub struct RunConfig<'a> {
     pub continue_session: bool,
     /// 最终回复正文写入该文件（`-o`，codex exec 惯例）。仅 headless 格式。
     pub output_file: Option<&'a str>,
+    /// workspace-write 沙箱下额外可写目录（`--add-dir`，可重复）。
+    pub add_dirs: &'a [String],
 }
 
 /// Headless 输出格式（对齐 `claude -p --output-format json` / `codex exec --json`
@@ -169,6 +171,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         resume_session,
         continue_session,
         output_file,
+        add_dirs,
     } = cfg;
     // --continue / --session 互斥（都是"续既有会话"的入口，混用是笔误）。
     if continue_session && resume_session.is_some() {
@@ -177,6 +180,13 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
     // -o 依赖 headless 采集的正文；text 模式无采集，组合必是误解。
     if output_file.is_some() && output_format == OutputFormat::Text {
         anyhow::bail!("--output-file 需要搭配 --output-format json 或 stream-json");
+    }
+    // --add-dir 语义是"额外物理绝对目录"（dsh 同约束）——相对路径静默按
+    // cwd 解析会造成隐蔽数据面，尽早 fail。
+    for p in add_dirs {
+        if !std::path::PathBuf::from(p).is_absolute() {
+            anyhow::bail!("--add-dir 需要绝对路径，收到 '{p}'");
+        }
     }
     // Load config; if no API key is configured and we're on a TTY, guide the
     // user through entering one instead of bailing. Non-interactive calls
@@ -277,6 +287,22 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             yolo,
             approval_policy,
             sandbox_mode,
+            // --add-dir：workspace-write 下追加可写目录（对标 dsh headless
+            // --add-dir）。webui 的 /add-dir 斜杠命令走同一 extras 管道。
+            // 相对路径拒绝——该参数语义是"额外物理绝对目录"（dsh 同约束），
+            // 静默按 cwd 解析会造成隐蔽数据面。
+            sandbox_override: (!add_dirs.is_empty()).then(|| {
+                // 绝对路径已在 run 入口校验；build_sandbox_with_extras 返回的
+                // Option 层是模式判定（extras 路径化后必为 Some）。
+                let dirs = add_dirs
+                    .iter()
+                    .map(std::path::PathBuf::from)
+                    .collect::<Vec<_>>();
+                // extras 版 None（理论不可达，Option 层是模式判定）时回退
+                // config 基线沙箱——ratchet 禁止生产路径新增 expect。
+                builders::build_sandbox_with_extras(&config, sandbox_mode, &dirs)
+                    .or_else(|| builders::build_sandbox(&config, sandbox_mode))
+            }),
             subagent_capability: true,
             webhooks: true,
             quota_log: Some(std::sync::Arc::clone(&quota_log)),

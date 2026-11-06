@@ -146,6 +146,11 @@ struct Cli {
     #[arg(short = 'o', long = "output-file", global = true)]
     output_file: Option<String>,
 
+    /// workspace-write 沙箱下额外允许写入的绝对目录（可重复；对标 dsh
+    /// headless --add-dir）。--yolo（danger-full-access）下无意义。
+    #[arg(long = "add-dir", global = true)]
+    add_dir: Vec<String>,
+
     /// Run inside an isolated git worktree branched from HEAD. Writes land on
     /// a throwaway branch (`dtcloud/<id>`); the user's working tree and
     /// current branch are untouched. Requires an existing git repo.
@@ -434,6 +439,24 @@ enum Commands {
     },
 }
 
+/// `-` 占位符：从 stdin 读入任务文本（`echo "task" | dtcode run -`，
+/// 对标 dsh headless 的 `-`）。空 stdin 报错防止"空任务的绿色构建"。
+fn resolve_prompt_arg(p: &str) -> anyhow::Result<String> {
+    if p != "-" {
+        return Ok(p.to_string());
+    }
+    use std::io::Read;
+    let mut buf = String::new();
+    std::io::stdin()
+        .read_to_string(&mut buf)
+        .map_err(|e| anyhow::anyhow!("stdin 读取失败: {e}"))?;
+    let trimmed = buf.trim_end().to_string();
+    if trimmed.is_empty() {
+        anyhow::bail!("stdin 为空（`-` 占位符要求从管道读入任务文本）");
+    }
+    Ok(trimmed)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Handle the `completions` + `doctor` subcommands before tracing init
@@ -598,6 +621,7 @@ async fn main() -> anyhow::Result<()> {
     match cli.command {
         None => {
             if let Some(prompt) = cli.prompt {
+                let prompt = resolve_prompt_arg(&prompt)?;
                 commands::run(commands::RunConfig {
                     prompt: &prompt,
                     model_override: cli.model.as_deref(),
@@ -612,6 +636,7 @@ async fn main() -> anyhow::Result<()> {
                     resume_session: cli.session.as_deref(),
                     continue_session: cli.continue_session,
                     output_file: cli.output_file.as_deref(),
+                    add_dirs: &cli.add_dir,
                 })
                 .await?;
             } else {
@@ -670,6 +695,7 @@ async fn main() -> anyhow::Result<()> {
             });
             match prompt {
                 Some(p) => {
+                    let p = resolve_prompt_arg(&p)?;
                     commands::run(commands::RunConfig {
                         prompt: &p,
                         model_override: model.as_deref().or(cli.model.as_deref()),
@@ -684,6 +710,7 @@ async fn main() -> anyhow::Result<()> {
                         resume_session: cli.session.as_deref(),
                         continue_session: cli.continue_session,
                         output_file: cli.output_file.as_deref(),
+                        add_dirs: &cli.add_dir,
                     })
                     .await?
                 }

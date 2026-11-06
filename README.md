@@ -132,6 +132,10 @@ dtcode run --session "$SID" "continue"
 # -o writes the final reply to a file
 dtcode run --continue --output-format json "what was the conclusion?"
 dtcode run --output-format json -o /tmp/review-result.md "draft release notes"
+# read the task from stdin (`-` placeholder); --add-dir grants an extra
+# writable dir under the workspace-write sandbox
+git log -5 --oneline | dtcode run - --output-format json "summarize these commits"
+dtcode run --add-dir /var/www/app --yolo "write the deploy script to /var/www/app/deploy.sh"
 ```
 
 CI notes (aligned with open-source headless conventions):
@@ -143,6 +147,10 @@ CI notes (aligned with open-source headless conventions):
   "green build that did nothing".
 - **Pure stdout**: in json/stream-json modes tracing is routed to stderr, so
   stdout is directly `jq`-consumable.
+- **--add-dir semantics**: extends only the workspace-write writable set,
+  absolute paths required; under the default approval (untrusted) non-workspace
+  writes are still denied by the gate (Ask fails closed) — pair with
+  `--ask-for-approval on-request` (Auto Edit: edits auto-apply).
 
 ## Updating DTCloud
 
