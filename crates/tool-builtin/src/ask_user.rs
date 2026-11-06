@@ -15,6 +15,8 @@
 //!故用 `tokio::task::spawn_blocking` 包 std `io::stdin()` 阻斥调用,不 stall
 //!runtime。
 
+use std::io::IsTerminal;
+
 use async_trait::async_trait;
 use dtcloud_code_core::error::{CoreError, Result};
 use dtcloud_code_core::tool::Tool;
@@ -161,6 +163,19 @@ impl Tool for AskUser {
             return Err(CoreError::ToolError(
                 "ask_user: 'question' must not be empty".to_string(),
             ));
+        }
+
+        // 非交互 stdin（CI 管道/</dev/null）下不阻塞读输入——立即返回
+        // Unanswered（与空行语义一致），与权限门"Ask fails closed"同原则。
+        // 否则 stdin 保持打开但无输入的 CI runner 会把整轮 run 挂死
+        // （Copilot CLI 为此提供 --no-ask-user；本仓按 TTY 检测自动降级）。
+        // 交互 TTY（REPL / 用户终端里的 run）行为不变：阻塞等待真实输入。
+        if !std::io::stdin().is_terminal() {
+            eprintln!(
+                "\x1b[2m[ask_user] 非交互 stdin：跳过提问（按 Unanswered 处理）：{}\x1b[0m\n",
+                args.question
+            );
+            return Ok("Unanswered".to_string());
         }
 
         // Render question + options to stderr (对标 OpenCode `events.publish`).

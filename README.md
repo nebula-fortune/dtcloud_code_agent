@@ -147,7 +147,11 @@ CI notes (aligned with open-source headless conventions):
   "green build that did nothing".
 - **Pure stdout**: in json/stream-json modes tracing is routed to stderr, so
   stdout is directly `jq`-consumable.
-- **--add-dir semantics**: extends only the workspace-write writable set,
+- **--add-dir semantics**
+- **ask_user non-interactive fallback**: in headless runs (stdin not a
+  TTY) the `ask_user` tool never blocks on input — it resolves to
+  `Unanswered` immediately (with a stderr note), so CI pipelines can't hang
+  on a model question; interactive TTY behavior is unchanged.: extends only the workspace-write writable set,
   absolute paths required; under the default approval (untrusted) non-workspace
   writes are still denied by the gate (Ask fails closed) — pair with
   `--ask-for-approval on-request` (Auto Edit: edits auto-apply).

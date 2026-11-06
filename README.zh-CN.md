@@ -116,7 +116,10 @@ CI 要点（对齐开源阵营 headless 惯例）：
   `git diff --quiet` 检查，防止"无操作的绿色构建"。
 - **stdout 纯净**：json/stream-json 模式下 tracing 日志自动改道 stderr，
   stdout 可直接 `jq` 消费。
-- **--add-dir 语义**：仅扩展 workspace-write 沙箱的可写集，须绝对路径；
+- **--add-dir 语义**
+- **ask_user 非交互降级**：headless 运行（stdin 非 TTY）时 `ask_user`
+  工具不阻塞等待输入，立即按 `Unanswered` 处理并在 stderr 留痕——CI
+  管道不会因模型提问而挂死；交互 TTY 行为不变。：仅扩展 workspace-write 沙箱的可写集，须绝对路径；
   默认 approval（untrusted）下非工作区写仍会被 gate 拦（Ask fails closed），
   建议搭配 `--ask-for-approval on-request`（Auto Edit：编辑自动放行）。
 
