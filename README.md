@@ -148,6 +148,10 @@ CI notes (aligned with open-source headless conventions):
 - **Pure stdout**: in json/stream-json modes tracing is routed to stderr, so
   stdout is directly `jq`-consumable.
 - **--add-dir semantics**
+- **No-runner local fallback**: `scripts/install-local-ci.sh` installs a
+  systemd-user watcher that runs quality:quick automatically on new master
+  commits (state in ~/.dtcloud-code/ci-watch/, isolated git worktree — your
+  dev checkout is untouched). Stop with `systemctl --user disable --now dtcode-ci`.
 - **ask_user non-interactive fallback**: in headless runs (stdin not a
   TTY) the `ask_user` tool never blocks on input — it resolves to
   `Unanswered` immediately (with a stderr note), so CI pipelines can't hang
