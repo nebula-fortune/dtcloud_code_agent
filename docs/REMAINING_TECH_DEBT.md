@@ -363,7 +363,8 @@ ShellLayout 支持右栏。
 - Menu 原语补 WAI-ARIA typeahead（重复同字符循环、不同字符延伸前缀）。
 - 两端 TitleBar/ActivityBar/BottomPanelBar/命令面板的硬编码 Ctrl 文案
   全部换 formatShortcut 同源（mac ⌘）。
-- quality-gate.sh/.ps1 quick 档补 build + check:bundle（堵 !90 式回归）。
+- ~~quality-gate.sh/.ps1 quick 档补 build + check:bundle~~ — ✅ 已落地
+  （2026-11-07 核实：sh 41-49 行 / ps1 45-49 行均含 build + check:bundle）。
 - ~~Tooltip 无视口翻转~~（✅ 首次续已修，含 3 个测试）。
 
 **2026-09-14 续（UI/交互审计批次6，PR fix/ui-audit-batch6）**：
@@ -420,3 +421,44 @@ webui cmd.help 文案进 canonical i18n 后 280.1/276。根因是
   已按惯例 ignore + 理由留账（2026-10-23）。上游（self_update / tauri）
   适配 zip ≥9 后：两侧各执行 `cargo update -p zip`、复跑
   `cargo deny check`，并删除两侧 ignore 条目与本条。
+
+## 10. 2026-11-04~07 headless 与生态批次（!136–!155）
+
+Linux 构建自愈 + headless 全套 + 插件市场 + 网关档位探测 + CI 守门基建，
+详见 CHANGELOG「Headless 与生态批次」。本轮**新增**的已知债与教训：
+
+### 已解决（留档）
+- Linux 构建三连（bind_on 漏 await / 死常量 / `Z:\` 夹具）+ Cargo.lock 补条目
+  ——Unix 分支从未编译过，`rust-toolchain.toml` 升 1.90。
+- `run` 持久化缺陷：一次性进程退出赶不上 batcher tick flush，headless 会话
+  落库为空——`run` 收尾必须 `batcher::flush_barrier()`。**教训：新增长驻
+  批处理消费的命令，必须检查退出丢数据。**
+- config loader 逐段合并函数对新段默认丢弃——`[plugin_market]` 实爆。
+  **教训：新增 config 段必须同步补合并规则**（"偏离默认才覆盖"惯例）。
+- `ask_user` 非 TTY stdin 无限阻塞 → 立即 `Unanswered` 降级（!150）。
+- e2e 满载 flaky 根治：Playwright 全局 expect 5s→10s（!153，此前三次
+  逐用例打补丁，本轮起超时类问题优先考虑全局参数）。
+
+### 新增已知债（低优先级，按杠杆排序）
+1. **协调器会话模型**：`--session/--continue` 与 `--planner/--goal` 组合
+   显式报错——需为 Coordinator 定义会话语义（planner/executor 各自建
+   session，restore 到谁未定义）后放开。
+2. **webui bundle 预算顶格**（总量 506/506 KiB）：回收路径是 canonical
+   i18n 懒注册（`addResourceBundle`，settings.model 命名空间 ~4 KiB），
+   两端设置宿主需同步改造，暂不做；下次 entry 再涨时优先做。
+3. **本机 CI watcher 只跑 quick 档**（e2e/full 仍手动）：可加"每日一次
+   full"调度；AtomGit Runner 绑定后由平台流水线接管、watcher 退役。
+4. **网关模型清单人工同步**：`free_gateway` 兜底清单与
+   `gateway_probe::PROBE_CANDIDATES` 需在网关档位调整时人工更新
+   （后续可接启动拉取 `/v1/models` + 实测自愈——注意目录快照不可信，
+   必须逐模型实测）。
+5. **AtomGit Runner 未绑定**：quality-quick workflow 注册 active 但平台
+   无 runner 调度（控制台入口对个人仓库未开放）；本机 watcher 顶位。
+
+### 教训汇总（跨轮通用）
+- Windows 端开发的批次合入必须过 Linux 门禁（!105/!107/2700093 三次
+  实爆推动 CI 基建）。
+- `StreamEvent` 加变体需同步三处穷举 match：serve.rs、desktop chat.rs
+  （编译强制）、TUI helpers（有通配）；webui switch 未知类型静默忽略。
+- 直推 master 的流程违规已在会话中发生四次——协作纪律依赖 CI 拦截
+  而非人的记忆。
