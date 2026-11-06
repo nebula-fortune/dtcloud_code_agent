@@ -2,6 +2,10 @@ import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./e2e",
+  // 全局 expect 超时 5s→10s：quality:full 的 e2e 在满载机器上跑，编辑器
+  // lazy chunk/首次首帧偶发超 5s（本轮实爆 desktop:9 与 webui:18 两例，
+  // 隔离跑均 11s 通过）。放宽只延长失败判定上限，不改变通过语义。
+  expect: { timeout: 10_000 },
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
