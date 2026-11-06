@@ -23,6 +23,16 @@ INTERVAL="${DT_CI_INTERVAL:-60}"
 mkdir -p "$STATUS_DIR"
 cd "$REPO"
 
+# rustup 环境：systemd user 服务的 PATH 只有系统 cargo（本机曾是 1.81），
+# 解析 edition2024 依赖 manifest 直接失败——watcher 连败两次的根因。
+# 主开发环境的 toolchain 由 rust-toolchain.toml 管理（当前 1.90），
+# watcher 必须同一解析路径。rustup 缺失时保留系统 cargo 并记日志。
+if [ -f "$HOME/.cargo/env" ]; then
+    # shellcheck disable=SC1091
+    . "$HOME/.cargo/env"
+fi
+log "cargo: $(cargo --version 2>/dev/null || echo '未找到')"
+
 log() { echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
 
 exec 9>"$STATUS_DIR/watch.lock"
