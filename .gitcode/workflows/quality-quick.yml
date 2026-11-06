@@ -20,11 +20,16 @@ jobs:
       - name: Checkout source code
         uses: checkout
 
+      # 自托管 runner 友好化：Node 装到 $HOME/node22（npmmirror 免安装包，
+      # 幂等——持久化机器二次运行跳过下载），全程无 sudo/apt 依赖。
       - name: Install Node 22 (engines 22)
         run: |
-          curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-          apt-get install -y nodejs
-          node -v && npm -v
+          if [ ! -x "$HOME/node22/bin/node" ]; then
+            curl -fsSL -o /tmp/node.tar.xz "https://npmmirror.com/mirrors/node/v22.14.0/node-v22.14.0-linux-x64.tar.xz"
+            mkdir -p "$HOME/node22"
+            tar -xJ -f /tmp/node.tar.xz -C "$HOME/node22" --strip-components=1
+          fi
+          "$HOME/node22/bin/node" -v && "$HOME/node22/bin/npm" -v
 
       - name: Configure cargo rsproxy mirror
         run: |
@@ -48,9 +53,12 @@ jobs:
           rustc --version
 
       - name: Install frontend dependencies
-        run: npm ci --no-audit --no-fund
+        run: |
+          export PATH="$HOME/node22/bin:$PATH"
+          npm ci --no-audit --no-fund
 
       - name: Run quality-quick gate
         run: |
           source "$HOME/.cargo/env"
+          export PATH="$HOME/node22/bin:$PATH"
           bash scripts/quality-gate.sh quick
