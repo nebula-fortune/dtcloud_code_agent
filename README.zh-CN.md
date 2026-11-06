@@ -106,6 +106,9 @@ SID=$(dtcode run --output-format json "启动评审" | jq -r '.session_id')
 dtcode run --session "$SID" "继续上一步"
 dtcode run --continue --output-format json "上一步的结论是什么？"
 dtcode run --output-format json -o /tmp/review-result.md "起草发布说明"
+# stdin 传入任务（`-` 占位符）；--add-dir 给 workspace-write 沙箱追加可写目录
+git log -5 --oneline | dtcode run - --output-format json "总结这些提交"
+dtcode run --add-dir /var/www/app --yolo "部署脚本写入 /var/www/app/deploy.sh"
 
 CI 要点（对齐开源阵营 headless 惯例）：
 - **退出码**：成功 0；agent 错误非 0；`--max-steps` 耗尽为 **53**（结果对象 `subtype="max_turns"`）；Ctrl-C 取消为 0 但 `subtype="cancelled"`。
@@ -113,6 +116,9 @@ CI 要点（对齐开源阵营 headless 惯例）：
   `git diff --quiet` 检查，防止"无操作的绿色构建"。
 - **stdout 纯净**：json/stream-json 模式下 tracing 日志自动改道 stderr，
   stdout 可直接 `jq` 消费。
+- **--add-dir 语义**：仅扩展 workspace-write 沙箱的可写集，须绝对路径；
+  默认 approval（untrusted）下非工作区写仍会被 gate 拦（Ask fails closed），
+  建议搭配 `--ask-for-approval on-request`（Auto Edit：编辑自动放行）。
 
 ## 更新 DTCloud
 
