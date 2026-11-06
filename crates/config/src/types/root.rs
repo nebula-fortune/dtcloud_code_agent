@@ -78,6 +78,10 @@ pub struct Config {
     #[serde(default)]
     pub plugins: Vec<PluginEntry>,
 
+    /// 插件市场索引源（`[plugin_market]` 段，见 [`PluginMarketConfig`]）。
+    #[serde(default)]
+    pub plugin_market: PluginMarketConfig,
+
     /// Skills 兼容性配置 — 是否扫描 OpenCode/Claude Code 的 skills 目录。
     #[serde(default)]
     pub skill_compat: SkillCompatConfig,

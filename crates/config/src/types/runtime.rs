@@ -301,6 +301,19 @@ pub struct GoalConfig {
     pub judge_model: String,
 }
 
+/// 插件市场配置（对标 Harness `ctx.pluginMarket` 的"用户可配置索引源"形态）。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PluginMarketConfig {
+    /// 索引源 URL：返回插件目录 JSON（`{version, plugins:[{name,description,
+    /// url,tags?,official?}]}`）。空 = 市场功能关闭（`plugin install` 仍接受
+    /// git URL）。索引只负责发现，安装仍走既有 git clone 管道。
+    #[serde(default)]
+    pub index_url: String,
+    /// 索引缓存 TTL（秒，默认 3600）：TTL 内 list/install 零网络。
+    #[serde(default)]
+    pub cache_ttl_secs: Option<u64>,
+}
+
 /// Auto-distill settings (对标 MiMo `auto-dream.ts` 的 `shouldAutoDistill`).
 ///
 /// "Auto" here is **not** a cron scheduler — MiMo itself notes "mimocode has
