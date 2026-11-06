@@ -117,6 +117,10 @@ CI 要点（对齐开源阵营 headless 惯例）：
 - **stdout 纯净**：json/stream-json 模式下 tracing 日志自动改道 stderr，
   stdout 可直接 `jq` 消费。
 - **--add-dir 语义**
+- **无 Runner 的本机替代**：`scripts/install-local-ci.sh` 将轮询 watcher
+  装为 systemd user 常驻服务（master 新提交自动跑 quality:quick，状态落
+  `~/.dtcloud-code/ci-watch/`，独立 worktree 隔离不影响开发工作区）。
+  停止：`systemctl --user disable --now dtcode-ci`。
 - **ask_user 非交互降级**：headless 运行（stdin 非 TTY）时 `ask_user`
   工具不阻塞等待输入，立即按 `Unanswered` 处理并在 stderr 留痕——CI
   管道不会因模型提问而挂死；交互 TTY 行为不变。：仅扩展 workspace-write 沙箱的可写集，须绝对路径；
