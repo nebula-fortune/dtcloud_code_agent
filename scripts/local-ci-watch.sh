@@ -31,9 +31,9 @@ if [ -f "$HOME/.cargo/env" ]; then
     # shellcheck disable=SC1091
     . "$HOME/.cargo/env"
 fi
-log "cargo: $(cargo --version 2>/dev/null || echo '未找到')"
 
 log() { echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
+log "cargo: $(cargo --version 2>/dev/null || echo '未找到')"
 
 exec 9>"$STATUS_DIR/watch.lock"
 flock -n 9 || { echo "已有实例在运行" >&2; exit 0; }
