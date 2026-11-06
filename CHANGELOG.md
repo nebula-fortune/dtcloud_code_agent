@@ -4,6 +4,59 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Headless & ecosystem batch: structured output, plugin market, gateway probing
+
+- **Headless structured output** (benchmarked against the five-CLI headless
+  survey — Claude Code / Codex / Gemini / Copilot / OpenCode): `dtcode run
+  --output-format json` (single result object on stdout: result/session_id/
+  is_error/usage/rounds/tool_calls/duration_ms; tracing auto-routed to
+  stderr so stdout stays `jq`-pure) and `--output-format stream-json` (JSONL
+  live events reusing `StreamEvent` serde shapes, `system/init` first line).
+  Exit-code contract: 0 success / non-zero agent error / **53** on
+  `--max-steps` exhaustion (`subtype=max_turns`) / 0 on cancel with
+  `subtype=cancelled`. `-o <file>` writes the final reply (half-written
+  output preserved on failure). `-` prompt placeholder reads the task from
+  stdin. Coordinator paths (`--planner`/`--goal`) supported via new
+  `StreamEvent::Phase` segmentation (result text = execute-phase deltas
+  only). Session chaining: `--session <id>` (restores history incl.
+  tool_calls) and `--continue` (latest session for the project), sharing
+  sessions.db with `chat --resume`.
+- **run persistence fix**: one-shot `run` never flushed the session
+  batcher (tick flush loses the race against process exit) — headless
+  sessions were recorded empty and `--session`/`--continue` resumed
+  nothing. `run` now calls `batcher::flush_barrier()` before saving the
+  last-session pointer.
+- **`--add-dir`** (repeatable, absolute paths only): extends the
+  workspace-write writable set, sharing the `/add-dir` extras pipeline;
+  under default untrusted approval non-workspace writes still fail closed.
+- **ask_user non-interactive fallback**: with non-TTY stdin (CI) the tool
+  resolves to `Unanswered` immediately instead of blocking forever on the
+  open-but-silent runner stdin (the Copilot `--no-ask-user` trap);
+  interactive TTY behavior unchanged.
+- **Plugin market** (mechanism ported from DeepSeek Harness
+  `ctx.pluginMarket`): configurable `[plugin_market].index_url` returns a
+  `{version, plugins:[…]}` catalog; `dtcode plugin market [--refresh]`
+  browses it (installed/official markers, 1h TTL cache keyed by source),
+  `dtcode plugin install <name>` resolves names case-insensitively and
+  still installs via the existing git-clone pipeline (index = discovery
+  only, no supply-chain surface added). Config-loader merge gained the
+  `plugin_market` section rule — new config sections must also update the
+  merge function or user settings are silently dropped.
+- **Gateway tier probing** (DT-AI-Free): the gateway now routes by device
+  tier (explorer→singularity); the static fallback list only served the
+  lowest tier. `core::gateway_probe` concurrently verifies known models
+  with `max_tokens=1` requests (200 verified / 403,503 denied), caches
+  results for 24h per base URL, and rebuilds the `models` list (default
+  model always first, denied entries dropped, verified appended). Wired
+  into serve/daemon assembly and the desktop model panel (three surfaces
+  consistent); one-shot CLI skips probing to avoid cold-start latency.
+- **CI guardrails**: AtomGit Actions workflow (`.gitcode/workflows/
+  quality-quick.yml`, validate-API-checked) runs quality:quick on
+  master push/MR; a local fallback watcher (`scripts/install-local-ci.sh`)
+  runs quality:quick on new master commits in an isolated git worktree via
+  systemd-user service while platform runners are unavailable. Playwright
+  `expect` timeout raised 5s→10s (loaded-machine e2e flakiness root fix).
+
 ### Benchmark Batch 6: resilience, truncation nudge, MCP OAuth & workspace trust (6.1–6.5)
 
 - **MCP OAuth** (6.1): core `mcp_oauth` client (issuer discovery via RFC 9728

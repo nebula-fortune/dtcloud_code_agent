@@ -439,24 +439,6 @@ enum Commands {
     },
 }
 
-/// `-` 占位符：从 stdin 读入任务文本（`echo "task" | dtcode run -`，
-/// 对标 dsh headless 的 `-`）。空 stdin 报错防止"空任务的绿色构建"。
-fn resolve_prompt_arg(p: &str) -> anyhow::Result<String> {
-    if p != "-" {
-        return Ok(p.to_string());
-    }
-    use std::io::Read;
-    let mut buf = String::new();
-    std::io::stdin()
-        .read_to_string(&mut buf)
-        .map_err(|e| anyhow::anyhow!("stdin 读取失败: {e}"))?;
-    let trimmed = buf.trim_end().to_string();
-    if trimmed.is_empty() {
-        anyhow::bail!("stdin 为空（`-` 占位符要求从管道读入任务文本）");
-    }
-    Ok(trimmed)
-}
-
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Handle the `completions` + `doctor` subcommands before tracing init
@@ -621,7 +603,7 @@ async fn main() -> anyhow::Result<()> {
     match cli.command {
         None => {
             if let Some(prompt) = cli.prompt {
-                let prompt = resolve_prompt_arg(&prompt)?;
+                let prompt = commands::resolve_prompt_arg(&prompt)?;
                 commands::run(commands::RunConfig {
                     prompt: &prompt,
                     model_override: cli.model.as_deref(),
@@ -695,7 +677,7 @@ async fn main() -> anyhow::Result<()> {
             });
             match prompt {
                 Some(p) => {
-                    let p = resolve_prompt_arg(&p)?;
+                    let p = commands::resolve_prompt_arg(&p)?;
                     commands::run(commands::RunConfig {
                         prompt: &p,
                         model_override: model.as_deref().or(cli.model.as_deref()),

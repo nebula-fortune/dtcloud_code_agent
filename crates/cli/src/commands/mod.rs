@@ -86,6 +86,25 @@ pub struct RunConfig<'a> {
     pub add_dirs: &'a [String],
 }
 
+/// prompt 位置参数的 `-` 占位符：从 stdin 读入任务文本
+/// （`echo "task" | dtcode run -`，对标 dsh headless 的 `-`）。
+/// 空 stdin 报错防止"空任务的绿色构建"。
+pub fn resolve_prompt_arg(p: &str) -> anyhow::Result<String> {
+    if p != "-" {
+        return Ok(p.to_string());
+    }
+    use std::io::Read;
+    let mut buf = String::new();
+    std::io::stdin()
+        .read_to_string(&mut buf)
+        .map_err(|e| anyhow::anyhow!("stdin 读取失败: {e}"))?;
+    let trimmed = buf.trim_end().to_string();
+    if trimmed.is_empty() {
+        anyhow::bail!("stdin 为空（`-` 占位符要求从管道读入任务文本）");
+    }
+    Ok(trimmed)
+}
+
 /// Headless 输出格式（对齐 `claude -p --output-format json` / `codex exec --json`
 /// 生态惯例；见 README「Headless / CI 集成」）。
 #[derive(clap::ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -638,6 +657,15 @@ async fn fold_headless_events(
 
 /// 输出最终结果对象（`Json` 模式的唯一 stdout 产物；`StreamJson` 的收尾行）。
 fn print_headless_result(outcome: &HeadlessOutcome, session_id: &str, started: std::time::Instant) {
+    println!("{}", headless_result_object(outcome, session_id, started));
+}
+
+/// 组装 result 对象（与 print 分离以便单测——stdout 产物即此 JSON）。
+fn headless_result_object(
+    outcome: &HeadlessOutcome,
+    session_id: &str,
+    started: std::time::Instant,
+) -> serde_json::Value {
     let (input, output, cached, rounds, tool_calls) = outcome
         .summary
         .as_ref()
@@ -651,7 +679,7 @@ fn print_headless_result(outcome: &HeadlessOutcome, session_id: &str, started: s
             )
         })
         .unwrap_or((0, 0, 0, 0, 0));
-    let obj = serde_json::json!({
+    serde_json::json!({
         "type": "result",
         "subtype": outcome
             .subtype
@@ -669,8 +697,7 @@ fn print_headless_result(outcome: &HeadlessOutcome, session_id: &str, started: s
             "output_tokens": output,
             "cached_tokens": cached,
         },
-    });
-    println!("{obj}");
+    })
 }
 
 /// 协调器路径（--planner / Goal Mode）的 headless 收尾：flush 持久化
@@ -1127,4 +1154,130 @@ access_{module_name}_manager,{module_name}.manager,model_{dot_name},base.group_s
     eprintln!("      - static/description/index.html");
 
     Ok(())
+}
+
+#[cfg(test)]
+mod headless_tests {
+    use super::*;
+    use dtcloud_code_core::agent::StreamEvent;
+
+    /// fold：TextDelta 累计、TurnSummary/Error 捕获、Done 终止、发送端
+    /// drop（Cancelled 路径无 Done 事件）自然退出。
+    #[tokio::test]
+    async fn fold_accumulates_and_stops_on_done() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        tx.send(StreamEvent::TextDelta("你".into())).unwrap();
+        tx.send(StreamEvent::TextDelta("好".into())).unwrap();
+        tx.send(StreamEvent::TurnSummary(
+            dtcloud_code_core::agent::TurnSummary {
+                duration_ms: 10,
+                rounds: 2,
+                tool_calls: 1,
+                prompt_tokens: 5,
+                completion_tokens: 2,
+                cached_tokens: 0,
+                files_changed: vec![],
+                commands: vec![],
+            },
+        ))
+        .unwrap();
+        tx.send(StreamEvent::Done).unwrap();
+        drop(tx);
+        let (text, summary, error) = fold_headless_events(&mut rx, OutputFormat::Json).await;
+        assert_eq!(text, "你好");
+        assert_eq!(summary.expect("summary").rounds, 2);
+        assert!(error.is_none());
+    }
+
+    /// fold：Error 事件进 error 字段且**不**终止（Done 才终止——与 agent
+    /// 收尾行为一致，一次失败后可能还有收尾事件）。
+    #[tokio::test]
+    async fn fold_captures_error_and_continues_until_done() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        tx.send(StreamEvent::TextDelta("partial".into())).unwrap();
+        tx.send(StreamEvent::Error("boom".into())).unwrap();
+        tx.send(StreamEvent::Done).unwrap();
+        drop(tx);
+        let (text, _, error) = fold_headless_events(&mut rx, OutputFormat::Json).await;
+        assert_eq!(text, "partial");
+        assert_eq!(error.as_deref(), Some("boom"));
+    }
+
+    /// fold：协调器分段——plan 阶段 TextDelta 不计入 result，execute 阶段
+    /// 计入；无 Phase 事件的单 agent 路径全量累计。
+    #[tokio::test]
+    async fn fold_phase_filtering_coordinator_vs_single() {
+        // 协调器：plan 文本被滤除，execute 文本保留。
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        tx.send(StreamEvent::Phase {
+            phase: "plan".into(),
+        })
+        .unwrap();
+        tx.send(StreamEvent::TextDelta("计划正文".into())).unwrap();
+        tx.send(StreamEvent::Phase {
+            phase: "execute".into(),
+        })
+        .unwrap();
+        tx.send(StreamEvent::TextDelta("执行结果".into())).unwrap();
+        tx.send(StreamEvent::Done).unwrap();
+        drop(tx);
+        let (text, _, _) = fold_headless_events(&mut rx, OutputFormat::Json).await;
+        assert_eq!(text, "执行结果");
+
+        // 单 agent：无 Phase → 全量累计。
+        let (tx2, mut rx2) = tokio::sync::mpsc::unbounded_channel();
+        tx2.send(StreamEvent::TextDelta("全部".into())).unwrap();
+        tx2.send(StreamEvent::Done).unwrap();
+        drop(tx2);
+        let (text2, _, _) = fold_headless_events(&mut rx2, OutputFormat::Json).await;
+        assert_eq!(text2, "全部");
+    }
+
+    /// result 对象：成功路径字段完整、subtype 推导正确；显式 subtype
+    /// （max_turns）优先于 is_error 推导。
+    #[test]
+    fn result_object_success_and_max_turns() {
+        let started = std::time::Instant::now();
+        let mut outcome = HeadlessOutcome {
+            result_text: "完成".into(),
+            summary: Some(dtcloud_code_core::agent::TurnSummary {
+                duration_ms: 100,
+                rounds: 3,
+                tool_calls: 2,
+                prompt_tokens: 10,
+                completion_tokens: 4,
+                cached_tokens: 6,
+                files_changed: vec![],
+                commands: vec![],
+            }),
+            error: None,
+            is_error: false,
+            subtype: None,
+        };
+        let obj = headless_result_object(&outcome, "sid", started);
+        assert_eq!(obj["type"], "result");
+        assert_eq!(obj["subtype"], "success");
+        assert_eq!(obj["is_error"], false);
+        assert_eq!(obj["result"], "完成");
+        assert_eq!(obj["session_id"], "sid");
+        assert_eq!(obj["usage"]["input_tokens"], 10);
+        assert_eq!(obj["rounds"], 3);
+
+        // max_turns：subtype 显式 + is_error + error 文案。
+        outcome.subtype = Some("max_turns".into());
+        outcome.is_error = true;
+        outcome.error = Some("max steps exceeded".into());
+        let obj2 = headless_result_object(&outcome, "sid", started);
+        assert_eq!(obj2["subtype"], "max_turns");
+        assert_eq!(obj2["is_error"], true);
+        assert_eq!(obj2["error"], "max steps exceeded");
+    }
+
+    /// resolve_prompt_arg：非 `-` 原样透传（stdin 读取路径需进程级 stdin
+    /// 注入，由真机 e2e 覆盖）。
+    #[test]
+    fn prompt_arg_passthrough() {
+        assert_eq!(resolve_prompt_arg("普通任务").unwrap(), "普通任务");
+        assert_eq!(resolve_prompt_arg("").unwrap(), "");
+    }
 }

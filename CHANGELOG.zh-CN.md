@@ -4,6 +4,50 @@
 
 ## [未发布]
 
+### Headless 与生态批次：结构化输出、插件市场、网关探测
+
+- **Headless 结构化输出**（对标五家 CLI headless 横评——Claude Code / Codex
+  / Gemini / Copilot / OpenCode）：`dtcode run --output-format json`
+  （stdout 单个 result 对象：result/session_id/is_error/usage/rounds/
+  tool_calls/duration_ms；tracing 自动改道 stderr 保证 stdout 可直接
+  `jq`）与 `--output-format stream-json`（JSONL 实时事件流，复用
+  `StreamEvent` serde 形状，首行 `system/init`）。退出码契约：成功 0 /
+  agent 错误非 0 / `--max-steps` 耗尽 **53**（`subtype=max_turns`）/ 取消
+  0 但 `subtype=cancelled`。`-o <file>` 落最终回复（失败也保留半截输出）。
+  `-` prompt 占位符从 stdin 读任务。协调器路径（`--planner`/`--goal`）
+  经新增 `StreamEvent::Phase` 分段支持（result 只取 execute 阶段增量）。
+  会话链：`--session <id>`（恢复历史含 tool_calls）与 `--continue`（本项目
+  最近会话），与 `chat --resume` 共享 sessions.db。
+- **run 持久化修复**：一次性 `run` 从不 flush 会话 batcher（tick flush
+  赛不过进程退出）——headless 会话落库为空，`--session`/`--continue`
+  恢复不到任何历史。run 现在在保存最近会话指针前调用
+  `batcher::flush_barrier()`。
+- **`--add-dir`**（可重复，仅绝对路径）：扩展 workspace-write 可写集，
+  复用 `/add-dir` 的 extras 管道；默认 untrusted 审批下非工作区写仍
+  fail closed。
+- **ask_user 非交互降级**：非 TTY stdin（CI）下工具立即按 `Unanswered`
+  返回，不再对"打开但静默"的 runner stdin 无限阻塞（即 Copilot
+  `--no-ask-user` 针对的陷阱）；交互 TTY 行为不变。
+- **插件市场**（机制移植自 DeepSeek Harness `ctx.pluginMarket`）：可配置
+  `[plugin_market].index_url` 返回 `{version, plugins:[…]}` 目录；
+  `dtcode plugin market [--refresh]` 浏览（已安装/官方标记，按源分桶
+  1h TTL 缓存）；`dtcode plugin install <名字>` 大小写不敏感解析名字，
+  安装仍走既有 git clone 管道（索引只做发现，不扩大供应链面）。
+  config loader 合并函数补 `plugin_market` 段规则——新增 config 段必须
+  同步更新合并函数，否则用户配置被静默丢弃。
+- **网关档位探测**（DT-AI-Free）：网关已按设备档位路由（探索者→奇点），
+  静态兜底清单只覆盖最低档。`core::gateway_probe` 以 `max_tokens=1`
+  并发实测已知模型（200 可用 / 403,503 拒绝），结果按 base URL 缓存
+  24h，重建 models 清单（默认模型恒居首、被拒摘除、实测候选拼尾）。
+  接入 serve/daemon 装配与桌面模型面板（三端一致）；一次性 CLI 跳过
+  探测避免冷启动延迟。
+- **CI 守门**：AtomGit Actions workflow（`.gitcode/workflows/
+  quality-quick.yml`，过 validate API）在 master push/MR 上跑
+  quality:quick；平台 Runner 不可用期间，本机兜底 watcher
+  （`scripts/install-local-ci.sh`）在隔离 worktree 里对新 master 提交
+  自动跑 quality:quick（systemd user 服务）。Playwright expect 超时
+  5s→10s（满载 e2e flaky 根治）。
+
 ### 对标 Batch 6：韧性、截断续写、MCP OAuth 与工作区信任（6.1–6.5）
 
 - **MCP OAuth**（6.1）：core `mcp_oauth` 客户端（RFC 9728 401 提示 + well-known
