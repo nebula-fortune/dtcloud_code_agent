@@ -106,6 +106,14 @@ impl Coordinator {
         self.cancel.clone()
     }
 
+    /// 会话链（headless `--session/--continue` + `--planner`）：把既有会话
+    /// 历史灌进 planner 与 executor（共享同一 session_id，见 CLI 装配）。
+    /// `restore_session` 对空会话 no-op；存储错误向上抛。
+    pub fn restore_sessions(&mut self) -> Result<()> {
+        self.planner.restore_session()?;
+        self.executor.restore_session()
+    }
+
     /// 给 planner 与 executor 挂同一个 StreamEvent 通道（headless 宿主用，
     /// 见 `Agent::swap_chunk_sender` 的直印抑制语义）。两 agent 事件在通道
     /// 上顺序交错——planner 先跑完、executor 后跑，宿主靠 Coordinator 发的
