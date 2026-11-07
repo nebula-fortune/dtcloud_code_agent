@@ -351,13 +351,14 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
     // Run via coordinator if --planner is set OR a goal is active
     // (Goal Mode requires the planner→executor split to persist checkpoints).
     if use_planner || goal.is_some() {
-        // 会话链（--session/--continue）只对单 agent 路径生效：协调器的
-        // planner/executor 各自建新会话，restore 语义（灌哪个会话、恢复到
-        // 哪个 agent）未定义。此前该组合静默无效（restore 进了未使用的
-        // agent），改为显式报错防止假成功。
-        if resume_session.is_some() || continue_session {
+        // 会话链（--session/--continue）语义（!161）：planner 与 executor
+        // 顺序运行、**共享同一会话**（先恢复历史、后追加各自消息）——转录
+        // 呈现"任务→计划→执行"的自然序列，与 `chat --resume` 的追加语义
+        // 一致。--goal 保持报错：目标模式有自己的 checkpoint 持久化
+        // （goals.db），会话链语义与之正交，混用未定义。
+        if goal.is_some() && (resume_session.is_some() || continue_session) {
             anyhow::bail!(
-                "--session/--continue 暂不支持与 --planner/--goal 组合（协调器会话模型不同）"
+                "--session/--continue 不适用于 --goal（目标模式使用 checkpoint 持久化续跑）"
             );
         }
         let headless_coord = output_format != OutputFormat::Text;
@@ -379,11 +380,11 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         } else {
             None
         };
-        let planner_session = dtcloud_code_core::session_store::new_session_id();
         let planner_config = dtcloud_code_core::agent::AgentConfig {
             max_steps: config.agent.planner_max_steps,
             system_prompt: default_system_prompt(),
-            session_id: planner_session,
+            // 共享会话：见上方会话链语义注释。
+            session_id: session_id.clone(),
             max_subagent_depth: config.agent.max_subagent_depth,
             context_window: config.agent.context_window,
             auto_mode: false,
@@ -392,12 +393,10 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             verify: config.verify.clone(),
             guardian: config.guardian.clone(),
         };
-        let executor_session = dtcloud_code_core::session_store::new_session_id();
-        let executor_session_for_result = executor_session.clone();
         let executor_config = dtcloud_code_core::agent::AgentConfig {
             max_steps: max_steps.unwrap_or(config.agent.max_steps),
             system_prompt: default_system_prompt(),
-            session_id: executor_session,
+            session_id: session_id.clone(),
             max_subagent_depth: config.agent.max_subagent_depth,
             context_window: config.agent.context_window,
             auto_mode: false,
@@ -449,6 +448,14 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             // 在进入 plan/execute 阶段前发出（见 swap_chunk_senders 文档）。
             coord.swap_chunk_senders(chunk_tx_for_coord.clone());
         }
+        if resume_session.is_some() || continue_session {
+            // 历史灌进两个 agent（restore_session 对空会话 no-op）。失败
+            // 上抛：显式指定 --session/--continue 时静默降级 = 上下文丢失
+            // 的假成功（与单 agent 路径同一原则）。
+            coord
+                .restore_sessions()
+                .map_err(|e| anyhow::anyhow!("session restore failed: {e}"))?;
+        }
         // Goal Mode: if a goal selection was provided, run a goal turn instead of
         // a plain plan→exec. The typed `GoalSelection` enum distinguishes
         // "create a new goal" from "resume an existing goal id" — there is
@@ -468,7 +475,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
                 coord_collector,
                 headless_coord,
                 run_result,
-                &executor_session_for_result,
+                &session_id,
                 output_file,
             )
             .await;
@@ -478,7 +485,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             coord_collector,
             headless_coord,
             run_result,
-            &executor_session_for_result,
+            &session_id,
             output_file,
         )
         .await;
