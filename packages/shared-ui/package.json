@@ -29,6 +29,10 @@
     "./components/panels/ReviewPanel": "./src/components/panels/ReviewPanel.tsx",
     "./components/panels/DiffText": "./src/components/panels/DiffText.tsx",
     "./components/settings/OfficialAccountSection": "./src/components/settings/OfficialAccountSection.tsx",
+    "./components/settings/registerModelSectionI18n": {
+      "types": "./src/components/settings/registerModelSectionI18n.ts",
+      "import": "./src/components/settings/registerModelSectionI18n.ts"
+    },
     "./components/settings/SettingsModelSection": "./src/components/settings/SettingsModelSection.tsx",
     "./components/settings/modelSettings": "./src/components/settings/modelSettings.ts",
     "./components/settings/SettingsLayout": "./src/components/settings/SettingsLayout.tsx",

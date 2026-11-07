@@ -3,7 +3,11 @@ import { SettingsModal } from "@dtcloud/shared-ui/components/settings/SettingsMo
 import type { SettingsSection } from "@dtcloud/shared-ui/components/settings/SettingsLayout";
 import { OfficialAccountSection } from "@dtcloud/shared-ui/components/settings/OfficialAccountSection";
 import { SettingsModelSection } from "@dtcloud/shared-ui/components/settings/SettingsModelSection";
+import { ensureModelSectionI18n } from "@dtcloud/shared-ui/components/settings/registerModelSectionI18n";
 import i18n from "../../i18n";
+
+// settings.model 键注册（懒 JSON；幂等，initialized 前调用会延迟到初始化后）。
+ensureModelSectionI18n();
 import { tauriGatewayTransport } from "../../lib/gatewayTransport";
 import { tauriModelTransport } from "../../lib/modelTransport";
 import { SettingsAboutSection } from "../settings/SettingsAboutSection";
