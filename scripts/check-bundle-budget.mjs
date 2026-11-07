@@ -37,12 +37,13 @@ const budgets = [
     // 切换热生效）：entry 281 → 285.2 KiB、总量 482 → 503.3 KiB（该提交未跑
     // bundle 检查）。新基线 entry 288 / 总量 504 KiB。注意归因：组件本体
     // （SettingsModelSection）随 SettingsModalHost 已是 lazy chunk，entry 增量
-    // 实为 canonical i18n 静态串（settings.model 62 键 ×2 语言，随入口加载是
-    // 共享包 i18n 的既定取舍）+ panelApi httpModelTransport；若未来要回收，
-    // 需把该命名空间拆出静态 i18n bundle 懒注册（addResourceBundle），两端
-    // 设置宿主同步改造，收益实测 4.3 KiB 原始文本（62 键 ×2 语言，
-    // 2026-11-07 git 对比 2700093 精确测量），改动面较大，暂不推荐；
-    // 总量基线顶格后（506/506）下一次静态增量即达触发条件，届时实施。
+    // 实为 canonical i18n 静态串（settings.model 62 键 ×2 语言）+
+    // panelApi httpModelTransport。
+    // 2026-11-07 懒注册回收（!166）：该命名空间已拆出静态 i18n、随
+    // SettingsModelSection 懒 chunk 加载（registerModelSectionI18n，幂等 +
+    // initialized 事件延迟），entry 285.2→281.0（回收 ~4.2，实测吻合
+    // 4.3 KiB 测量）。基线维持 288/504 不动，余量 ~7 KiB 作缓冲；后续新增
+    // 设置分区沿用该模式即可保持 entry 不涨。
     // 2026-11-05:!134-!142 合并后 Windows 本机构建总量 504.6(C4 分支对
     // webui 零改动、与 master 内容一致,Linux CI 同源通过——构建产物亚
     // KiB 级平台微差)。无新增代码可拆,新基线 506 KiB。
