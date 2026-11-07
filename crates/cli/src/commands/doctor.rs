@@ -49,6 +49,10 @@ pub fn run() -> anyhow::Result<()> {
         // 阶段 30：能力体系体检（开关/候选/preset_overrides/log 一致性）。
         // advisory 性质——失败只警告，不计入 hard failure（能力体系是可选增强）。
         check_capability_system(home);
+        // 守门体系体检（本机 CI watcher + 网关探测缓存）。 advisory 性质：
+        // watcher 是可选拉起的 systemd user 服务，未安装/未运行只提示，
+        // 不计 hard failure。
+        check_guardian_setup(home);
     }
 
     failed += check_network_egress();
@@ -207,6 +211,94 @@ fn check_usage_log_dir(home: &std::path::Path) -> u32 {
             );
             1
         }
+    }
+}
+
+/// 守门体系体检：本机 CI watcher（dtcode-ci.service）与网关探测缓存。
+///
+/// watcher 由 `scripts/install-local-ci.sh` 可选拉起——单元文件不存在 =
+/// 用户选择平台 Runner 或未启用本机守门，均属正常，只提示不计失败。
+/// 网关探测缓存（gateway_models_cache.json）存在时报告新鲜度，>24h 视为
+/// 过期提示（不影响功能——过期会自动重探）。
+fn check_guardian_setup(home: &std::path::Path) {
+    // ── CI watcher ──
+    let unit = home.join(".config/systemd/user/dtcode-ci.service");
+    if !unit.exists() {
+        println!(
+            "\x1b[2m○ 本机 CI watcher: 未安装（可选。安装: scripts/install-local-ci.sh；\
+             或使用平台 Runner）\x1b[0m"
+        );
+    } else {
+        let status = std::process::Command::new("systemctl")
+            .args(["--user", "is-active", "dtcode-ci"])
+            .output();
+        match status {
+            Ok(out) if String::from_utf8_lossy(&out.stdout).trim() == "active" => {
+                let status_path = home.join(".dtcloud-code/ci-watch/status.json");
+                match std::fs::read_to_string(&status_path) {
+                    Ok(raw) => {
+                        // 提取 verdict/commit 字段（避免引入 serde 依赖到 doctor 打印路径）。
+                        let verdict = if raw.contains("\"verdict\":\"pass\"") {
+                            "pass"
+                        } else if raw.contains("\"verdict\":\"fail\"") {
+                            "fail"
+                        } else {
+                            "?"
+                        };
+                        let commit = raw
+                            .split("\"commit\":\"")
+                            .nth(1)
+                            .and_then(|s| s.split('"').next())
+                            .map(|c| c.get(..12).unwrap_or(c))
+                            .unwrap_or("?");
+                        let mark = if verdict == "pass" { "✔" } else { "✖" };
+                        println!(
+                            "\x1b[{color}m{mark} 本机 CI watcher: active，最近一次 {commit} → {verdict}\x1b[0m",
+                            color = if verdict == "pass" { "32" } else { "31" }
+                        );
+                    }
+                    Err(_) => {
+                        println!(
+                            "\x1b[33m⚠ 本机 CI watcher: active 但尚无验证记录（等待首个新提交）\x1b[0m"
+                        );
+                    }
+                }
+            }
+            Ok(_) => {
+                println!(
+                    "\x1b[33m⚠ 本机 CI watcher: 已安装但未运行（systemctl --user start dtcode-ci）\x1b[0m"
+                );
+            }
+            Err(e) => {
+                println!(
+                    "\x1b[33m⚠ 本机 CI watcher: 状态查询失败（{e}）——systemd user 会话不可用？\x1b[0m"
+                );
+            }
+        }
+    }
+
+    // ── 网关探测缓存 ──
+    let cache = home.join(".dtcloud-code/gateway_models_cache.json");
+    if let Ok(meta) = std::fs::metadata(&cache) {
+        let age = meta
+            .modified()
+            .ok()
+            .and_then(|m| m.elapsed().ok())
+            .map(|d| d.as_secs());
+        match age {
+            Some(a) if a < 24 * 3600 => {
+                println!("\x1b[32m✔\x1b[0m 网关探测缓存: 新鲜（{}h 前）", a / 3600);
+            }
+            Some(a) => {
+                println!(
+                    "\x1b[33m⚠ 网关探测缓存: 已过期（{}h 前，下次启动自动重探）\x1b[0m",
+                    a / 3600
+                );
+            }
+            None => println!("\x1b[33m⚠ 网关探测缓存: 修改时间不可读\x1b[0m"),
+        }
+    } else {
+        println!("\x1b[2m○ 网关探测缓存: 无（首次 serve/daemon 装配时生成）\x1b[0m");
     }
 }
 
