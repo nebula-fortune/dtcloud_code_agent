@@ -4,8 +4,6 @@ All notable changes to this project will be documented in this file.
 
 ## [0.9.0] - 2026-11-07
 
-## [Unreleased]
-
 ### Headless & ecosystem batch: structured output, plugin market, gateway probing
 
 - **Headless structured output** (benchmarked against the five-CLI headless
@@ -237,6 +235,8 @@ subagent/browser_tool/plan_exit) keep their fully sequential semantics.
 - 6 regression tests: concurrency proof (overlap counting, not timing
   asserts), non-parallel batch breaking, message ordering, cancellation,
   approval serialization, read_only-without-opt-in protection.
+
+## [Unreleased]
 
 ## [0.8.0 — 2026-09-03]
 
