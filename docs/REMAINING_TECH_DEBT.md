@@ -440,9 +440,10 @@ Linux 构建自愈 + headless 全套 + 插件市场 + 网关档位探测 + CI �
   逐用例打补丁，本轮起超时类问题优先考虑全局参数）。
 
 ### 新增已知债（低优先级，按杠杆排序）
-1. **协调器会话模型**：`--session/--continue` 与 `--planner/--goal` 组合
-   显式报错——需为 Coordinator 定义会话语义（planner/executor 各自建
-   session，restore 到谁未定义）后放开。
+1. ~~**协调器会话模型**~~ — ✅ 已解决（!160，2026-11-07）：`--session/
+   --continue` + `--planner` 解禁——planner 与 executor 共享同一会话
+   （先恢复历史、后按运行顺序追加，转录呈"任务→计划→执行"序列）；
+   `--goal` 保持报错（checkpoint 持久化与会话链正交）。
 2. **webui bundle 预算顶格**（总量 506/506 KiB）：回收路径是 canonical
    i18n 懒注册（`addResourceBundle`，settings.model 命名空间 ~4 KiB），
    两端设置宿主需同步改造，暂不做；下次 entry 再涨时优先做。
