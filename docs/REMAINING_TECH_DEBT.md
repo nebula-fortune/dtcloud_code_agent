@@ -444,9 +444,10 @@ Linux 构建自愈 + headless 全套 + 插件市场 + 网关档位探测 + CI �
    --continue` + `--planner` 解禁——planner 与 executor 共享同一会话
    （先恢复历史、后按运行顺序追加，转录呈"任务→计划→执行"序列）；
    `--goal` 保持报错（checkpoint 持久化与会话链正交）。
-2. **webui bundle 预算顶格**（总量 506/506 KiB）：回收路径是 canonical
-   i18n 懒注册（`addResourceBundle`，settings.model 命名空间 ~4 KiB），
-   两端设置宿主需同步改造，暂不做；下次 entry 再涨时优先做。
+2. ~~**webui bundle 预算顶格**~~ — ✅ 已回收（!166，2026-11-07）：
+   settings.model 命名空间 i18n 懒注册落地（62 键 ×2 语言随
+   SettingsModelSection 懒 chunk 加载，entry 285.2→281.0 KiB），
+   预算余量恢复 ~7 KiB。
 3. **本机 CI watcher 只跑 quick 档**（e2e/full 仍手动）：可加"每日一次
    full"调度；AtomGit Runner 绑定后由平台流水线接管、watcher 退役。
 4. **网关模型清单人工同步**：`free_gateway` 兜底清单与
