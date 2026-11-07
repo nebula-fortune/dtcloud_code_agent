@@ -150,6 +150,83 @@ fn builtin_preset_capabilities(name: &str) -> Option<ModelCapabilities> {
             64_000,
             8_000,
         ),
+        // ── DT-AI-Free 网关模型（free-gateway.zyfdtsite.com）──
+        // 2026-11 网关档位路由后的常用模型（探索者→奇点档）。先验来自
+        // 网关目录 + 实测（LongCat tool_use 经 --planner 冒烟实证；
+        // MiniMax-M3 探测见 <think> 输出），runtime 三连败翻转自愈兜底。
+        // 注意：模型名匹配大小写敏感，须与网关返回/配置一致。
+        "LongCat-2.5-Preview" => caps(
+            false,
+            true,
+            false,
+            true,
+            &[Code, Debug, DtCloud],
+            DifficultyTier::Standard,
+            1,
+            0.80,
+            1_000_000,
+            8_000,
+        ),
+        "deepseek-v4-pro" => caps(
+            false,
+            true,
+            false,
+            true,
+            &[Code, Debug, DtCloud, Refactor],
+            DifficultyTier::Hard,
+            1,
+            0.80,
+            1_000_000,
+            8_000,
+        ),
+        "deepseek-flash" => caps(
+            false,
+            true,
+            false,
+            true,
+            &[Code, Debug, DtCloud],
+            DifficultyTier::Standard,
+            1,
+            0.80,
+            1_000_000,
+            8_000,
+        ),
+        "MiniMax-M3" => caps(
+            false,
+            true,
+            true,
+            false,
+            &[Plan, Debug],
+            DifficultyTier::Hard,
+            1,
+            0.80,
+            1_000_000,
+            8_000,
+        ),
+        "MiniMax-M2.7-highspeed" => caps(
+            false,
+            true,
+            true,
+            false,
+            &[Code, Debug],
+            DifficultyTier::Standard,
+            1,
+            0.80,
+            204_800,
+            8_000,
+        ),
+        "openrouter-free" => caps(
+            false,
+            true,
+            false,
+            false,
+            &[Code, Debug],
+            DifficultyTier::Standard,
+            1,
+            0.70,
+            128_000,
+            8_000,
+        ),
         "deepseek-vl2" => caps(
             true,
             true,
@@ -412,6 +489,32 @@ fn builtin_preset_capabilities(name: &str) -> Option<ModelCapabilities> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gateway_free_channel_models_have_cards() {
+        // DT-AI-Free 兜底与探测候选必须有卡（doctor 曾对它们报"漏斗退化"）。
+        for name in [
+            "LongCat-2.5-Preview",
+            "deepseek-v4-pro",
+            "deepseek-flash",
+            "MiniMax-M3",
+            "MiniMax-M2.7-highspeed",
+            "openrouter-free",
+        ] {
+            let c = preset_capabilities(name).unwrap_or_else(|| panic!("{name} 应有内置能力卡"));
+            assert!(
+                c.hard.tool_use,
+                "{name} 是 agent 通道模型，tool_use 必须为 true"
+            );
+        }
+        // LongCat 实证项：tool_use 经 --planner 冒烟验证；1M ctx 来自网关目录。
+        let longcat = preset_capabilities("LongCat-2.5-Preview").unwrap();
+        assert!(longcat.hard.long_context);
+        assert_eq!(longcat.context_window, 1_000_000);
+        assert_eq!(longcat.cost_tier, 1, "免费通道成本档最低");
+        // MiniMax-M3 探测见 <think> 输出 → reasoning 先验 true。
+        assert!(preset_capabilities("MiniMax-M3").unwrap().hard.reasoning);
+    }
 
     #[test]
     fn deepseek_chat_has_expected_capabilities() {
