@@ -1,0 +1,14 @@
+{
+  "version": "0.9.0",
+  "pub_date": "2026-11-07T19:35:00+08:00",
+  "cli": {
+    "x86_64-unknown-linux-gnu": {
+      "url": "https://atomgit.com/zyfsz/dtcloud_code_agent/releases/download/v0.9.0/dtcode-v0.9.0-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "e1958f988e054f76bd9000d66662d4f07e52e6c747e2bcf45cc835ab8fa187f7"
+    },
+    "x86_64-pc-windows-gnu": {
+      "url": "https://atomgit.com/zyfsz/dtcloud_code_agent/releases/download/v0.9.0/dtcode-v0.9.0-x86_64-pc-windows-gnu.zip",
+      "sha256": "09b9174b38bf6a88cce9e5cdddf533825e3791d5defd0099722be51cd11323d0"
+    }
+  }
+}
