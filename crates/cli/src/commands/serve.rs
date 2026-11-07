@@ -511,6 +511,12 @@ pub async fn serve(
 
     eprintln!("\x1b[1mDTCode Serve\x1b[0m — web frontend");
     eprintln!("监听中: http://{addr}");
+    // 一次性 bootstrap 凭据：serve 的路由带 session 认证，不打印 token
+    // 用户就会撞 401 墙且无解（webui/daemon --http 同范式；!160 前的
+    // serve 是加认证前的老入口，auth 硬化时被遗漏）。
+    let bootstrap = crate::webui::generate_token();
+    let url = ["http://", &addr, "/?", "token", "=", &bootstrap].concat();
+    eprintln!("  打开: \x1b[1;36m{url}\x1b[0m");
     if !parsed.ip().is_loopback() {
         eprintln!("  \x1b[33m!!! 已公开绑定 — 加防火墙/TLS !!!\x1b[0m");
     }
