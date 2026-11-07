@@ -3,6 +3,10 @@ import { SettingsModal } from "@dtcloud/shared-ui/components/settings/SettingsMo
 import type { SettingsSection } from "@dtcloud/shared-ui/components/settings/SettingsLayout";
 import { OfficialAccountSection } from "@dtcloud/shared-ui/components/settings/OfficialAccountSection";
 import { SettingsModelSection } from "@dtcloud/shared-ui/components/settings/SettingsModelSection";
+import { ensureModelSectionI18n } from "@dtcloud/shared-ui/components/settings/registerModelSectionI18n";
+
+// settings.model 键随本懒 chunk 注册（labelKey 在 SECTIONS 中先于组件被 t()）。
+ensureModelSectionI18n();
 import { changeLanguage, type AppLanguage } from "../../i18n";
 import { httpGatewayTransport, httpModelTransport } from "../../lib/panelApi";
 import { PerformanceDiagnostics } from "../panels/PerformanceDiagnostics";

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ensureModelSectionI18n } from "./registerModelSectionI18n";
 import { Icon } from "../Icons";
 import { Tooltip } from "../overlay/Tooltip";
 import { Menu } from "../overlay/Menu";
@@ -78,6 +79,8 @@ export interface SettingsModelSectionProps {
 }
 
 export function SettingsModelSection({ transport }: SettingsModelSectionProps) {
+  // settings.model 命名空间随本组件懒加载（bundle 预算回收），渲染前注册。
+  ensureModelSectionI18n();
   const { t } = useTranslation();
   const { toast } = useToast();
   const { confirm, state: confirmState, handleResult } = useConfirm();
