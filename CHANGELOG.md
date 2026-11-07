@@ -2,6 +2,8 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.9.0] - 2026-11-07
+
 ## [Unreleased]
 
 ### Headless & ecosystem batch: structured output, plugin market, gateway probing
