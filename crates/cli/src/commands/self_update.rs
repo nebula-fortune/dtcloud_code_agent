@@ -13,7 +13,7 @@ use std::path::Path;
 use std::time::Duration;
 
 const DEFAULT_MANIFEST_URL: &str =
-    "https://raw.atomgit.com/zyfsz/dtcloud_code_agent/raw/updates/latest.json";
+    "https://atomgit.com/zyfsz/dtcloud_code_agent/releases/download/updates/latest.json";
 const DEFAULT_DOWNLOAD_BASE: &str =
     "https://atomgit.com/zyfsz/dtcloud_code_agent/releases/download/";
 const MANIFEST_MAX_BYTES: u64 = 1024 * 1024;
