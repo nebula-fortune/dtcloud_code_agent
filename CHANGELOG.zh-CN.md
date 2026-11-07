@@ -17,7 +17,10 @@
   `-` prompt 占位符从 stdin 读任务。协调器路径（`--planner`/`--goal`）
   经新增 `StreamEvent::Phase` 分段支持（result 只取 execute 阶段增量）。
   会话链：`--session <id>`（恢复历史含 tool_calls）与 `--continue`（本项目
-  最近会话），与 `chat --resume` 共享 sessions.db。
+  最近会话），与 `chat --resume` 共享 sessions.db；协调器路径
+  （`--planner`）同样支持——planner 与 executor 共享同一会话（先恢复
+  历史、后按运行顺序追加，转录呈"任务→计划→执行"序列），`--goal` 除外
+  （checkpoint 持久化正交）。
 - **run 持久化修复**：一次性 `run` 从不 flush 会话 batcher（tick flush
   赛不过进程退出）——headless 会话落库为空，`--session`/`--continue`
   恢复不到任何历史。run 现在在保存最近会话指针前调用

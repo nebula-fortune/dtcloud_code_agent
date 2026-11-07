@@ -20,7 +20,11 @@ All notable changes to this project will be documented in this file.
   `StreamEvent::Phase` segmentation (result text = execute-phase deltas
   only). Session chaining: `--session <id>` (restores history incl.
   tool_calls) and `--continue` (latest session for the project), sharing
-  sessions.db with `chat --resume`.
+  sessions.db with `chat --resume`; the coordinator path (`--planner`)
+  supports it too — planner and executor share one session (history
+  restored first, then appended in run order, producing a
+  task→plan→execution transcript); `--goal` excepted (orthogonal
+  checkpoint persistence).
 - **run persistence fix**: one-shot `run` never flushed the session
   batcher (tick flush loses the race against process exit) — headless
   sessions were recorded empty and `--session`/`--continue` resumed
