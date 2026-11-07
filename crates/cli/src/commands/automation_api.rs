@@ -123,8 +123,11 @@ fn apply_body(body: &AutomationBody, existing: &mut Automation) -> Result<(), Ap
         existing.prompt = prompt.clone();
     }
     if let Some(raw) = &body.session_policy {
-        let policy = SessionPolicy::parse(raw)
-            .ok_or_else(|| bad_request(format!("unknown session_policy '{raw}'")))?;
+        let policy = SessionPolicy::parse(raw).ok_or_else(|| {
+            bad_request(format!(
+                "unknown session_policy '{raw}' (expected one of: shared, fresh)"
+            ))
+        })?;
         existing.session_policy = policy;
     }
     if let Some(raw) = &body.mode_preset {
