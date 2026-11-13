@@ -29,7 +29,7 @@ edition = "2021"
 #   - MAJOR: breaking API change (only on first stable 1.0.0 release commitment)
 # 0.5.0: 跨平台自更新（Desktop Tauri updater + CLI self_update）
 version = "0.9.0"
-rust-version = "1.88"
+rust-version = "1.89"
 license = "MIT"
 repository = "https://atomgit.com/zyfsz/dtcloud_code_agent"
 
@@ -116,7 +116,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 uuid = { version = "1", features = ["v4"] }
 
 # Persistence & misc（成员 crate 经 workspace = true 引用，版本单一来源）
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 # 公众号激活二维码渲染（SVG，前端 data URL 内联展示）
 qrcode = "0.14"
 # rust-embed 各使用方 features 不同（core: interpolate-folder-path，
