@@ -210,18 +210,18 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn new_turn_generation_stops_warming() {
         let provider = Arc::new(CountingProvider {
             calls: AtomicUsize::new(0),
             max_tokens_seen: std::sync::Mutex::new(Vec::new()),
         });
         let gen = Arc::new(AtomicU64::new(1));
-        // 首轮 sleep 期间 bump 代数 → 一次都不该发。bump 任务 spawn 后需被
-        // 调度才有首次 poll；满载并行测试下 20ms 间隔不足以保证「5ms bump
-        // 先于首次触碰」（与下方 cancellation_stops_warming 同一 flaky 根因，
-        // quality:full 已实际复现）。拉大间隔到 200ms 只放宽测试自身时序
-        // 余量；断言语义不变：代数变更、首次触碰前生效。
+        // 首轮 sleep 期间 bump 代数 → 一次都不该发。曾用真实时钟等「5ms bump
+        // 先于 200ms 首轮触发」，满载门禁下 spawn 任务可能迟迟不被调度，
+        // 首轮先触碰（quality:full 实际复现）。start_paused 虚拟时钟下
+        // 定时器按到期顺序确定触发，5ms bump 必然先于 200ms 首轮，
+        // 竞态根因消除；断言语义不变：代数变更、首次触碰前生效。
         let g = Arc::clone(&gen);
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -240,7 +240,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn cancellation_stops_warming() {
         let provider = Arc::new(CountingProvider {
             calls: AtomicUsize::new(0),
@@ -252,10 +252,10 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
             c.cancel();
         });
-        // 取消任务 spawn 后需被调度才有首次 poll；满载并行测试下 20ms 间隔
-        // 不足以保证「5ms 取消先于首次触碰」（OS 定时器合并 + 调度延迟，
-        // quality:full 门禁 3 轮中 2 轮复现）。拉大间隔到 200ms 只放宽测试
-        // 自身时序余量；断言语义不变：中途取消、首次触碰前生效。
+        // 曾用真实时钟等「5ms 取消先于 200ms 首轮触发」，满载门禁下 OS 定时器
+        // 合并 + 调度延迟可让首轮先触碰。start_paused 虚拟时钟下定时器按到期
+        // 顺序确定触发，5ms 取消必然先于首轮，竞态根因消除；断言语义不变：
+        // 中途取消、首次触碰前生效。
         run_warming(
             warm_inputs_cancel(provider.clone(), cancel),
             Duration::from_millis(200),
