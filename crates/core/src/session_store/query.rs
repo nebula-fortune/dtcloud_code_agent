@@ -192,9 +192,9 @@ pub fn record_compaction_event(
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             rusqlite::params![
                 session_id,
-                folded_count,
-                partition_len,
-                kept_count,
+                folded_count as i64,
+                partition_len as i64,
+                kept_count as i64,
                 summary,
                 tokens_before
             ],
