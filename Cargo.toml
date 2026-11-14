@@ -90,6 +90,17 @@ thiserror = "2"
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# OpenTelemetry metrics（[telemetry]，默认关）。OTLP 强制走 http-proto +
+# reqwest blocking client：workspace 无 tonic，SDK 后台线程导出不配 async
+# client（opentelemetry-otlp 文档警告）。TLS 统一 rustls。
+opentelemetry = "0.33"
+opentelemetry_sdk = "0.33"
+opentelemetry-otlp = { version = "0.33", default-features = false, features = [
+    "metrics",
+    "http-proto",
+    "reqwest-blocking-client",
+    "reqwest-rustls",
+] }
 clap = { version = "4", features = ["derive"] }
 futures = "0.3"
 async-trait = "0.1"

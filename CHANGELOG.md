@@ -238,6 +238,28 @@ subagent/browser_tool/plan_exit) keep their fully sequential semantics.
 
 ## [Unreleased]
 
+### OpenTelemetry metrics (opt-in, `[telemetry]`)
+
+- **Metrics export for enterprise deployments** (the Gemini CLI / Claude Code
+  OTEL pattern): `dtcode.token.usage` (by provider/model/kind), `dtcode.tool.calls`
+  (by tool/outcome incl. permission rejections), `dtcode.tool.duration`,
+  `dtcode.turn.duration`, `dtcode.turn.count` (by outcome success|error|cancelled).
+- **Dual sinks, both off by default**: OTLP http-proto (`[telemetry].otlp_endpoint`,
+  reqwest blocking client + rustls — no tonic/prost-gRPC in the tree) and a local
+  JSONL audit stream (`[telemetry].jsonl` → `~/.dtcloud-code/telemetry.jsonl`,
+  0o600). Emission points: provider usage chunks, unified tool finalize/reject
+  landing points, tool execution timing, turn end (incl. failures/cancellations).
+- **Telemetry never affects the main flow** (existing schema_metrics principle):
+  init/export failures degrade silently to no-op; not initialized → all emission
+  calls are zero-cost.
+- Init funnels through `ensure_providers_or_guide` (all CLI entries incl. serve/
+  daemon); flush barriers sit beside the batcher flush points (run/coordinator/
+  serve graceful shutdown). `dtcode doctor` gained an advisory telemetry line.
+- **New crate dependencies** (first additions since qrcode/syntect; +~2-3 MiB
+  release binary for an opt-in feature): `opentelemetry` / `opentelemetry_sdk` /
+  `opentelemetry-otlp` 0.33 (features: metrics, http-proto, reqwest-blocking-
+  client, reqwest-rustls — gRPC/tonic deliberately excluded).
+
 ### Protocol schema single-sourcing (ts-rs)
 
 - **TS protocol types are now generated from Rust** (`ts-rs` 12, serde-compat):

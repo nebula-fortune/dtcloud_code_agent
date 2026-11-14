@@ -522,6 +522,8 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
     // 注意：保存指针前必须先 flush 持久化 batcher——run 进程随即退出，
     // 异步 tick flush 赶不上，消息会整批丢失（--session 恢复到空会话）。
     dtcloud_code_core::agent::batcher::flush_barrier().await;
+    // 遥测同理：一次性进程退出赶不上周期导出间隔，强制刷一轮 OTLP。
+    dtcloud_code_core::telemetry::flush();
     let project_key = std::env::current_dir()
         .ok()
         .and_then(|p| p.canonicalize().ok())
@@ -721,6 +723,8 @@ async fn finish_coordinator_headless(
     let started = std::time::Instant::now();
     // 消息落盘：见单 agent 路径的 flush 说明（run 进程随即退出，tick 赶不上）。
     dtcloud_code_core::agent::batcher::flush_barrier().await;
+    // 遥测同理：协调器 headless 收尾的退出屏障。
+    dtcloud_code_core::telemetry::flush();
     let mut outcome = HeadlessOutcome::default();
     if headless {
         if let Some(handle) = collector {

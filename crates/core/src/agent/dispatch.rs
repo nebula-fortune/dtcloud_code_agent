@@ -327,6 +327,11 @@ impl Agent {
         result: Result<String>,
         render: bool,
     ) -> Result<String> {
+        // 遥测：工具调用计数（串行/并行统一落点；未启用时 no-op）。
+        crate::telemetry::record_tool_call(
+            &tc.name,
+            if result.is_ok() { "success" } else { "error" },
+        );
         match result {
             Ok(content) => {
                 if let Some(command) =
@@ -554,6 +559,15 @@ impl Agent {
                                     };
                                     log.append_quiet(&entry);
                                 }
+                                // 遥测：OTel token 计数（provider/model 维度，
+                                // 与 quota_log 同源同位，未启用时 no-op）。
+                                crate::telemetry::record_token_usage(
+                                    prov_name,
+                                    prov_model,
+                                    prompt_tokens,
+                                    completion_tokens,
+                                    cached_tokens,
+                                );
                             }
                             Chunk::OutputTruncated => truncated = true,
                         },
@@ -749,10 +763,15 @@ impl Agent {
             None
         };
 
+        let tool_started = std::time::Instant::now();
         let result = tokio::select! {
             result = tool.execute(args) => result,
             () = self.cancel.cancelled() => return Err(CoreError::Cancelled),
         };
+        crate::telemetry::record_tool_duration(
+            tool.name(),
+            u64::try_from(tool_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        );
 
         // On success of a mutating tool, hand the change to git. Failures here
         // are best-effort: a missing `git` binary must never turn a successful

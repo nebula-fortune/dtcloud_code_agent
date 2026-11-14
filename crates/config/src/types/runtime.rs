@@ -314,6 +314,43 @@ pub struct PluginMarketConfig {
     pub cache_ttl_secs: Option<u64>,
 }
 
+/// OpenTelemetry metrics 导出（`[telemetry]` 段，默认关）。
+///
+/// 对标 Gemini CLI 的 `[telemetry]` / Claude Code 的 OTEL 导出。任何导出失败
+/// 均静默降级——遥测不得影响主流程（schema_metrics 既有原则）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TelemetryConfig {
+    /// 总开关。false（默认）= 全局 noop（meter 无导出器、JSONL 不写）。
+    #[serde(default)]
+    pub enabled: bool,
+    /// OTLP endpoint（http-proto 协议，语义对齐 `OTEL_EXPORTER_OTLP_ENDPOINT`，
+    /// 如 `http://localhost:4318`）。空 = 不导出 OTLP。
+    #[serde(default)]
+    pub otlp_endpoint: String,
+    /// 周期导出间隔（秒，默认 60）。
+    #[serde(default = "default_telemetry_export_interval_secs")]
+    pub export_interval_secs: u64,
+    /// 本地 JSONL 审计流（`~/.dtcloud-code/telemetry.jsonl`，0o600），
+    /// 与 OTLP 相互独立：true 才写。
+    #[serde(default)]
+    pub jsonl: bool,
+}
+
+fn default_telemetry_export_interval_secs() -> u64 {
+    60
+}
+
+impl Default for TelemetryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            otlp_endpoint: String::new(),
+            export_interval_secs: default_telemetry_export_interval_secs(),
+            jsonl: false,
+        }
+    }
+}
+
 /// Auto-distill settings (对标 MiMo `auto-dream.ts` 的 `shouldAutoDistill`).
 ///
 /// "Auto" here is **not** a cron scheduler — MiMo itself notes "mimocode has

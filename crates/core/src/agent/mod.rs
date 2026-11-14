@@ -290,6 +290,7 @@ impl Agent {
     /// message marked `is_error: true`, and records the blocked attempt in the
     /// loop-guard window so the next identical call still sees it.
     async fn reject_tool(&mut self, tc: &crate::message::ToolCall, reason: &str, render: bool) {
+        crate::telemetry::record_tool_call(&tc.name, "rejected");
         if render {
             eprintln!(
                 "  \x1b[33m⊗ blocked\x1b[0m {}",
@@ -360,9 +361,27 @@ impl Agent {
             .clone()
             .unwrap_or_else(|| self.provider.name().to_string());
 
+        // 遥测基线：turn 时长与工具数增量（含失败/取消；capability_log 同位
+        // 但无条件，未启用时 no-op）。
+        let turn_started = std::time::Instant::now();
+        let tools_before = self.total_tool_calls;
+
         let result = crate::SESSION_ID
             .scope(session_id, self.run_inner_opt(input, pre_pushed))
             .await;
+
+        crate::telemetry::record_turn(
+            if result.is_ok() {
+                "success"
+            } else if matches!(result, Err(crate::error::CoreError::Cancelled)) {
+                "cancelled"
+            } else {
+                "error"
+            },
+            u64::try_from(turn_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            self.total_rounds.saturating_sub(rounds_before),
+            self.total_tool_calls.saturating_sub(tools_before),
+        );
 
         // ── cache 预热([agent].cache_warming,默认关)──
         // 成功 turn 结束后,空闲期间周期性续命前缀缓存。快照在此刻取
