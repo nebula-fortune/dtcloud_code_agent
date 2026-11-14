@@ -48,6 +48,7 @@ build-*.log
 
 # Windows cross-compile build output (scripts/build-windows.sh)
 dist-windows/
+target-windows/
 dtcode-v*-windows-*.zip
 
 # ZCode agent local workspace (plans, session caches)
