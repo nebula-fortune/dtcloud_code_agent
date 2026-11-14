@@ -286,6 +286,10 @@ pub enum AttachEvent {
         tier: String,
         gate: bool,
     },
+    /// 协调器阶段切换标记（plan / execute），与 `StreamEvent::Phase` 同源。
+    Phase {
+        phase: String,
+    },
     Done,
     Error(String),
 }
@@ -697,6 +701,12 @@ pub fn parse_frame(frame: &SseFrame) -> Option<AttachEvent> {
                 gate: v.get("gate").and_then(|g| g.as_bool()).unwrap_or(false),
             })
         }
+        "phase" => {
+            let v = json(data);
+            Some(AttachEvent::Phase {
+                phase: str_field(&v, "phase"),
+            })
+        }
         "done" => Some(AttachEvent::Done),
         "error" => Some(AttachEvent::Error(frame.data.clone())),
         _ => None,
@@ -889,6 +899,11 @@ mod tests {
         ))
         .expect("tool_result");
         assert!(matches!(tr, AttachEvent::ToolResult { success: true, .. }));
+        let ph = parse_frame(&frame("phase", r#"{"phase":"execute"}"#)).expect("phase");
+        assert!(matches!(
+            ph,
+            AttachEvent::Phase { ref phase } if phase == "execute"
+        ));
         assert_eq!(parse_frame(&frame("unknown", "x")), None, "未知事件忽略");
     }
 

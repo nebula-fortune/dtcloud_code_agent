@@ -163,6 +163,9 @@ pub(crate) fn attach_event_payload(event: &AttachEvent) -> Option<(&'static str,
             "routed",
             serde_json::json!({"to": to, "tier": tier, "gate": gate}).to_string(),
         )),
+        AttachEvent::Phase { phase } => {
+            Some(("phase", serde_json::json!({"phase": phase}).to_string()))
+        }
     }
 }
 

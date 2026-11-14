@@ -40,6 +40,8 @@ Invoke-Step cargo @("clippy", "--workspace", "--all-targets", "--all-features", 
 Invoke-Step cargo @("check", "--manifest-path", "desktop/src-tauri/Cargo.toml", "--all-targets")
 Invoke-Step npm @("run", "lint")
 Invoke-Step npm @("run", "typecheck", "--workspaces", "--if-present")
+# 协议 schema 单一来源（ts-rs 生成物）与 Rust 源同步性检查（quick/full 共通）。
+Invoke-Step node @("scripts/check-protocol-schema.mjs")
 
 if ($Mode -eq "quick") {
     # bundle 预算必须进 quick：!90 起设置中心静态导入把 entry 拱破基线

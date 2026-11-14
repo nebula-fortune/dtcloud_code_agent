@@ -22,7 +22,8 @@ export interface DesktopChatMeta {
 /**
  * Tauri chat-event 原始事件 {event_type, data: string} → canonical 流事件。
  * 坏负载告警后丢弃（与原 reduceChatEvent 的 invalid 分支一致）；
- * failover / routed 等面板不消费的事件忽略。
+ * failover / routed / phase 为协议已知、面板暂不消费的事件，透传 canonical
+ * 由 useChatCore 的显式 no-op 分支承接。
  */
 export function toCanonicalEvent(event: ChatEvent): ChatStreamEvent | null {
   switch (event.event_type) {
@@ -34,18 +35,22 @@ export function toCanonicalEvent(event: ChatEvent): ChatStreamEvent | null {
       return { type: "done" };
     case "turn_summary":
     case "tool_call":
-    case "tool_result": {
+    case "tool_result":
+    case "failover":
+    case "routed":
+    case "phase": {
       try {
         if (event.event_type === "turn_summary") {
           return { type: "turn_summary", data: JSON.parse(event.data) as TurnSummary };
         }
-        return { type: event.event_type, data: JSON.parse(event.data) };
+        return { type: event.event_type, data: JSON.parse(event.data) } as ChatStreamEvent;
       } catch (error) {
         console.warn(`[chatTransport] bad ${event.event_type} payload:`, event.data, error);
         return null;
       }
     }
     default:
+      console.warn("[chatTransport] unknown chat-event type:", event.event_type);
       return null;
   }
 }

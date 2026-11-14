@@ -41,7 +41,6 @@ export { renderMarkdown, type MarkdownRenderOptions } from "./lib/markdown";
 export { mergeResources } from "./i18n/mergeResources";
 export { createChatPerformanceTracker, type ChatPerformanceTracker } from "./lib/chatPerformance";
 export {
-  TURN_STATUSES,
   isTurnActive,
   isTurnTerminal,
   type TurnCommand,

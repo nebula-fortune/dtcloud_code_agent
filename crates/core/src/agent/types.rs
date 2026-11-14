@@ -13,8 +13,11 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 /// 跨客户端统一的单轮任务状态。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize, ts_rs::TS,
+)]
 #[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../../packages/shared-ui/src/types/generated/")]
 pub enum TurnStatus {
     Queued,
     #[default]
@@ -38,7 +41,8 @@ impl TurnStatus {
 }
 
 /// 一轮中执行的命令及其结果。
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../packages/shared-ui/src/types/generated/")]
 pub struct TurnCommand {
     pub command: String,
     pub success: bool,
@@ -90,7 +94,8 @@ impl TurnCommand {
 }
 
 /// 一轮成功结束时发送给各客户端的可审计摘要。
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../packages/shared-ui/src/types/generated/")]
 pub struct TurnSummary {
     pub duration_ms: u64,
     pub rounds: u32,
@@ -103,8 +108,13 @@ pub struct TurnSummary {
 }
 
 /// Events emitted by the agent during a streaming run.
-#[derive(Debug, Clone, serde::Serialize)]
+///
+/// TS 侧类型由本枚举生成（ts-rs → packages/shared-ui/src/types/generated/）：
+/// 新增变体后跑 `cargo test -p dtcloud-code-core export_bindings` 重新生成，
+/// webui/desktop/shared-ui 的消费面按 docs/REMAINING_TECH_DEBT.md §11 流程接线。
+#[derive(Debug, Clone, serde::Serialize, ts_rs::TS)]
 #[serde(tag = "type", content = "data")]
+#[ts(export, export_to = "../../../packages/shared-ui/src/types/generated/")]
 pub enum StreamEvent {
     /// A text delta from the model.
     #[serde(rename = "text")]

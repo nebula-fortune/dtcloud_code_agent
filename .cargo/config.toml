@@ -1,0 +1,5 @@
+# ts-rs 导出配置：u64/i64 统一映射为 TS number（本仓 wire 整数均为时长/token 计数，
+# 不超 2^53 安全整数域；bigint 会破坏消费方算术）。协议类型生成说明见
+# docs/REMAINING_TECH_DEBT.md §11。
+[env]
+TS_RS_LARGE_INT = "number"

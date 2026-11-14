@@ -1,4 +1,4 @@
-import type { ChatStreamEvent, ToolEventData } from "./chat";
+import type { ChatStreamEvent } from "./chat";
 import type { TurnSummary } from "./turn";
 
 /**
@@ -68,7 +68,8 @@ export function parseDaemonWireEvent(
     case "done":
       return { type: "done" };
     case "failover":
-    case "routed": {
+    case "routed":
+    case "phase": {
       try {
         return { type: eventType, data: JSON.parse(data) } as ChatStreamEvent;
       } catch (error) {
@@ -87,7 +88,23 @@ export function parseDaemonWireEvent(
     case "tool_call":
     case "tool_result": {
       try {
-        return { type: eventType, data: JSON.parse(data) as ToolEventData };
+        const parsed: unknown = JSON.parse(data);
+        // wire 负载由 Rust serde 产出、字段恒齐；形状不符按坏负载丢弃（与
+        // 本函数契约一致）。canonical union 的 tool 负载是严格类型。
+        const record = parsed as Record<string, unknown> | null;
+        const stringsOk =
+          typeof record?.name === "string" && typeof record?.id === "string";
+        const shapeOk =
+          eventType === "tool_call"
+            ? stringsOk && typeof record?.arguments === "string"
+            : stringsOk &&
+              typeof record?.result === "string" &&
+              typeof record?.success === "boolean";
+        if (!shapeOk) {
+          console.warn(`[daemon-protocol] bad ${eventType} payload:`, data);
+          return null;
+        }
+        return { type: eventType, data: parsed } as ChatStreamEvent;
       } catch (error) {
         console.warn(`[daemon-protocol] bad ${eventType} payload:`, data, error);
         return null;

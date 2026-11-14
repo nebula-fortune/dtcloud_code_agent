@@ -60,8 +60,13 @@ export interface EditorTab {
   language: string;
 }
 
+/**
+ * Tauri chat-event 线上事件（{event_type, data}）。event_type 取自 canonical
+ * union 的字面量提取（生成镜像单一来源，见 shared-ui types/chat 与
+ * docs/REMAINING_TECH_DEBT.md §11），Rust 侧新增变体时此处自动跟进。
+ */
 export interface ChatEvent {
-  event_type: "text" | "reasoning" | "tool_call" | "tool_result" | "turn_summary" | "done" | "error" | "failover" | "routed";
+  event_type: import("@dtcloud/shared-ui/types/chat").ChatStreamEvent["type"];
   data: string;
 }
 

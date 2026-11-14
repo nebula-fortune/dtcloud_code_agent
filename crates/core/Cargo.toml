@@ -19,6 +19,7 @@ tracing = { workspace = true }
 futures = { workspace = true }
 tokio-util.workspace = true
 rusqlite.workspace = true
+ts-rs.workspace = true
 reqwest = { workspace = true }
 regex = { workspace = true }
 qrcode = { workspace = true }

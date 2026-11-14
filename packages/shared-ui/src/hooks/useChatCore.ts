@@ -574,6 +574,20 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
                 abortRef.current = null;
                 stopTimer();
                 break;
+              // 协议已知、UI 暂不消费的事件：显式 no-op（区别于 default 的
+              // 未接线告警）。failover/routed/phase 的展示属后续功能。
+              case "failover":
+              case "routed":
+              case "phase":
+                break;
+              default: {
+                // 穷举守卫：协议成员全部显式处理后 event 为 never；新增
+                // StreamEvent 变体未在此接线时此行编译报错（三端同步的
+                // 编译强制点）。运行时兜底防御传输层异常负载。
+                const unhandled: never = event;
+                console.warn("[chat-core] unhandled stream event:", unhandled);
+                break;
+              }
             }
           }
           // 流在没有终止事件的情况下关闭（中断）；本地 abort 走 catch/finally，不在此列。
