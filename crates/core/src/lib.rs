@@ -80,6 +80,7 @@ pub mod ssrf;
 pub mod system_verify;
 pub mod task_dispatcher;
 pub mod task_registry;
+pub mod telemetry;
 pub mod text_search;
 pub mod tool;
 pub mod truncate;

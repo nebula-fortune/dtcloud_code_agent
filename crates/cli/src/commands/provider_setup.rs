@@ -14,6 +14,10 @@ pub fn ensure_providers_or_guide(
     model_override: Option<&str>,
 ) -> anyhow::Result<dtcloud_code_config::Config> {
     let config = dtcloud_code_config::loader::load_or_auto(model_override);
+    // `[telemetry]` 进程级初始化统一入口：run/chat/serve/feishu/wecom/webui
+    // 等全部走本漏斗，agent turn 之外的轻量命令也一并覆盖（emission 只在
+    // turn 循环发生）。默认关；任何失败静默降级。
+    dtcloud_code_core::telemetry::init(&config.telemetry);
     if !config.providers.is_empty() {
         return Ok(config);
     }

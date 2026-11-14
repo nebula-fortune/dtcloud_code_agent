@@ -592,6 +592,11 @@ fn merge_into(base: &mut Config, overlay: Config) {
     if overlay.mcp != crate::types::McpConfig::default() {
         base.mcp = overlay.mcp;
     }
+    // [telemetry]：偏离默认（开关/endpoint/间隔/JSONL 任一）才整体覆盖。
+    // 新增 config 段必须在此补合并规则，否则加载层静默丢弃（!148 实爆教训）。
+    if overlay.telemetry != crate::types::TelemetryConfig::default() {
+        base.telemetry = overlay.telemetry;
+    }
     // skill_compat: merge if overlay differs from defaults (all true).
     if !overlay.skill_compat.opencode
         || !overlay.skill_compat.claude
@@ -819,6 +824,32 @@ mod tests {
         let overlay = Config::default();
         merge_into(&mut base, overlay);
         assert_eq!(base.default_model, "base-model");
+    }
+
+    #[test]
+    fn test_merge_into_telemetry_only_when_deviating() {
+        // 默认 telemetry 不覆盖 base（merge_into 对未偏离段必须零动作——
+        // !148 教训：漏 merge 规则的段会被加载层静默丢弃）。
+        let mut base = Config {
+            telemetry: crate::types::TelemetryConfig {
+                enabled: true,
+                jsonl: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        merge_into(&mut base, Config::default());
+        assert!(base.telemetry.enabled && base.telemetry.jsonl);
+
+        // 任一字段偏离默认 → 整段覆盖。
+        let mut overlay = Config::default();
+        overlay.telemetry.enabled = true;
+        overlay.telemetry.otlp_endpoint = "http://127.0.0.1:4318".into();
+        let mut base = Config::default();
+        merge_into(&mut base, overlay);
+        assert!(base.telemetry.enabled);
+        assert_eq!(base.telemetry.otlp_endpoint, "http://127.0.0.1:4318");
+        assert_eq!(base.telemetry.export_interval_secs, 60);
     }
 
     fn unique_tmp_dir(label: &str) -> std::path::PathBuf {

@@ -498,3 +498,26 @@ union 已删除。
   与 wire SSE 形（`{name,id,result,success}`）不同构，靠 useChatCore 运行时
   宽容；统一形状或把 AttachEvent 负载纳入 schema 时一并处理；
 - tauri-specta（Tauri command bindings 生成）未引入。
+
+## 12. 遥测（OpenTelemetry metrics，2026-11-14 起，默认关）
+
+`[telemetry]` 段（`TelemetryConfig`，enabled/otlp_endpoint/export_interval_secs/jsonl）
+控制 OpenTelemetry metrics 双出口：OTLP http-proto（reqwest blocking + rustls，
+**无 tonic**——workspace 依赖纪律，`cargo tree -i tonic` 必须为空）与本地
+JSONL（`~/.dtcloud-code/telemetry.jsonl`，0o600，schema_metrics 静默降级范式）。
+指标：`dtcode.token.usage`（provider/model/kind）、`dtcode.tool.calls`（tool/outcome）、
+`dtcode.tool.duration`、`dtcode.turn.duration`、`dtcode.turn.count`（outcome）。
+
+- 初始化统一在 `ensure_providers_or_guide`（所有 CLI 入口的公共漏斗）；flush
+  屏障与 batcher::flush_barrier 同位（run/协调器/serve 优雅退出）。
+- **新增段/依赖教训重申**：`[telemetry]` 的 merge_into 条目是必须项（!148 坑）；
+  根 workspace 加依赖后 **src-tauri 的 Cargo.lock 必须同步提交**（!171→!174→本批
+  三次实爆后本批起纳入同一 PR）。
+- opentelemetry-otlp 0.33 坑：编码随 feature（http-proto）而非 builder 方法；
+  `with_endpoint/with_timeout` 在 `WithExportConfig` trait 上（需显式导入）；
+  SDK testing 模块已无 InMemoryMetricExporter——OTel 数据面断言走 wiremock
+  真 collector（proto body 明文含指标名）。
+
+**phase 2 留账**：traces 信号（tracing-opentelemetry 桥，需要 turn/tool span
+化）、prompt 内容导出（隐私开关 log_prompts，默认关）、serve /api/admin/stats
+聚合遥测增量、Prometheus 拉取端点（opentelemetry-prometheus-exporter）。

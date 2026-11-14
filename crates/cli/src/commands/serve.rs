@@ -528,6 +528,8 @@ pub async fn serve(
         .with_graceful_shutdown(serve_shutdown_signal())
         .await?;
 
+    // 优雅退出后强制刷一轮遥测（daemon 复用同一装配路径，同覆盖）。
+    dtcloud_code_core::telemetry::flush();
     Ok(())
 }
 

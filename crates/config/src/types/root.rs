@@ -154,6 +154,11 @@ pub struct Config {
     /// opt-in 生命周期（D6-1：永不隐式拉起）。
     #[serde(default)]
     pub daemon: DaemonConfig,
+
+    /// OpenTelemetry metrics 导出（`[telemetry]` 段，见 [`TelemetryConfig`]）：
+    /// 默认关，任何失败静默降级。
+    #[serde(default)]
+    pub telemetry: TelemetryConfig,
 }
 
 /// 工作区信任配置（`[workspace]` 段）。

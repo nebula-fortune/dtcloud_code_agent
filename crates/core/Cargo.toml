@@ -20,6 +20,9 @@ futures = { workspace = true }
 tokio-util.workspace = true
 rusqlite.workspace = true
 ts-rs.workspace = true
+opentelemetry.workspace = true
+opentelemetry_sdk.workspace = true
+opentelemetry-otlp.workspace = true
 reqwest = { workspace = true }
 regex = { workspace = true }
 qrcode = { workspace = true }

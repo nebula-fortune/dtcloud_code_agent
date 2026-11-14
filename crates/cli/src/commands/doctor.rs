@@ -53,6 +53,8 @@ pub fn run() -> anyhow::Result<()> {
         // watcher 是可选拉起的 systemd user 服务，未安装/未运行只提示，
         // 不计 hard failure。
         check_guardian_setup(home);
+        // `[telemetry]` 体检（advisory，可选项不计 hard failure）。
+        check_telemetry();
     }
 
     failed += check_network_egress();
@@ -318,6 +320,57 @@ fn check_network_egress() -> u32 {
                  agent will fail on first LLM call"
             );
             0 // advisory; offline use is a valid scenario
+        }
+    }
+}
+
+/// `[telemetry]` 体检（advisory）：开关/OTLP endpoint 可达性/JSONL 可写性。
+/// 遥测是可选增强，任何问题只警告不计 hard failure。
+fn check_telemetry() {
+    let config = dtcloud_code_config::loader::load_or_auto(None);
+    let telemetry = &config.telemetry;
+    if !telemetry.enabled {
+        println!("\x1b[33m⚠\x1b[0m Telemetry: disabled (set [telemetry] in config.toml to enable OTLP metrics export)");
+        return;
+    }
+    // OTLP endpoint：配置了才探测（TCP 握手，与 check_network_egress 同款）。
+    if let Some((host, port)) = telemetry
+        .otlp_endpoint
+        .trim()
+        .strip_prefix("http://")
+        .map(|rest| rest.split('/').next().unwrap_or(rest).to_string())
+        .and_then(|authority| {
+            authority
+                .rsplit_once(':')
+                .and_then(|(h, p)| p.parse::<u16>().ok().map(|port| (h.to_string(), port)))
+        })
+    {
+        match tcp_connect(&host, port, CHECK_TIMEOUT) {
+            Ok(()) => println!("\x1b[32m✔\x1b[0m Telemetry OTLP: {host}:{port} reachable"),
+            Err(e) => println!(
+                "\x1b[33m⚠\x1b[0m Telemetry OTLP: {host}:{port} unreachable ({e}) — \
+                 metrics will buffer and retry at the export interval"
+            ),
+        }
+    } else {
+        println!("\x1b[33m⚠\x1b[0m Telemetry OTLP: no endpoint configured (local metrics only)");
+    }
+    // JSONL：配置开启才做可写性探测（目录建得出 = 可写）。
+    if telemetry.jsonl {
+        match dtcloud_code_core::telemetry::telemetry_jsonl_default_path() {
+            Some(path) => match path.parent().map(std::fs::create_dir_all) {
+                Some(Ok(())) => {
+                    println!(
+                        "\x1b[32m✔\x1b[0m Telemetry JSONL: {} writable",
+                        path.display()
+                    )
+                }
+                _ => println!(
+                    "\x1b[33m⚠\x1b[0m Telemetry JSONL: {} not writable",
+                    path.display()
+                ),
+            },
+            None => println!("\x1b[33m⚠\x1b[0m Telemetry JSONL: data dir unavailable"),
         }
     }
 }
