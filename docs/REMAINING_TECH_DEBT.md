@@ -464,3 +464,37 @@ Linux 构建自愈 + headless 全套 + 插件市场 + 网关档位探测 + CI �
   （编译强制）、TUI helpers（有通配）；webui switch 未知类型静默忽略。
 - 直推 master 的流程违规已在会话中发生四次——协作纪律依赖 CI 拦截
   而非人的记忆。
+
+## 11. 协议 schema 单一来源（ts-rs 生成，2026-11-14 起）
+
+流式协议的 TS 侧类型改为 **Rust 生成物**：`crates/core/src/agent/types.rs`
+的 `StreamEvent`/`TurnSummary`/`TurnCommand`/`TurnStatus` derive `ts_rs::TS`
+（serde-compat 读 serde 属性，wire 格式零变更），经
+`cargo test -p dtcloud-code-core export_bindings` 写入
+`packages/shared-ui/src/types/generated/`（**生成物入库，勿手改**；
+`.cargo/config.toml` 的 `TS_RS_LARGE_INT=number` 把 u64 映射为 number）。
+shared-ui `chat.ts`/`turn.ts` 改为生成类型别名，webui/desktop 手写
+union 已删除。
+
+**新增 `StreamEvent` 变体的标准流程**：
+1. 改 Rust 枚举（serde rename 照惯例）；
+2. Rust 消费面接线：serve.rs `stream_event_to_sse` 与 desktop chat.rs
+   `stream_event_payload`（穷举、编译强制）、daemon_client `parse_frame`
+   + `AttachEvent`、desktop daemon.rs `attach_event_payload`、
+   TUI helpers / headless fold（有通配，按语义决定是否处理）；
+3. `cargo test -p dtcloud-code-core export_bindings` 重新生成 TS；
+4. TS 消费面接线（编译强制点）：shared-ui `useChatCore` 的 switch 是
+   never 穷举守卫——新变体不接线直接编译报错；三个解析器
+  （webui api.ts `parseSseEvent`、desktop chatTransport
+   `toCanonicalEvent`、shared-ui daemon.ts `parseDaemonWireEvent`）
+   各补 case（对象负载走 JSON.parse + 坏负载 warn+null）；
+5. `node scripts/check-protocol-schema.mjs`（quality-gate quick/full
+   共通）校验生成物与 Rust 源同步，漂移即红。
+
+**已知留账（范围外，后续批次）**：
+- serve REST 端点是 ad-hoc `json!`（仅 BranchSessionRequest/RenameSessionRequest
+  是命名 struct）——纳入生成需先引入命名 DTO；
+- desktop Tauri 的 tool_result 负载是 summary 截断形（`{id,name,success,summary}`），
+  与 wire SSE 形（`{name,id,result,success}`）不同构，靠 useChatCore 运行时
+  宽容；统一形状或把 AttachEvent 负载纳入 schema 时一并处理；
+- tauri-specta（Tauri command bindings 生成）未引入。

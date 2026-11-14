@@ -174,7 +174,7 @@ describe("useChatCore tool annotations", () => {
   it("settles running tools on done when settleToolsOnDone is on", async () => {
     const transport = createMockTransport();
     transport.send.mockImplementation(() => (async function* (): AsyncGenerator<ChatStreamEvent> {
-      yield { type: "tool_call", data: { id: "c1", name: "shell" } };
+      yield { type: "tool_call", data: { id: "c1", name: "shell", arguments: "{}" } };
       yield { type: "done" };
     })());
     const { result } = renderHook(() => useChatCore(makeOptions(transport)));
@@ -194,7 +194,7 @@ describe("useChatCore tool annotations", () => {
   it("keeps running tools untouched on done when settleToolsOnDone is off", async () => {
     const transport = createMockTransport();
     transport.send.mockImplementation(() => (async function* (): AsyncGenerator<ChatStreamEvent> {
-      yield { type: "tool_call", data: { id: "c1", name: "shell" } };
+      yield { type: "tool_call", data: { id: "c1", name: "shell", arguments: "{}" } };
       yield { type: "done" };
     })());
     const { result } = renderHook(() =>
@@ -214,7 +214,7 @@ describe("useChatCore tool annotations", () => {
   it("commits annotations immediately when coalescing is off", async () => {
     const transport = createMockTransport();
     const controllers = controllableStream(transport, [
-      { type: "tool_call", data: { id: "c1", name: "shell" } },
+      { type: "tool_call", data: { id: "c1", name: "shell", arguments: "{}" } },
     ]);
     const { result } = renderHook(() =>
       useChatCore(makeOptions(transport, { behavior: desktopBehavior }))
@@ -343,7 +343,7 @@ describe("useChatCore stop and retry", () => {
   it("stop cancels the transport, saves partial output and settles tools (webui style)", async () => {
     const transport = createMockTransport();
     const controllers = controllableStream(transport, [
-      { type: "tool_call", data: { id: "c1", name: "shell" } },
+      { type: "tool_call", data: { id: "c1", name: "shell", arguments: "{}" } },
     ]);
     const { result } = renderHook(() => useChatCore(makeOptions(transport)));
 
@@ -375,7 +375,7 @@ describe("useChatCore stop and retry", () => {
     const transport = createMockTransport();
     const controllers = controllableStream(transport, [
       { type: "text", data: "partial code" },
-      { type: "tool_call", data: { id: "c1", name: "shell" } },
+      { type: "tool_call", data: { id: "c1", name: "shell", arguments: "{}" } },
     ]);
     const { result } = renderHook(() =>
       useChatCore(makeOptions(transport, { behavior: desktopBehavior }))

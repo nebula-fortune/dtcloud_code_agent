@@ -46,13 +46,17 @@ describe("parseDaemonWireEvent", () => {
     expect(
       parseDaemonWireEvent(
         "tool_call",
-        JSON.stringify({ id: "t1", name: "read_file" }),
+        JSON.stringify({ id: "t1", name: "read_file", arguments: "{}" }),
       ),
     ).toEqual({
       type: "tool_call",
-      data: { id: "t1", name: "read_file" },
+      data: { id: "t1", name: "read_file", arguments: "{}" },
     });
+    // 坏 JSON 与形状缺失（缺 arguments）都按坏负载丢弃（严格形状校验）。
     expect(parseDaemonWireEvent("tool_call", "{broken")).toBeNull();
+    expect(
+      parseDaemonWireEvent("tool_call", JSON.stringify({ id: "t1", name: "read_file" })),
+    ).toBeNull();
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
@@ -75,6 +79,13 @@ describe("parseDaemonWireEvent", () => {
     ).toEqual({
       type: "routed",
       data: { to: "m", tier: "hard", gate: true },
+    });
+  });
+
+  it("maps phase (coordinator plan/execute marker)", () => {
+    expect(parseDaemonWireEvent("phase", JSON.stringify({ phase: "execute" }))).toEqual({
+      type: "phase",
+      data: { phase: "execute" },
     });
   });
 
@@ -127,13 +138,13 @@ describe("drainDaemonSseFrames", () => {
 describe("parseDaemonSseChunk", () => {
   it("composes framing and wire mapping into canonical events", () => {
     const { events, rest } = parseDaemonSseChunk(
-      'event: tool_call\ndata: {"id":"t1","name":"Bash"}\n\nevent: done\ndata: \n\n',
+      'event: tool_call\ndata: {"id":"t1","name":"Bash","arguments":"{\\"command\\":\\"ls\\"}"}\n\nevent: done\ndata: \n\n',
     );
     expect(rest).toBe("");
     expect(events).toHaveLength(2);
     expect(events[0]).toEqual({
       type: "tool_call",
-      data: { id: "t1", name: "Bash" },
+      data: { id: "t1", name: "Bash", arguments: '{"command":"ls"}' },
     });
     expect(events[1]).toEqual({ type: "done" });
   });

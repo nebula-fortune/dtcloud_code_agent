@@ -238,6 +238,32 @@ subagent/browser_tool/plan_exit) keep their fully sequential semantics.
 
 ## [Unreleased]
 
+### Protocol schema single-sourcing (ts-rs)
+
+- **TS protocol types are now generated from Rust** (`ts-rs` 12, serde-compat):
+  `StreamEvent` / `TurnSummary` / `TurnCommand` / `TurnStatus` in
+  `crates/core/src/agent/types.rs` derive `TS` and export to
+  `packages/shared-ui/src/types/generated/` (the single wire-format source;
+  serde `tag/content/rename` attributes map 1:1). `ChatStreamEvent` in
+  shared-ui is now an alias of the generated union — the three hand-mirrored
+  TS unions (shared-ui / webui / desktop) are gone.
+- **Drift fixed**: the Rust `phase` variant (coordinator plan/execute marker)
+  was missing from every TS union and silently dropped by all three parsers;
+  webui `parseSseEvent` dropped `failover`/`routed` before they ever reached
+  the canonical union. All three now pass them through; `phase` additionally
+  reaches desktop shared-daemon mode via a new `AttachEvent::Phase` arm
+  (`daemon_client::parse_frame` + `attach_event_payload`).
+- **Unknown events are no longer silent**: `useChatCore`'s switch is now a
+  compile-time exhaustive guard (new `StreamEvent` variants fail the TS build
+  until wired); unknown wire event types log a `console.warn` in the parsers
+  instead of being dropped quietly.
+- **Gate**: `scripts/check-protocol-schema.mjs` (wired into quality-gate
+  quick/full) regenerates bindings and fails on any uncommitted drift in
+  `packages/shared-ui/src/types/generated/`. u64 wire integers map to TS
+  `number` via `.cargo/config.toml` (`TS_RS_LARGE_INT`).
+- Out of scope (tracked for a later batch): serve REST ad-hoc `json!`
+  endpoint DTOs, Tauri command bindings via tauri-specta.
+
 ## [0.8.0 — 2026-09-03]
 
 ### Fix: lsp diagnostic reported false "clean" while not ready (live-verified)

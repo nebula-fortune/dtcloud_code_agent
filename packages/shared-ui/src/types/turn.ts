@@ -1,31 +1,13 @@
-export const TURN_STATUSES = [
-  "queued",
-  "running",
-  "waiting",
-  "failed",
-  "cancelled",
-  "completed",
-] as const;
+/**
+ * turn 协议类型 = Rust 生成镜像（ts-rs → ./generated/，来源
+ * crates/core/src/agent/types.rs）。本文件只保留派生 helper；
+ * 新增状态/字段流程见 docs/REMAINING_TECH_DEBT.md §11。
+ */
+import type { TurnStatus } from "./generated/TurnStatus";
 
-/** 跨客户端统一的单轮任务状态；尚未开始任何 turn 时使用 null。 */
-export type TurnStatus = (typeof TURN_STATUSES)[number];
-
-export interface TurnCommand {
-  command: string;
-  success: boolean;
-  is_test: boolean;
-}
-
-export interface TurnSummary {
-  duration_ms: number;
-  rounds: number;
-  tool_calls: number;
-  prompt_tokens: number;
-  completion_tokens: number;
-  cached_tokens: number;
-  files_changed: string[];
-  commands: TurnCommand[];
-}
+export type { TurnCommand } from "./generated/TurnCommand";
+export type { TurnStatus } from "./generated/TurnStatus";
+export type { TurnSummary } from "./generated/TurnSummary";
 
 export function isTurnActive(status: TurnStatus | null): boolean {
   return status === "running" || status === "waiting";

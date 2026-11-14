@@ -39,6 +39,10 @@ pub fn render_attach_event(event: &AttachEvent) {
         AttachEvent::Routed { to, tier, .. } => {
             eprintln!("\x1b[90m[model routed] → {to} ({tier})\x1b[0m");
         }
-        AttachEvent::TurnSummary(_) | AttachEvent::Done | AttachEvent::Error(_) => {}
+        // phase 是协调器阶段标记（plan/execute），REPL 终端渲染暂不展示。
+        AttachEvent::TurnSummary(_)
+        | AttachEvent::Phase { .. }
+        | AttachEvent::Done
+        | AttachEvent::Error(_) => {}
     }
 }

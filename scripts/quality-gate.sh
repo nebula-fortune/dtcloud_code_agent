@@ -19,6 +19,8 @@ cargo check --manifest-path desktop/src-tauri/Cargo.toml --all-targets
 npm run lint
 npm run typecheck --workspaces --if-present
 npm run check:i18n
+# 协议 schema 单一来源（ts-rs 生成物）与 Rust 源同步性检查（quick/full 共通）。
+node scripts/check-protocol-schema.mjs
 
 if [[ "$MODE" == "quick" ]]; then
     # bundle 预算必须进 quick：!90 起设置中心静态导入把 entry 拱破基线

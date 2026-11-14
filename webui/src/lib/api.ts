@@ -178,7 +178,21 @@ function parseSseEvent(ev: string): StreamEvent | null {
     }
     case "done": return { type: "done" };
     case "error": return { type: "error", data };
-    default: return null;
+    case "failover":
+    case "routed":
+    case "phase": {
+      // 对象负载事件（此前被 default 静默丢弃，现透传 canonical）。
+      try {
+        return { type: eventType, data: JSON.parse(data) } as StreamEvent;
+      } catch (e) {
+        console.warn(`streamChat: skipping malformed ${eventType} event`, e);
+        return null;
+      }
+    }
+    default:
+      // 未识别的线上事件：留痕后跳过，不中断整条流。
+      console.warn("streamChat: unknown SSE event type:", eventType);
+      return null;
   }
 }
 

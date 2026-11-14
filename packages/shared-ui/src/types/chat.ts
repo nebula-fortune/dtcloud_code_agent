@@ -1,4 +1,4 @@
-import type { TurnSummary } from "./turn";
+import type { StreamEvent } from "./generated/StreamEvent";
 
 export interface Message {
   role: "user" | "assistant" | "tool";
@@ -35,39 +35,22 @@ export interface ToolEventData {
 }
 
 /**
- * 跨端统一的流式事件（canonical）。两端传输层各自把线上事件适配成该联合：
- * webui 的 SSE 解析产物是它的子类型可直接透传；desktop 的 Tauri 原始事件
- * {event_type, data: string} 由适配器 JSON.parse 后转换，坏负载在适配器丢弃。
+ * 跨端统一的流式事件（canonical）= Rust `StreamEvent` 的生成镜像
+ * （ts-rs → ./generated/StreamEvent，来源 crates/core/src/agent/types.rs）。
+ * 生成物是协议单一来源；本文件不再手写成员，新增变体流程见
+ * docs/REMAINING_TECH_DEBT.md §11。
  *
- * M4 收敛（RFC §D3/§D8）：failover / routed 原本就在 daemon wire 上
- * （serve stream_event_to_sse、desktop stream_event_payload 都转发），
- * 此处补全为 canonical 成员——面板可选择性消费，未知成员由消费方忽略。
+ * 两端传输层各自把线上事件适配成该联合：webui 的 SSE 解析产物直接透传；
+ * desktop 的 Tauri 原始事件 {event_type, data: string} 由适配器 JSON.parse
+ * 后转换，坏负载在适配器丢弃。
  */
-export type ChatStreamEvent =
-  | { type: "text"; data: string }
-  | { type: "reasoning"; data: string }
-  | { type: "tool_call"; data: ToolEventData }
-  | { type: "tool_result"; data: ToolEventData }
-  | { type: "turn_summary"; data: TurnSummary }
-  | { type: "done" }
-  | { type: "error"; data: string }
-  | { type: "failover"; data: FailoverEventData }
-  | { type: "routed"; data: RoutedEventData };
+export type ChatStreamEvent = StreamEvent;
 
 /** 阶段 45：降级链切换了模型（首选失败 → 备选接管）。 */
-export interface FailoverEventData {
-  from: string;
-  to: string;
-  reason: string;
-}
+export type FailoverEventData = Extract<ChatStreamEvent, { type: "failover" }>["data"];
 
 /** 阶段 46：能力漏斗路由选中了模型（turn 开始时）。 */
-export interface RoutedEventData {
-  to: string;
-  tier: string;
-  /** 是否因附件/上下文门控（如 vision 图片）命中。 */
-  gate: boolean;
-}
+export type RoutedEventData = Extract<ChatStreamEvent, { type: "routed" }>["data"];
 
 export interface ChatSendContext<TMeta = unknown> {
   /** webui 的会话 id；desktop 由后端隐式管理会话，为 undefined。 */
