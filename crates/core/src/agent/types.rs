@@ -388,6 +388,11 @@ pub struct Agent {
     /// default. Models must share the provider's endpoint (same base_url +
     /// api key); switching endpoints still requires a provider rebuild.
     pub(crate) model_override: Option<String>,
+    /// 声明式自定义代理的工具子集（`agents.rs` 声明的 `tools` CSV，经
+    /// `with_allowed_tools` 注入）。每个 user-message 边界从本字段重灌
+    /// `active_skill_acl`（该 ACL 在边界被清，字段级来源才不会被一次性
+    /// 设置冲掉）。None = 不限制（继承完整注册表）。
+    pub(crate) allowed_tools: Option<Vec<String>>,
     /// Optional per-request reasoning effort (the `/effort` slash command).
     /// When set, the agent populates `Request.reasoning_effort` so the
     /// provider translates it to the appropriate field for that vendor

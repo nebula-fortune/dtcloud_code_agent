@@ -620,6 +620,7 @@ fn build_app_with_auth(state: AppState, require_auth: bool) -> axum::Router {
         .route("/api/files/search", get(file_name_search_handler))
         .route("/api/search", get(super::serve_panels::search_line_handler))
         .route("/api/skills", get(skills_handler))
+        .route("/api/agents", get(agents_handler))
         .route("/api/plugins", get(plugins_handler))
         .route("/api/git/info", get(super::serve_panels::git_info_handler))
         .route(
@@ -938,6 +939,39 @@ fn list_skill_names() -> Vec<serde_json::Value> {
         }
     }
     skills
+}
+
+/// List builtin roles + declared custom agents (`.dtcloud-code/agents/*.md`).
+async fn agents_handler(
+    _state: axum::extract::State<AppState>,
+) -> Result<axum::Json<serde_json::Value>, ApiError> {
+    let agents = tokio::task::spawn_blocking(list_agent_summaries)
+        .await
+        .map_err(|error| internal_api_error("代理列表任务异常", error))?;
+    Ok(axum::Json(serde_json::json!({ "agents": agents })))
+}
+
+fn list_agent_summaries() -> Vec<serde_json::Value> {
+    let mut agents: Vec<serde_json::Value> = dtcloud_code_core::agents::builtin_roles()
+        .iter()
+        .map(|(name, description)| {
+            serde_json::json!({
+                "name": name,
+                "description": description,
+                "source": "builtin",
+            })
+        })
+        .collect();
+    for decl in dtcloud_code_core::agents::load_all() {
+        agents.push(serde_json::json!({
+            "name": decl.name,
+            "description": decl.description,
+            "source": decl.source.as_str(),
+            "model": decl.model,
+            "tools": decl.tools,
+        }));
+    }
+    agents
 }
 
 /// List configured MCP plugins.

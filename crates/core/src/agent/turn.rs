@@ -57,7 +57,8 @@ impl Agent {
             }
             // Per-user-message boundary: clear loop guard（与正常路径一致）
             self.loop_guard.clear();
-            self.active_skill_acl = None;
+            // 声明式自定义代理的工具子集在此重灌（None = 不限制）。
+            self.active_skill_acl = self.allowed_tools.clone();
             self.files_edited_this_turn.clear();
             self.commands_executed_this_turn.clear();
             self.verify_injected = false;
@@ -101,7 +102,8 @@ impl Agent {
             // Per-skill tool ACL is also per-turn: clear so the prior turn's
             // active skill whitelist doesn't bleed into this one (对标参仓 turn
             // runner `allowed_tools` being per-turn, not session-global).
-            self.active_skill_acl = None;
+            // 声明式自定义代理的工具子集在此重灌（覆盖 skill ACL；None = 不限制）。
+            self.active_skill_acl = self.allowed_tools.clone();
             // Per-turn edited-files tracker and verify-injected flag: clear so
             // edits / verify nudges from the prior turn don't bleed into this one
             // (对标参仓 `files_edited_this_turn` / `verify_injected` clear at

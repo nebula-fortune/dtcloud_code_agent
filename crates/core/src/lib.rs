@@ -11,6 +11,7 @@ tokio::task_local! {
 pub mod activation;
 pub mod agent;
 pub mod agent_utils;
+pub mod agents;
 pub mod auth;
 pub mod automation;
 pub mod automation_store;

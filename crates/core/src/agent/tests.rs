@@ -1645,3 +1645,178 @@ async fn truncated_round_with_tool_calls_executes_tools_without_nudge() {
     assert_eq!(last.content, "answer after tool");
     assert!(!last.content.contains("[note:"));
 }
+
+// ── 声明式自定义代理（crates/core/src/agents.rs）────────────────────────
+
+/// 与 make_agent 同构，但子代理注册表由调用方注入（plan-safe 判定要按
+/// registry 的 read_only 查工具面）。
+fn make_agent_with_registry(
+    max_subagent_depth: u32,
+    current_depth: u32,
+    registry: Arc<Registry>,
+) -> Agent {
+    let provider: Arc<dyn Provider> = Arc::new(MockProvider::new("mock", "mock-model"));
+    let config = AgentConfig {
+        max_steps: 1,
+        system_prompt: String::new(),
+        session_id: String::new(),
+        max_subagent_depth,
+        context_window: 0,
+        auto_mode: false,
+        cache_warming: false,
+        quota: Default::default(),
+        guardian: Default::default(),
+        verify: Default::default(),
+    };
+    let mut agent = Agent::new(provider, registry.clone(), config)
+        .with_subagent_capability(Arc::new(MockProvider::new("mock", "mock-model")), registry);
+    agent.subagent_depth = current_depth;
+    agent
+}
+
+fn declaration(
+    name: &str,
+    tools: Option<Vec<&str>>,
+    model: Option<&str>,
+) -> crate::agents::AgentDeclaration {
+    crate::agents::AgentDeclaration {
+        name: name.to_string(),
+        description: String::new(),
+        model: model.map(str::to_string),
+        tools: tools.map(|list| list.into_iter().map(str::to_string).collect()),
+        system_prompt: format!("DECLARED PROMPT MARKER {name}"),
+        source: crate::agents::AgentSource::Project,
+    }
+}
+
+struct ReadOnlyStubTool;
+
+#[async_trait::async_trait]
+impl crate::tool::Tool for ReadOnlyStubTool {
+    fn name(&self) -> &'static str {
+        "read_only_stub"
+    }
+    fn description(&self) -> &'static str {
+        "read-only stub for plan-safe assertions"
+    }
+    fn schema(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    async fn execute(&self, _args: serde_json::Value) -> Result<String> {
+        Ok("read".to_string())
+    }
+}
+
+/// cross_process + 自定义代理 → 显式拒绝（本批 inline-only；静默错配提示词
+/// 属数据丢失级别的坏行为）。
+#[tokio::test]
+async fn custom_agent_rejected_in_cross_process() {
+    let agent = make_agent(1, 0);
+    let decls = vec![declaration("deploy-helper", None, None)];
+    let args = serde_json::json!({
+        "role": "deploy-helper",
+        "task": "t",
+        "mode": "cross_process"
+    });
+    let res = agent.execute_subagent_inner(&args, &decls).await;
+    let msg = format!("{}", res.unwrap_err());
+    assert!(msg.contains("inline-only"), "got: {msg}");
+}
+
+/// plan 模式：声明了全只读工具子集的自定义代理放行；未声明 tools（全注册
+/// 表面）或引用注册表外工具的拒绝。
+#[tokio::test]
+async fn plan_mode_gate_for_declared_agents() {
+    /// core 侧最小 plan-mode 沙箱桩（具体 Sandbox 在 permission crate，
+    /// 依赖方向不可引用；is_plan_mode/allow_subagent_role 对齐其 ReadOnly 语义）。
+    struct PlanModeSandbox;
+    impl crate::sandbox::FileSandbox for PlanModeSandbox {
+        fn check_write(&self, _path: &std::path::Path) -> std::result::Result<(), String> {
+            Err("plan mode: writes denied".to_string())
+        }
+        fn check_read(&self, _path: &std::path::Path) -> std::result::Result<(), String> {
+            Ok(())
+        }
+        fn is_plan_mode(&self) -> bool {
+            true
+        }
+        fn allow_subagent_role(&self, role: &str) -> bool {
+            role == "explore" || role == "general"
+        }
+    }
+    let sandbox = Arc::new(PlanModeSandbox) as Arc<dyn crate::sandbox::FileSandbox>;
+
+    let registry = Arc::new({
+        let mut r = Registry::new();
+        r.register(Arc::new(ReadOnlyStubTool) as Arc<dyn crate::tool::Tool>);
+        r
+    });
+
+    // 只读子集 → 放行（子代理跑 MockProvider，无工具调用即收敛）。
+    let agent =
+        make_agent_with_registry(1, 0, registry.clone()).with_sandbox(Some(sandbox.clone()));
+    let decls = vec![declaration(
+        "survey-pro",
+        Some(vec!["read_only_stub"]),
+        None,
+    )];
+    let args = serde_json::json!({"role": "survey-pro", "task": "trivial"});
+    let res = agent.execute_subagent_inner(&args, &decls).await;
+    assert!(
+        res.is_ok(),
+        "read-only declared agent must be allowed in plan mode: {res:?}"
+    );
+
+    // 未声明 tools = 全注册表面 → plan 模式拒绝。
+    let agent =
+        make_agent_with_registry(1, 0, registry.clone()).with_sandbox(Some(sandbox.clone()));
+    let decls = vec![declaration("writer-pro", None, None)];
+    let args = serde_json::json!({"role": "writer-pro", "task": "t"});
+    let res = agent.execute_subagent_inner(&args, &decls).await;
+    let msg = format!("{}", res.unwrap_err());
+    assert!(msg.contains("declared read-only agents"), "got: {msg}");
+
+    // 引用注册表外的工具（不可证 read_only）→ 拒绝。
+    let agent = make_agent_with_registry(1, 0, registry).with_sandbox(Some(sandbox));
+    let decls = vec![declaration("ghost-pro", Some(vec!["not_registered"]), None)];
+    let args = serde_json::json!({"role": "ghost-pro", "task": "t"});
+    let res = agent.execute_subagent_inner(&args, &decls).await;
+    let msg = format!("{}", res.unwrap_err());
+    assert!(msg.contains("declared read-only agents"), "got: {msg}");
+}
+
+/// 声明式代理的工具子集经 allowed_tools → 边界重灌 ACL → pre_admit 白名单
+/// 强制（bash 被拒，与 skill ACL 同一强制路径）。
+#[tokio::test]
+async fn allowed_tools_whitelist_blocks_other_tools() {
+    let mut agent = make_agent(1, 0);
+    agent.allowed_tools = Some(vec!["read_file".to_string()]);
+    // 模拟 user-message 边界的重灌（turn.rs 两处 `active_skill_acl =
+    // allowed_tools.clone()`）；真实边界由 run_inner_opt 触发。
+    agent.active_skill_acl = agent.allowed_tools.clone();
+
+    let tc = ToolCall {
+        id: "t1".to_string(),
+        name: "bash".to_string(),
+        arguments: "{}".to_string(),
+    };
+    let res = agent.dispatch_tool_call(&tc).await;
+    let reason = res.expect("blocked admission returns Ok(reason)");
+    assert!(reason.contains("whitelist"), "got: {reason}");
+
+    // 白名单内的工具不被 ACL 拦（空注册表下报别的错，但不是 whitelist）。
+    let tc = ToolCall {
+        id: "t2".to_string(),
+        name: "read_file".to_string(),
+        arguments: "{}".to_string(),
+    };
+    let res = agent.dispatch_tool_call(&tc).await;
+    let out = match res {
+        Ok(reason) => reason,
+        Err(e) => format!("{e}"),
+    };
+    assert!(!out.contains("whitelist"), "got: {out}");
+}
