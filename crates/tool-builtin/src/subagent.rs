@@ -18,7 +18,7 @@ impl Tool for Subagent {
     }
 
     fn description(&self) -> &'static str {
-        "Spawn a specialized sub-agent to accomplish a task. Args: 'role' (general|explore|scout|reviewer|tester|architect), 'task' (the prompt), 'mode' (inline|cross_process), and optional 'bg' (true to run in background). The sub-agent shares recent conversation context and returns results. Background sub-agents return a tracking ID."
+        "Spawn a specialized sub-agent to accomplish a task. Args: 'role' (builtin: general|explore|scout|reviewer|tester|architect, or a custom agent declared in .dtcloud-code/agents/*.md), 'task' (the prompt), 'mode' (inline|cross_process; custom agents are inline-only), and optional 'bg' (true to run in background). The sub-agent shares recent conversation context and returns results. Background sub-agents return a tracking ID."
     }
 
     fn schema(&self) -> serde_json::Value {
@@ -27,8 +27,7 @@ impl Tool for Subagent {
             "properties": {
                 "role": {
                     "type": "string",
-                    "enum": ["general", "explore", "scout", "reviewer", "tester", "architect"],
-                    "description": "Sub-agent role: explore (survey codebase), scout (quick pattern scan), reviewer (code review), tester (write tests), architect (architecture review), general (default)"
+                    "description": "Sub-agent role. Builtins: explore (survey codebase), scout (quick pattern scan), reviewer (code review), tester (write tests), architect (architecture review), general (default). Custom agents declared in .dtcloud-code/agents/*.md are also valid; unknown names fall back to general and the result lists the available custom agents."
                 },
                 "task": {
                     "type": "string",

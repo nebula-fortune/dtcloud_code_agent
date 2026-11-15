@@ -63,6 +63,18 @@ pub(crate) fn subagent_role_prompt(role: &str) -> &'static str {
 impl Agent {
     /// Execute the special "subagent" tool: spawn a child Agent with a role.
     pub(crate) async fn execute_subagent(&self, args: &serde_json::Value) -> Result<String> {
+        // 声明式自定义代理解析（use_skill 每次重载先例：spawn 时现读）。
+        let declarations = crate::agents::load_all();
+        self.execute_subagent_inner(args, &declarations).await
+    }
+
+    /// [`Self::execute_subagent`] 的可测内核：声明列表由调用方注入
+    /// （生产 = `agents::load_all()`，测试直接合成，避免耦合 cwd/HOME）。
+    pub(crate) async fn execute_subagent_inner(
+        &self,
+        args: &serde_json::Value,
+        declarations: &[crate::agents::AgentDeclaration],
+    ) -> Result<String> {
         let mode = args
             .get("mode")
             .and_then(|v| v.as_str())
@@ -80,8 +92,20 @@ impl Agent {
             ));
         }
 
-        // Route to cross-process subagent when mode is cross_process
+        // 解析顺序：声明 → 内置角色 → general 回退。
+        let declared = declarations.iter().find(|d| d.name == role).cloned();
+
+        // Route to cross-process subagent when mode is cross_process.
+        // 自定义代理本批 inline-only：task-run 消费方不读 payload.role，且任务
+        // cwd 与项目层信任语义纠缠（REMAINING_TECH_DEBT §13）——显式拒绝而非
+        // 静默用错提示词。
         if mode == "cross_process" {
+            if declared.is_some() {
+                return Err(CoreError::ToolError(format!(
+                    "subagent: custom agent '{role}' is inline-only in this release; \
+                     use mode=inline or a builtin role"
+                )));
+            }
             return self.execute_cross_process_subagent(role, task, bg).await;
         }
 
@@ -94,27 +118,6 @@ impl Agent {
             return Err(CoreError::ToolError(
                 "subagent: disabled (max_subagent_depth=0)".to_string(),
             ));
-        }
-        //档B 軅量:plan mode 拒子代理改为只放行只读 `explore` role(对标 OpenCode
-        // plan-mode workflow Phase 1,which forces the explore subagent to survey
-        // the codebase read-only),其余 role 仍拒对标 OpenCode `task.general: deny`。
-        //档A 此处全拒子代理过严,档B 放行 explore 解锁 Phase 1 探查。
-        // Checked AFTER the depth guard so the user-visible error still names
-        // plan mode when they explicitly disabled subagents via config.
-        if let Some(ref sb) = self.sandbox {
-            if sb.is_plan_mode() && !sb.allow_subagent_role(role) {
-                return Err(CoreError::ToolError(format!(
-                    "subagent: role '{role}' refused in plan mode (read-only) — \
-                     only 'explore' surveys are allowed; use read-only tools instead"
-                )));
-            }
-        }
-        let child_depth = self.subagent_depth.saturating_add(1);
-        if child_depth > max_depth {
-            return Err(CoreError::ToolError(format!(
-                "subagent: nesting depth {child_depth} exceeds max_subagent_depth {max_depth} (current depth {}) - use cross_process mode for environment tasks",
-                self.subagent_depth
-            )));
         }
 
         let provider = self
@@ -134,17 +137,63 @@ impl Agent {
             })?
             .clone();
 
-        let role_prompt = subagent_role_prompt(role);
+        //档B 軅量:plan mode 拒子代理改为只放行只读 `explore` role(对标 OpenCode
+        // plan-mode workflow Phase 1,which forces the explore subagent to survey
+        // the codebase read-only),其余 role 仍拒对标 OpenCode `task.general: deny`。
+        //档A 此处全拒子代理过严,档B 放行 explore 解锁 Phase 1 探查。
+        // 声明式代理按其 tools 面判定：声明的工具全部 read_only 才放行
+        // （未声明 tools = 全注册表面，plan 模式一律拒绝）。Checked AFTER the
+        // depth guard so the user-visible error still names plan mode when they
+        // explicitly disabled subagents via config.
+        if let Some(ref sb) = self.sandbox {
+            if sb.is_plan_mode() {
+                let allowed = match &declared {
+                    Some(decl) => declared_agent_plan_safe(decl, &registry),
+                    None => sb.allow_subagent_role(role),
+                };
+                if !allowed {
+                    return Err(CoreError::ToolError(format!(
+                        "subagent: role '{role}' refused in plan mode (read-only) — \
+                         only 'explore' surveys and declared read-only agents are \
+                         allowed; use read-only tools instead"
+                    )));
+                }
+            }
+        }
+        let child_depth = self.subagent_depth.saturating_add(1);
+        if child_depth > max_depth {
+            return Err(CoreError::ToolError(format!(
+                "subagent: nesting depth {child_depth} exceeds max_subagent_depth {max_depth} (current depth {}) - use cross_process mode for environment tasks",
+                self.subagent_depth
+            )));
+        }
+
+        // 内置角色提示词；未知名回退 general 时附带可用自定义代理清单，
+        // 让模型能自我纠正（否则声明对模型不可见）。
+        let mut role_prompt = subagent_role_prompt(role).to_string();
+        if declared.is_none() && role != "general" && !declarations.is_empty() {
+            role_prompt.push_str(&format!(
+                "\n\n(Available custom agents declared in .dtcloud-code/agents/: {} — \
+                 pass role:\"<name>\" to delegate to one.)",
+                declarations
+                    .iter()
+                    .map(|d| d.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
 
         // Inject recent conversation context so the subagent doesn't start blind.
         let context = self.build_subagent_context();
 
+        // 声明式代理的 system prompt 走 project_instructions 包装（AGENTS.md/
+        // rules 一致性，桌面 subagent_run 同款）；内置角色保持原行为。
+        let system_prompt =
+            compose_subagent_system_prompt(declared.as_ref(), &role_prompt, &context, task);
+
         let sub_config = crate::agent::AgentConfig {
             session_id: String::new(), // no persistence for sub-agents
-            system_prompt: format!(
-                "{role_prompt}\n\n{context}\nTask (assigned by the parent agent; this is \
-                 your actual instruction):\n{task}"
-            ),
+            system_prompt,
             max_steps: self.config.max_steps.min(10),
             // Inherit the depth budget so a child can spawn its own children
             // up to the same max. Without this, the child's default (1)
@@ -165,7 +214,8 @@ impl Agent {
             verify: crate::agent::types::VerifyConfig::default(),
         };
 
-        let mut sub_agent = Agent::new(provider, registry, sub_config);
+        let mut sub_agent = Agent::new(provider, registry, sub_config)
+            .with_allowed_tools(declared.as_ref().and_then(|d| d.tools.clone()));
         sub_agent = sub_agent.with_sandbox(self.sandbox.clone());
         sub_agent = sub_agent.with_network_sandbox(self.network_sandbox.clone());
         if let Some(ref gate) = self.permission_gate {
@@ -195,6 +245,11 @@ impl Agent {
             })?,
         );
         sub_agent.subagent_depth = child_depth;
+        // 声明式代理的模型：直接写 model_override（不走 set_model_override——
+        // 那会置位 user_overrode_model 校准信号，而这不是用户动作）。
+        if let Some(model) = declared.as_ref().and_then(|d| d.model.clone()) {
+            sub_agent.model_override = Some(model);
+        }
 
         if bg {
             // 后台子代理执行尚未实现（Agent::run 非 Send，无法直接 spawn）。
@@ -386,9 +441,46 @@ fn output_nonce() -> String {
     uuid::Uuid::new_v4().simple().to_string()[..8].to_string()
 }
 
+/// 声明式代理的 plan-mode 判定：声明的 tools 非空且全部在注册表中
+/// `read_only()==true` 才放行；未声明 tools = 全注册表面，plan 模式一律拒绝。
+/// （内置角色走 permission crate 的 `allow_subagent_role`，不经此处。）
+fn declared_agent_plan_safe(
+    decl: &crate::agents::AgentDeclaration,
+    registry: &crate::tool::Registry,
+) -> bool {
+    match &decl.tools {
+        Some(tools) if !tools.is_empty() => tools.iter().all(|name| {
+            registry
+                .get(name)
+                .map(|tool| tool.read_only())
+                .unwrap_or(false)
+        }),
+        _ => false,
+    }
+}
+
+/// 子代理 system prompt 组装（纯函数，可测）：声明式代理用
+/// `project_instructions::build_system_prompt` 包装（AGENTS.md/rules 一致性，
+/// 桌面 subagent_run 同款），内置角色保持原有直拼行为。
+fn compose_subagent_system_prompt(
+    declared: Option<&crate::agents::AgentDeclaration>,
+    role_prompt: &str,
+    context: &str,
+    task: &str,
+) -> String {
+    let role_section = match declared {
+        Some(decl) => crate::project_instructions::build_system_prompt(&decl.system_prompt),
+        None => role_prompt.to_string(),
+    };
+    format!(
+        "{role_section}\n\n{context}\nTask (assigned by the parent agent; this is \
+         your actual instruction):\n{task}"
+    )
+}
+
 #[cfg(test)]
 mod role_prompt_tests {
-    use super::subagent_role_prompt;
+    use super::{compose_subagent_system_prompt, declared_agent_plan_safe, subagent_role_prompt};
 
     #[test]
     fn known_roles_return_role_specific_prompts() {
@@ -417,5 +509,76 @@ mod role_prompt_tests {
             subagent_role_prompt("definitely-not-a-role"),
             subagent_role_prompt("general")
         );
+    }
+
+    #[test]
+    fn compose_uses_declared_prompt_wrapped_builtin_direct() {
+        let decl = crate::agents::AgentDeclaration {
+            name: "api-reviewer".to_string(),
+            description: String::new(),
+            model: None,
+            tools: None,
+            system_prompt: "DECLARED PROMPT MARKER".to_string(),
+            source: crate::agents::AgentSource::Project,
+        };
+        let with_decl =
+            compose_subagent_system_prompt(Some(&decl), "builtin-prompt", "ctx", "the task");
+        assert!(with_decl.contains("DECLARED PROMPT MARKER"));
+        assert!(with_decl.contains("Task (assigned by the parent agent"));
+        assert!(with_decl.contains("the task"));
+
+        let without = compose_subagent_system_prompt(None, "builtin-prompt", "", "task");
+        assert!(without.starts_with("builtin-prompt"));
+        assert!(!without.contains("DECLARED"));
+    }
+
+    #[test]
+    fn declared_agent_plan_safe_requires_registered_readonly_tools() {
+        use crate::tool::{Registry, Tool};
+
+        struct ReadOnlyStub;
+        #[async_trait::async_trait]
+        impl Tool for ReadOnlyStub {
+            fn name(&self) -> &'static str {
+                "read_only_stub"
+            }
+            fn description(&self) -> &'static str {
+                "read-only stub"
+            }
+            fn schema(&self) -> serde_json::Value {
+                serde_json::json!({"type": "object"})
+            }
+            fn read_only(&self) -> bool {
+                true
+            }
+            async fn execute(&self, _args: serde_json::Value) -> crate::error::Result<String> {
+                Ok("read".to_string())
+            }
+        }
+
+        let mut reg = Registry::new();
+        reg.register(std::sync::Arc::new(ReadOnlyStub));
+
+        let readonly_decl = crate::agents::AgentDeclaration {
+            name: "ok".to_string(),
+            description: String::new(),
+            model: None,
+            tools: Some(vec!["read_only_stub".to_string()]),
+            system_prompt: String::new(),
+            source: crate::agents::AgentSource::Global,
+        };
+        assert!(declared_agent_plan_safe(&readonly_decl, &reg));
+
+        let no_tools = crate::agents::AgentDeclaration {
+            tools: None,
+            ..readonly_decl.clone()
+        };
+        assert!(!declared_agent_plan_safe(&no_tools, &reg));
+
+        let unknown_tool = crate::agents::AgentDeclaration {
+            tools: Some(vec!["not_registered".to_string()]),
+            ..readonly_decl
+        };
+        assert!(!declared_agent_plan_safe(&unknown_tool, &reg));
     }
 }

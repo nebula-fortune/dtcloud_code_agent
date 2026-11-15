@@ -238,6 +238,30 @@ subagent/browser_tool/plan_exit) keep their fully sequential semantics.
 
 ## [Unreleased]
 
+### Declarative custom agents (`.dtcloud-code/agents/*.md`)
+
+- **User-declared agent types** (the `.claude/agents` equivalent, unifying the
+  desktop-only convention into core): drop `*.md` files into
+  `~/.dtcloud-code/agents/` (global) or `<cwd>/.dtcloud-code/agents/`
+  (project). Optional frontmatter: `description`, `model` (child model
+  override on the same provider), `tools` (comma-separated whitelist enforced
+  through the existing skill-ACL path, re-applied at every user-message
+  boundary); the body is the sub-agent's system prompt (wrapped with project
+  instructions for AGENTS.md/rules consistency).
+- **Trust gating**: project-level declarations are excluded in untrusted
+  workspaces (fail-closed, same model as project hooks.json) — an untrusted
+  repo cannot inject sub-agent system prompts.
+- **Resolution order**: declaration → builtin roles (general/explore/scout/
+  reviewer/tester/architect) → general fallback; an unknown-role fallback now
+  lists the available custom agents so the model can self-correct. Custom
+  agents are inline-only this release (cross_process + custom name fails
+  explicitly instead of silently running the wrong prompt). Plan mode admits
+  a declared agent only when its declared tools are all read-only in the
+  registry.
+- **Surfaces**: `subagent` tool schema `role` is now a free string; serve
+  gained `GET /api/agents` (builtin roles + declarations, mirroring
+  `/api/skills`).
+
 ### OpenTelemetry metrics (opt-in, `[telemetry]`)
 
 - **Metrics export for enterprise deployments** (the Gemini CLI / Claude Code

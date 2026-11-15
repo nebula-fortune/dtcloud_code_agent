@@ -201,6 +201,15 @@ impl Agent {
         self.user_overrode_model = true;
     }
 
+    /// Set the agent-level tool whitelist (声明式自定义代理的 `tools` 子集，
+    /// `crates/core/src/agents.rs`). 每个 user-message 边界从本字段重灌
+    /// `active_skill_acl`（边界会清 ACL，字段级来源保证跨 turn 持续生效）；
+    /// 强制复用 `pre_admit_tool_call` 的既有白名单路径。`None` = 不限制。
+    pub fn with_allowed_tools(mut self, tools: Option<Vec<String>>) -> Self {
+        self.allowed_tools = tools.filter(|list| !list.is_empty());
+        self
+    }
+
     /// Swap the active provider at runtime. Used by the `/agent` slash
     /// command's per-agent provider isolation (对标 OpenCode `Info.model.providerID`):
     /// switching identity may pin a different provider entry (e.g.

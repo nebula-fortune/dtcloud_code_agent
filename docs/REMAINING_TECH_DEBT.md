@@ -521,3 +521,23 @@ JSONL（`~/.dtcloud-code/telemetry.jsonl`，0o600，schema_metrics 静默降级�
 **phase 2 留账**：traces 信号（tracing-opentelemetry 桥，需要 turn/tool span
 化）、prompt 内容导出（隐私开关 log_prompts，默认关）、serve /api/admin/stats
 聚合遥测增量、Prometheus 拉取端点（opentelemetry-prometheus-exporter）。
+
+## 13. 声明式自定义代理（.dtcloud-code/agents/*.md，2026-11-15 起）
+
+桌面端既有的 agents/*.md 约定提升为 core 协议：`~/.dtcloud-code/agents/`（全局）
++ `<cwd>/.dtcloud-code/agents/`（项目层，**工作区信任门控 fail-closed**，与项目
+hooks.json 同模型）；frontmatter `description/model/tools`（`provider` 仅解析
+告警——core inline 子代理硬继承父 provider Arc），body = system prompt。
+subagent 工具解析顺序：声明 → 内置 6 角色 → general 回退（回退时附可用清单
+让模型自我纠正）。机制：model 走子代理 `model_override`（不置位校准信号）；
+tools 走 `Agent.allowed_tools` → user-message 边界重灌 `active_skill_acl`
+（复用既有白名单强制）。plan 模式：声明 tools 全部 `read_only()` 才放行。
+
+**phase 2 留账**：
+- cross_process + 自定义代理：task_run 不读 payload.role，且任务 cwd 与项目
+  层信任语义纠缠——本批显式拒绝（"inline-only"）；支持需 payload 增字段 +
+  task_run 消费 + cwd 信任判定；
+- `.claude/agents/` 等兼容目录（skills 已有 compat 层，agents 未接）；
+- per-agent provider 切换（声明 `provider` 字段现被忽略并 warn）；
+- per-agent 权限门/沙箱根（子代理硬继承父 Arc）与 inline bg（原本未实现）；
+- 桌面端 `parse_agent_md` 补 `tools` 字段（core 侧已生效，桌面展示层未跟）。
