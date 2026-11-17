@@ -24,9 +24,9 @@ use async_trait::async_trait;
 use dtcloud_code_core::error::{CoreError, Result};
 use dtcloud_code_core::tool::Tool;
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 use std::time::SystemTime;
 use streaming_iterator::StreamingIterator;
 use tree_s::{Language, Parser, Query, QueryCursor};
@@ -251,45 +251,65 @@ fn matches_root_line_zero(caps: &[tree_s::QueryCapture], source: &str) -> usize 
 
 // ───────────────────────── per-file extraction cache ─────────────────────────
 
-#[derive(Clone)]
 struct CachedFile {
     mtime: SystemTime,
-    tags: Vec<Tag>,
+    tags: Arc<Vec<Tag>>,
 }
 
-static FILE_CACHE: std::sync::LazyLock<RwLock<HashMap<PathBuf, CachedFile>>> =
-    std::sync::LazyLock::new(|| RwLock::new(HashMap::new()));
+/// Upper bound on cached files. A large repo scan must not grow the cache in
+/// proportion to every file ever visited — each entry pins a full tag list.
+const MAX_CACHED_FILES: usize = 1024;
+
+#[derive(Default)]
+struct FileCache {
+    entries: HashMap<PathBuf, CachedFile>,
+    /// Insertion order for FIFO eviction; hits do not reorder.
+    order: VecDeque<PathBuf>,
+}
+
+static FILE_CACHE: std::sync::LazyLock<RwLock<FileCache>> =
+    std::sync::LazyLock::new(|| RwLock::new(FileCache::default()));
 
 /// Extract tags for `abs_path`, hitting the process cache when mtime is unchanged.
-/// `rel_fname` is the display path stored on each tag.
-fn extract_cached(abs_path: &Path, rel_fname: &str, lang: Lang) -> Vec<Tag> {
+/// `rel_fname` is the display path stored on each tag. The tag list is shared
+/// via `Arc` so repeated hits don't clone it just to keep the cache entry.
+fn extract_cached(abs_path: &Path, rel_fname: &str, lang: Lang) -> Arc<Vec<Tag>> {
     let mtime = abs_path
         .metadata()
         .and_then(|m| m.modified())
         .unwrap_or(SystemTime::UNIX_EPOCH);
 
     if let Ok(cache) = FILE_CACHE.read() {
-        if let Some(hit) = cache.get(abs_path) {
+        if let Some(hit) = cache.entries.get(abs_path) {
             if hit.mtime == mtime {
-                return hit.tags.clone();
+                return Arc::clone(&hit.tags);
             }
         }
     }
 
     let source = match std::fs::read_to_string(abs_path) {
         Ok(s) => s,
-        Err(_) => return Vec::new(),
+        Err(_) => return Arc::new(Vec::new()),
     };
-    let tags = extract_tags(rel_fname, &source, lang);
+    let tags = Arc::new(extract_tags(rel_fname, &source, lang));
 
     if let Ok(mut cache) = FILE_CACHE.write() {
-        cache.insert(
+        let replacing = cache.entries.contains_key(abs_path);
+        if !replacing && cache.entries.len() >= MAX_CACHED_FILES {
+            if let Some(oldest) = cache.order.pop_front() {
+                cache.entries.remove(&oldest);
+            }
+        }
+        cache.entries.insert(
             abs_path.to_path_buf(),
             CachedFile {
                 mtime,
-                tags: tags.clone(),
+                tags: Arc::clone(&tags),
             },
         );
+        if !replacing {
+            cache.order.push_back(abs_path.to_path_buf());
+        }
     }
     tags
 }
@@ -573,7 +593,7 @@ impl Tool for RepoMap {
                 if !tags.is_empty() {
                     file_count += 1;
                 }
-                all_tags.extend(tags);
+                all_tags.extend(tags.iter().cloned());
             }
 
             if all_tags.is_empty() {
