@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, useCallback } from "react";
+import { memo, useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import type { Message } from "../../types/chat";
 import { renderMarkdown } from "../../lib/markdown";
@@ -39,6 +39,22 @@ function MessageBubbleInner({ message, onBranch, branching = false }: MessageBub
   const mdRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
   const branchSeq = message.seq;
+
+  // The bubble still re-renders on clipboard/toast state changes and on i18n
+  // subscription updates. Memoize the parse+sanitize pass so those re-renders
+  // don't re-run markdown over the whole message; the copy labels are part of
+  // the key because a language switch must regenerate the code-block buttons.
+  const copyLabel = t("markdown.copy");
+  const copyAriaLabel = t("markdown.copyCode");
+  const renderedHtml = useMemo(
+    () =>
+      isUser || isTool
+        ? ""
+        : renderMarkdown(message.content, {
+            codeCopy: { label: copyLabel, ariaLabel: copyAriaLabel },
+          }),
+    [isUser, isTool, message.content, copyLabel, copyAriaLabel]
+  );
 
   useEffect(() => {
     const el = mdRef.current;
@@ -166,14 +182,7 @@ function MessageBubbleInner({ message, onBranch, branching = false }: MessageBub
           <div
             ref={mdRef}
             className="md-content max-w-none text-content-2"
-            dangerouslySetInnerHTML={{
-              __html: renderMarkdown(message.content, {
-                codeCopy: {
-                  label: t("markdown.copy"),
-                  ariaLabel: t("markdown.copyCode"),
-                },
-              }),
-            }}
+            dangerouslySetInnerHTML={{ __html: renderedHtml }}
           />
         )}
       </div>
