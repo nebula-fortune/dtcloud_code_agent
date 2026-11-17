@@ -1,6 +1,50 @@
 //! ui 模块渲染测试：侧栏布局与足部可见性。
 
 #[cfg(test)]
+mod chat_window_tests {
+    use super::super::render;
+    use crate::tui::state::{App, ChatEntry, SidebarMode};
+    use ratatui::{backend::TestBackend, Terminal};
+
+    fn render_text(width: u16, height: u16, app: &App) -> String {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|frame| render(frame, app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|row| {
+                (0..width)
+                    .map(|col| buffer[(col, row)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn chat_renders_tail_and_scrolls_back_to_oldest_entries() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        for i in 0..40 {
+            app.entries.push(ChatEntry::User {
+                content: format!("message-{i:02}"),
+                ts: String::new(),
+            });
+        }
+
+        let tail = render_text(80, 20, &app);
+        assert!(tail.contains("message-39"), "{tail}");
+        assert!(!tail.contains("message-00"), "{tail}");
+
+        // 窗口裁剪后向上翻到顶：最旧的 entry 可见，最新的不可见。
+        app.chat_scroll = usize::MAX;
+        let top = render_text(80, 20, &app);
+        assert!(top.contains("message-00"), "{top}");
+        assert!(!top.contains("message-39"), "{top}");
+    }
+}
+
+#[cfg(test)]
 mod sidebar_render_tests {
     use super::super::render;
     use crate::tui::state::{App, SidebarMode};
