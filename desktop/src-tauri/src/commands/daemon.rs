@@ -55,7 +55,7 @@ pub async fn set_daemon_connection_mode(mode: String) -> Result<(), String> {
 /// 在现有 TOML 文本上更新 `[daemon].mode`，返回完整新文本（纯函数，可测）。
 fn set_daemon_mode_in_toml(existing: &str, mode: &str) -> Result<String, String> {
     let mut doc = existing
-        .parse::<toml_edit::Document>()
+        .parse::<toml_edit::DocumentMut>()
         .map_err(|e| format!("现有 config.toml 解析失败（拒绝静默改坏）: {e}"))?;
     doc["daemon"]["mode"] = toml_edit::value(mode);
     Ok(doc.to_string())
@@ -428,9 +428,9 @@ mod tests {
     #[test]
     fn daemon_mode_toml_creates_section_on_empty_config() {
         let out = set_daemon_mode_in_toml("", "shared").unwrap();
-        // 不变量：输出可解析回 daemon.mode == shared（toml_edit 0.20 对空文档
+        // 不变量：输出可解析回 daemon.mode == shared（toml_edit 对空文档
         // 建表的序列化形态不承诺表头文本，锚定语义而非字节）。
-        let doc = out.parse::<toml_edit::Document>().expect("parse back");
+        let doc = out.parse::<toml_edit::DocumentMut>().expect("parse back");
         let mode = doc["daemon"]["mode"].as_str().expect("daemon.mode 存在");
         assert_eq!(mode, "shared");
         assert!(out.contains("shared"), "输出含模式值: {out}");

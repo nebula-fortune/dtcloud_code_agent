@@ -148,7 +148,7 @@ fn render_config_toml(
     providers: &[serde_json::Value],
 ) -> Result<String, String> {
     let mut doc = existing
-        .parse::<toml_edit::Document>()
+        .parse::<toml_edit::DocumentMut>()
         .map_err(|e| format!("解析现有配置失败: {e}"))?;
 
     doc["default_model"] = toml_edit::value(default_model);
@@ -556,7 +556,7 @@ allow_all = false
         );
 
         // 结构化解析回读：键值落在正确位置（行为兼容 load_or_auto 的读取路径）
-        let doc = out.parse::<toml_edit::Document>().unwrap();
+        let doc = out.parse::<toml_edit::DocumentMut>().unwrap();
         assert_eq!(doc["default_model"].as_str(), Some("deepseek"));
         assert_eq!(doc["tools"]["shell"].as_bool(), Some(true));
         assert_eq!(doc["permissions"]["allow_all"].as_bool(), Some(false));
