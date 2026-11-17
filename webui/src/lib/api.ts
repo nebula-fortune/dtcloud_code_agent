@@ -221,19 +221,32 @@ export async function* streamChat(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
+  // Index of the first byte not yet scanned for the "\n\n" delimiter. Kept so
+  // each chunk only scans its new bytes instead of rescanning the whole
+  // buffer (`split` per chunk made a long turn O(n²)).
+  let scanFrom = 0;
 
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     buf += decoder.decode(value, { stream: true });
 
-    const events = buf.split("\n\n");
-    buf = events.pop() || "";
-
-    for (const ev of events) {
-      const parsed = parseSseEvent(ev);
+    let consumed = 0;
+    let sep = buf.indexOf("\n\n", scanFrom);
+    while (sep !== -1) {
+      const parsed = parseSseEvent(buf.slice(consumed, sep));
       if (parsed) yield parsed;
+      consumed = sep + 2;
+      sep = buf.indexOf("\n\n", consumed);
     }
+
+    if (consumed > 0) {
+      buf = buf.slice(consumed);
+    }
+    // Whatever is left holds no complete delimiter, so only the final byte can
+    // still start one straddling the next chunk boundary. Resuming there keeps
+    // long frames linear too.
+    scanFrom = Math.max(0, buf.length - 1);
   }
 
   // The server's last event may not end with the blank-line delimiter;

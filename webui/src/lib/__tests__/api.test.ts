@@ -67,6 +67,26 @@ describe("streamChat SSE parsing", () => {
     expect(events).toEqual([{ type: "text", data: "hello\nworld" }]);
   });
 
+  it("reassembles a blank-line delimiter split across chunks", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(sseResponse("event: text\ndata: one\n", "\nevent: text\ndata: two\n\n"))
+    );
+    const events = await collect(streamChat("s1", "hi"));
+    expect(events).toEqual([
+      { type: "text", data: "one" },
+      { type: "text", data: "two" },
+    ]);
+  });
+
+  it("dispatches every frame when one chunk holds many events", async () => {
+    const frames = Array.from({ length: 50 }, (_, i) => `event: text\ndata: ${i}\n\n`);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse(...frames)));
+    const events = await collect(streamChat("s1", "hi"));
+    expect(events).toHaveLength(50);
+    expect(events[49]).toEqual({ type: "text", data: "49" });
+  });
+
   it("keeps event dispatch for tool_call, done, and error unchanged", async () => {
     vi.stubGlobal(
       "fetch",
