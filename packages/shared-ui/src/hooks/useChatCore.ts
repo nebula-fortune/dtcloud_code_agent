@@ -228,6 +228,19 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
 
   // ── rAF 合帧 ──
 
+  /**
+   * 提交自上次 flush 后新增的 reasoning chunk。
+   * 不能用 `chunks.join("")`：那会在每一帧重新拷贝全部已累积文本，
+   * 长推理流下仍是 O(n²)。这里只拼接增量并用函数式更新追加。
+   */
+  const commitReasoningDelta = useCallback(() => {
+    const chunks = reasoningChunksRef.current;
+    if (chunks.length === committedReasoningLenRef.current) return;
+    const delta = chunks.slice(committedReasoningLenRef.current).join("");
+    committedReasoningLenRef.current = chunks.length;
+    setReasoning((prev) => prev + delta);
+  }, []);
+
   const flushFrame = useCallback(() => {
     rafIdRef.current = null;
     // 竞态修复：卸载（如流式中点击 New Session）后已排队的 rAF 仍可能执行，
@@ -235,16 +248,13 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
     if (!isMountedRef.current) return;
     const chunks = textChunksRef.current;
     if (chunks.length !== committedChunkCountRef.current) {
+      // 只追加新增 chunk；`join("")` 全量重拼会让每帧拷贝整个回复。
+      committedTextRef.current += chunks.slice(committedChunkCountRef.current).join("");
       committedChunkCountRef.current = chunks.length;
-      committedTextRef.current = chunks.join("");
       setStreamingContent(committedTextRef.current);
     }
-    const reasoningChunks = reasoningChunksRef.current;
-    if (reasoningChunks.length !== committedReasoningLenRef.current) {
-      committedReasoningLenRef.current = reasoningChunks.length;
-      setReasoning(reasoningChunks.join(""));
-    }
-  }, []);
+    commitReasoningDelta();
+  }, [commitReasoningDelta]);
 
   const scheduleFrame = useCallback(() => {
     scheduleFrameCallback(rafIdRef, flushFrame);
@@ -257,12 +267,8 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
 
   /** 流终结路径（error/stop/中断）同步提交缓冲的 reasoning，避免滞留在 ref。 */
   const flushReasoningSync = useCallback(() => {
-    const reasoningChunks = reasoningChunksRef.current;
-    if (reasoningChunks.length !== committedReasoningLenRef.current) {
-      committedReasoningLenRef.current = reasoningChunks.length;
-      setReasoning(reasoningChunks.join(""));
-    }
-  }, []);
+    commitReasoningDelta();
+  }, [commitReasoningDelta]);
 
   const resetStreamingBuffers = useCallback(() => {
     textChunksRef.current = [];
