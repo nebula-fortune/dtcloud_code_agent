@@ -50,9 +50,14 @@ pub fn append_message(id: &str, msg: &Message) -> std::io::Result<()> {
             .ok()
             .flatten();
         let seq = max.unwrap_or(1);
+        // updated_at 直接在 INSERT 时写入：`sessions` 是消息表（PK (id,seq)），
+        // 旧实现的 `UPDATE ... WHERE id=?` 会把该会话所有消息行重写一遍，
+        // 长会话下每次追加都是 O(消息数) 的写放大。读取方（list_sessions /
+        // retention）用 MAX(updated_at)，单行写入即可得到同一语义。
+        // 显式赋值也统一了新建库与迁移库（ALTER 的 DEFAULT ''）的差异。
         tx.execute(
-            "INSERT INTO sessions (id, seq, role, content, tool_calls, tool_call_id, is_error)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO sessions (id, seq, role, content, tool_calls, tool_call_id, is_error, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, datetime('now'))",
             rusqlite::params![
                 id,
                 seq,
@@ -62,10 +67,6 @@ pub fn append_message(id: &str, msg: &Message) -> std::io::Result<()> {
                 msg.tool_call_id.as_deref().unwrap_or(""),
                 is_error,
             ],
-        )?;
-        tx.execute(
-            "UPDATE sessions SET updated_at = datetime('now') WHERE id = ?1",
-            rusqlite::params![id],
         )?;
         tx.commit()?;
         Ok(())

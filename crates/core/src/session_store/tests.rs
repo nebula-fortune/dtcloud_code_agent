@@ -66,6 +66,54 @@ fn append_and_load() {
 }
 
 #[test]
+fn append_message_does_not_rewrite_existing_rows() {
+    // 回归：append 曾用 `UPDATE sessions ... WHERE id=?` 重写整个会话的所有
+    // 消息行（O(消息数) 写放大）。现在 updated_at 随单行 INSERT 写入，历史
+    // 行的值必须保持不变。
+    let _db = temp_db();
+    let sid = format!("append-o1-{}", new_session_id());
+    append_message(&sid, &Message::user("first")).unwrap();
+    super::schema::with_db(|conn| {
+        conn.execute(
+            "UPDATE sessions SET updated_at = '2000-01-01 00:00:00' WHERE id = ?1 AND seq = 1",
+            rusqlite::params![sid],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    append_message(&sid, &Message::user("second")).unwrap();
+
+    let rows: Vec<(i64, String)> = super::schema::with_db(|conn| {
+        let mut stmt =
+            conn.prepare("SELECT seq, updated_at FROM sessions WHERE id = ?1 ORDER BY seq")?;
+        let rows = stmt
+            .query_map(rusqlite::params![sid], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })
+    .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows[0].1, "2000-01-01 00:00:00",
+        "旧行 updated_at 不应被追加操作重写"
+    );
+    assert!(
+        !rows[1].1.is_empty(),
+        "新行必须显式写入 updated_at（迁移库 ALTER DEFAULT '' 回归）"
+    );
+
+    let info = list_sessions()
+        .unwrap()
+        .into_iter()
+        .find(|session| session.id == sid)
+        .expect("session should be listed");
+    assert_eq!(info.message_count, 2);
+    assert!(!info.updated_at.is_empty());
+    delete_session(&sid).unwrap();
+}
+
+#[test]
 fn list_sessions_works() {
     let _db = temp_db();
     let sid = format!("list-{}", new_session_id());
