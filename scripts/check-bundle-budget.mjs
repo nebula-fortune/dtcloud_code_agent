@@ -67,7 +67,12 @@ const budgets = [
       // 2026-11-04 设置中心「模型」分区静态加载（2700093）：entry 281 →
       // 285.2 KiB。新基线 288 KiB；后续懒加载可回收（见 maxTotal 注释）。
       { label: "entry", match: /^index-.*\.js$/, max: 288 * KB },
-      { label: "chat", match: /^ChatPanel-.*\.js$/, max: 45 * KB },
+      // 2026-11-17 批量 2/3 聊天性能改动（MessageBubble 渲染结果 useMemo、
+      // useChatCore 只追加增量 chunk）后，Windows 本机 ChatPanel 46086 B，
+      // 较 45 KiB 基线多 6 B（改动前 46064 B，余量本就只有 16 B）。
+      // 无产品代码可拆（slashCommands/工具摘要均被入口静态引用），按亚 KiB
+      // 平台微差先例把基线放到 46 KiB，恢复约 1 KiB 余量。
+      { label: "chat", match: /^ChatPanel-.*\.js$/, max: 46 * KB },
       { label: "markdown", match: /^markdown-runtime-.*\.js$/, max: 80 * KB },
     ],
   },
