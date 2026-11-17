@@ -462,6 +462,11 @@ fn strip_known_template_tokens(s: &str) -> String {
         "<think>",
         "</think>",
     ];
+    // 绝大多数 delta 不含任何特殊 token：先做无分配的预检，命中才走替换，
+    // 避免每个 chunk 都跑 9 次 `replace`（每次都会克隆整串）。
+    if !KNOWN.iter().any(|tok| s.contains(tok)) {
+        return s.to_string();
+    }
     let mut out = s.to_string();
     for tok in KNOWN {
         out = out.replace(tok, "");
@@ -633,5 +638,8 @@ mod tests {
         assert_eq!(strip_known_template_tokens(dirty), "real answer");
         let clean = "普通文本";
         assert_eq!(strip_known_template_tokens(clean), "普通文本");
+        // 预检不能误伤普通尖括号文本（代码、HTML 片段很常见）。
+        let angle = "if a < b && c > d { }";
+        assert_eq!(strip_known_template_tokens(angle), angle);
     }
 }
