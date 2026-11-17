@@ -211,7 +211,13 @@ pub async fn chat(
         &super::default_system_prompt(),
     );
     // 长期记忆注入（G1）：MEMORY 摘要 + 最近条目拼进 system 上下文。
-    if let Some(mem_ctx) = super::memory_injection_block() {
+    // 打开 SQLite 与 legacy 目录迁移都是同步 IO，放到阻塞线程执行，避免
+    // 卡住 tokio runtime（与下方 dtcloud context 的 spawn_blocking 一致）。
+    if let Some(mem_ctx) = tokio::task::spawn_blocking(super::memory_injection_block)
+        .await
+        .ok()
+        .flatten()
+    {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&mem_ctx);
     }
@@ -314,7 +320,12 @@ pub async fn chat_tui(
         &super::default_system_prompt(),
     );
     // 长期记忆注入（G1）：MEMORY 摘要 + 最近条目拼进 system 上下文。
-    if let Some(mem_ctx) = super::memory_injection_block() {
+    // 同步 SQLite/文件 IO 放阻塞线程，避免卡住 tokio runtime。
+    if let Some(mem_ctx) = tokio::task::spawn_blocking(super::memory_injection_block)
+        .await
+        .ok()
+        .flatten()
+    {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&mem_ctx);
     }
