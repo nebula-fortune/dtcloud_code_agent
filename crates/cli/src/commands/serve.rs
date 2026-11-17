@@ -869,7 +869,9 @@ fn fuzzy_project_file_paths(cwd: &std::path::Path, query: &str) -> Vec<String> {
     // 每键全仓递归 read_dir；失效语义见 fs_cache.rs（mtime 指纹 + TTL 兜底）。
     let all_files = super::fs_cache::cached_project_file_paths(cwd);
     let mut scored = Vec::new();
-    for relative in all_files {
+    // 清单是共享快照：只对命中的 ≤50 条结果克隆路径，避免每次按键深拷贝
+    // 全量文件列表（可达 20k 条）。
+    for relative in all_files.iter() {
         if let Some(score) = fuzzy_path_score(&relative.to_lowercase(), &query) {
             scored.push((score, relative));
         }
@@ -877,12 +879,12 @@ fn fuzzy_project_file_paths(cwd: &std::path::Path, query: &str) -> Vec<String> {
     scored.sort_by(|a, b| {
         a.0.cmp(&b.0)
             .then_with(|| a.1.len().cmp(&b.1.len()))
-            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.1.cmp(b.1))
     });
     scored
         .into_iter()
         .take(MAX_RESULTS)
-        .map(|(_, path)| path)
+        .map(|(_, path)| path.clone())
         .collect()
 }
 
