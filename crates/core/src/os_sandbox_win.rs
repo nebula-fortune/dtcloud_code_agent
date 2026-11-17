@@ -23,6 +23,10 @@
 use crate::os_sandbox::{OsSandboxMode, OsSandboxPolicy, PROTECTED_BASENAMES};
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 use windows_sys::core::{PCWSTR, PWSTR};
 use windows_sys::Win32::Foundation::LocalFree;
@@ -41,7 +45,7 @@ use windows_sys::Win32::Storage::FileSystem::ReadFile;
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{
     CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken,
-    WaitForSingleObject, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW,
+    TerminateProcess, WaitForSingleObject, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW,
 };
 
 pub(crate) type RawHandle = *mut core::ffi::c_void;
@@ -423,6 +427,71 @@ pub fn run_capture(
     let stderr = err_reader.join().unwrap_or_default();
 
     let code = wait_process(&mut pi);
+    unsafe {
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+    }
+    Ok(RestrictedOutput {
+        stdout,
+        stderr,
+        code,
+    })
+}
+
+/// [`run_capture`] 的可取消版本。
+///
+/// `run_capture` 用 INFINITE 等待子进程并阻塞读管道，调用方的 tokio 超时
+/// 只会放弃等待，子进程与阻塞线程仍会继续运行。本版本另起看门线程轮询
+/// `cancel`，触发后 `TerminateProcess` 结束子进程——管道随即 EOF，
+/// `wait_process` 返回，阻塞任务得以释放进程句柄。
+pub fn run_capture_cancellable(
+    policy: &OsSandboxPolicy,
+    command_line: &str,
+    cwd: Option<&Path>,
+    env_pairs: &[(String, String)],
+    cancel: &CancellationToken,
+) -> io::Result<RestrictedOutput> {
+    let prepared = prepare(policy)?;
+    let (out_read, out_write) = make_pipe()?;
+    let (err_read, err_write) = make_pipe()?;
+    let mut pi = spawn_restricted(
+        &prepared,
+        command_line,
+        cwd,
+        env_pairs,
+        Some(out_write.raw()),
+        Some(err_write.raw()),
+    )?;
+    drop(out_write);
+    drop(err_write);
+
+    // 裸指针非 Send：句柄值是进程级资源，转 usize 传给看门线程。
+    let process = pi.hProcess as usize;
+    let done = Arc::new(AtomicBool::new(false));
+    let watcher = {
+        let done = Arc::clone(&done);
+        let cancel = cancel.clone();
+        std::thread::spawn(move || {
+            while !done.load(Ordering::Acquire) {
+                if cancel.is_cancelled() {
+                    unsafe {
+                        TerminateProcess(process as HANDLE, 1);
+                    }
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        })
+    };
+
+    let err_reader = std::thread::spawn(move || read_pipe_to_end(&err_read));
+    let stdout = read_pipe_to_end(&out_read);
+    let stderr = err_reader.join().unwrap_or_default();
+
+    let code = wait_process(&mut pi);
+    // 先通知看门线程退出并 join，之后才能安全关闭进程句柄。
+    done.store(true, Ordering::Release);
+    let _ = watcher.join();
     unsafe {
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
