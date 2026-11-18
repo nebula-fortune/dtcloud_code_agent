@@ -430,6 +430,26 @@ fn verify_bash_with_build_failed_keyword_returns_true() {
     );
 }
 
+/// 构建失败信号按 ASCII 大小写不敏感匹配，常见噪音不误触发。
+#[test]
+fn build_failure_signal_matches_ascii_case_insensitively() {
+    assert!(has_build_failure_signal("error[E0308]: mismatched types"));
+    assert!(has_build_failure_signal("Compilation FAILED after 3s"));
+    assert!(has_build_failure_signal("make: *** [all] Error 2"));
+    // grep 结果里出现 "failed" 不是构建失败。
+    assert!(!has_build_failure_signal("test_failed.py:12: nothing here"));
+    assert!(!has_build_failure_signal("ok"));
+}
+
+/// 非 ASCII 输出保留 Unicode 小写语义（如 U+212A 小写为 `k`）。
+#[test]
+fn build_failure_signal_keeps_unicode_fallback() {
+    assert!(has_build_failure_signal("构建输出：BUILD FAILED"));
+    // U+212A KELVIN SIGN 的 Unicode 小写是 'k'，字节级 ASCII 匹配不会命中。
+    assert!(has_build_failure_signal("TAS\u{212A} FAILED WITH EXIT 1"));
+    assert!(!has_build_failure_signal("编译成功，没有问题"));
+}
+
 /// Already injected a verify prompt this turn → don't re-inject.
 #[test]
 fn verify_already_injected_returns_false() {
