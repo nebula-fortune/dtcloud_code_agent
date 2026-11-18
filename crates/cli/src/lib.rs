@@ -6,5 +6,6 @@
 //! subcommands without going through the CLI surface.
 
 pub mod commands;
+pub mod text_match;
 pub mod tui;
 pub mod webui;

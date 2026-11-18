@@ -1,6 +1,7 @@
 //! `DTCode` CLI: the main entry point.
 
 mod commands;
+mod text_match;
 mod tui;
 mod webui;
 

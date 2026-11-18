@@ -4,6 +4,7 @@ use chrono::Local;
 use ratatui::style::Color;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 
 /// A wall-clock timestamp (local time) captured when a message is created,
@@ -365,12 +366,12 @@ pub fn file_name(path: &str) -> String {
     }
 }
 
+/// 侧栏可见条目：(缩进层级, 显示名, 完整路径, 是否目录, 是否展开)。
+pub type FileTreeEntry = (usize, String, String, bool, bool);
+
 /// Flatten a file tree into an ordered list of visible entries for rendering.
 /// Each entry contains: indentation level, display name, full path, is_dir, is_expanded.
-pub fn flatten_dir_tree(
-    paths: &[String],
-    expanded: &HashSet<String>,
-) -> Vec<(usize, String, String, bool, bool)> {
+pub fn flatten_dir_tree(paths: &[String], expanded: &HashSet<String>) -> Vec<FileTreeEntry> {
     use std::collections::BTreeMap;
     // Build a trie: for each path, split into components
     let mut children: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -409,14 +410,14 @@ pub fn flatten_dir_tree(
     }
 
     // Walk the tree in-order
-    let mut result: Vec<(usize, String, String, bool, bool)> = Vec::new();
+    let mut result: Vec<FileTreeEntry> = Vec::new();
     fn walk(
         dir: &str,
         depth: usize,
         children: &BTreeMap<String, Vec<String>>,
         dirs: &HashSet<String>,
         expanded: &HashSet<String>,
-        result: &mut Vec<(usize, String, String, bool, bool)>,
+        result: &mut Vec<FileTreeEntry>,
     ) {
         if let Some(entries) = children.get(dir) {
             // Sort: dirs first, then files
@@ -463,7 +464,7 @@ pub fn visible_file_entries(
     paths: &[String],
     expanded: &HashSet<String>,
     query: &str,
-) -> Vec<(usize, String, String, bool, bool)> {
+) -> Vec<FileTreeEntry> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         flatten_dir_tree(paths, expanded)
@@ -478,9 +479,19 @@ pub fn visible_file_entries(
         flatten_dir_tree(paths, &all_dirs)
             .into_iter()
             .filter(|(_, name, path, _, _)| {
-                name.to_lowercase().contains(&query) || path.to_lowercase().contains(&query)
+                contains_folded(name, &query) || contains_folded(path, &query)
             })
             .collect()
+    }
+}
+
+/// 按已小写化的 needle 判断包含关系：ASCII 路径逐字节比较，无需分配；
+/// 非 ASCII 路径保留整体转小写再匹配的语义。
+fn contains_folded(haystack: &str, lower_needle: &str) -> bool {
+    if haystack.is_ascii() {
+        crate::text_match::find_ignore_ascii_case(haystack, lower_needle).is_some()
+    } else {
+        haystack.to_lowercase().contains(lower_needle)
     }
 }
 
@@ -549,7 +560,7 @@ impl FilePicker {
         let q = self.query.to_lowercase();
         let mut matched: Vec<(usize, String)> = all_files
             .iter()
-            .filter_map(|f| fuzzy_file_score(&f.to_lowercase(), &q).map(|score| (score, f.clone())))
+            .filter_map(|f| fuzzy_file_score(f, &q).map(|score| (score, f.clone())))
             .collect();
         matched.sort_by(|a, b| {
             a.0.cmp(&b.0)
@@ -575,6 +586,30 @@ impl FilePicker {
 }
 
 fn fuzzy_file_score(path: &str, query: &str) -> Option<usize> {
+    if path.is_ascii() {
+        return fuzzy_file_score_ascii(path, query);
+    }
+    fuzzy_file_score_lowercased(&path.to_lowercase(), query)
+}
+
+/// ASCII 快路径：`query` 已小写，逐字节匹配且不分配路径副本。
+fn fuzzy_file_score_ascii(path: &str, query: &str) -> Option<usize> {
+    use crate::text_match::{find_ignore_ascii_case, subsequence_gaps_ignore_ascii_case};
+    if let Some(index) = find_ignore_ascii_case(path, query) {
+        let basename = path.rsplit('/').next().unwrap_or(path);
+        return Some(
+            index
+                + if find_ignore_ascii_case(basename, query).is_some() {
+                    0
+                } else {
+                    100
+                },
+        );
+    }
+    Some(200 + subsequence_gaps_ignore_ascii_case(path, query)?)
+}
+
+fn fuzzy_file_score_lowercased(path: &str, query: &str) -> Option<usize> {
     if let Some(index) = path.find(query) {
         let basename = path.rsplit('/').next().unwrap_or(path);
         return Some(index + if basename.contains(query) { 0 } else { 100 });
@@ -787,6 +822,10 @@ pub struct App {
     pub file_explorer_selected: usize,
     /// Expanded directories in the file explorer.
     pub expanded_dirs: HashSet<String>,
+    /// 侧栏可见条目缓存。扁平化文件树是 O(路径数×深度) 的分配密集型操作，
+    /// 每帧重算会在流式输出期间持续占用主线程；文件清单、展开目录或搜索词
+    /// 变化时必须失效（见 `invalidate_file_tree`）。
+    file_tree_cache: std::cell::RefCell<Option<Arc<Vec<FileTreeEntry>>>>,
     /// Whether model auto-routing is enabled (/route or /model auto).
     pub routing_enabled: bool,
 }
@@ -807,6 +846,41 @@ impl App {
         }
         self.sidebar_mode = mode;
         save_sidebar_mode(mode);
+    }
+
+    /// 侧栏可见条目（扁平化文件树）。构建成本高，按状态变更失效缓存后复用，
+    /// 渲染与键盘/鼠标导航共用同一份快照。
+    pub fn file_tree_entries(&self) -> Arc<Vec<FileTreeEntry>> {
+        if let Some(cached) = self.file_tree_cache.borrow().as_ref() {
+            return Arc::clone(cached);
+        }
+        let entries = Arc::new(visible_file_entries(
+            &self.all_files,
+            &self.expanded_dirs,
+            &self.file_search_query,
+        ));
+        *self.file_tree_cache.borrow_mut() = Some(Arc::clone(&entries));
+        entries
+    }
+
+    /// 修改侧栏搜索词并失效缓存；所有写入入口统一走这里，避免遗留旧快照。
+    pub fn mutate_file_search(&mut self, f: impl FnOnce(&mut String)) {
+        f(&mut self.file_search_query);
+        self.invalidate_file_tree();
+    }
+
+    /// 设置目录展开状态并失效侧栏缓存。
+    pub fn set_dir_expanded(&mut self, path: &str, expanded: bool) {
+        if expanded {
+            self.expanded_dirs.insert(path.to_string());
+        } else {
+            self.expanded_dirs.remove(path);
+        }
+        self.invalidate_file_tree();
+    }
+
+    fn invalidate_file_tree(&mut self) {
+        self.file_tree_cache.replace(None);
     }
 
     pub fn new() -> Self {
@@ -857,6 +931,7 @@ impl App {
             file_explorer_focused: false,
             file_explorer_selected: 0,
             expanded_dirs: HashSet::new(),
+            file_tree_cache: std::cell::RefCell::new(None),
             routing_enabled: false,
         }
     }
@@ -1009,13 +1084,40 @@ impl App {
             .collect();
         paths.sort();
         self.all_files = paths;
+        self.invalidate_file_tree();
     }
 }
 
 #[cfg(test)]
 mod sidebar_tests {
-    use super::{parse_sidebar_mode, visible_file_entries, SidebarMode};
+    use super::{fuzzy_file_score, parse_sidebar_mode, visible_file_entries, SidebarMode};
     use std::collections::HashSet;
+
+    #[test]
+    fn visible_entries_filter_matches_case_insensitively() {
+        let paths = vec!["Src/Main.RS".to_string(), "README.md".to_string()];
+        let matches = visible_file_entries(&paths, &HashSet::new(), "main.rs");
+
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].2, "Src/Main.RS");
+    }
+
+    #[test]
+    fn fuzzy_file_score_matches_ascii_case_insensitively() {
+        assert_eq!(
+            fuzzy_file_score("Src/Main.RS", "main"),
+            fuzzy_file_score("src/main.rs", "main")
+        );
+        assert_eq!(
+            fuzzy_file_score("Src/Main.RS", "smr"),
+            fuzzy_file_score("src/main.rs", "smr")
+        );
+        // 非 ASCII 路径保留整体转小写的回退语义。
+        assert_eq!(
+            fuzzy_file_score("文档/Src/Main.RS", "main"),
+            fuzzy_file_score("文档/src/main.rs", "main")
+        );
+    }
 
     #[test]
     fn sidebar_mode_cycles_through_all_states() {

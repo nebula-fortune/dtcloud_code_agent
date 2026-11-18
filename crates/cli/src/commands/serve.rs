@@ -872,7 +872,7 @@ fn fuzzy_project_file_paths(cwd: &std::path::Path, query: &str) -> Vec<String> {
     // 清单是共享快照：只对命中的 ≤50 条结果克隆路径，避免每次按键深拷贝
     // 全量文件列表（可达 20k 条）。
     for relative in all_files.iter() {
-        if let Some(score) = fuzzy_path_score(&relative.to_lowercase(), &query) {
+        if let Some(score) = fuzzy_path_score(relative, &query) {
             scored.push((score, relative));
         }
     }
@@ -888,7 +888,32 @@ fn fuzzy_project_file_paths(cwd: &std::path::Path, query: &str) -> Vec<String> {
         .collect()
 }
 
+/// `query` 必须是已小写的查询串。ASCII 路径走无分配快路径，
+/// 避免每键为全仓每个路径 `to_lowercase()`。
 fn fuzzy_path_score(path: &str, query: &str) -> Option<usize> {
+    if path.is_ascii() {
+        return fuzzy_path_score_ascii(path, query);
+    }
+    fuzzy_path_score_lowercased(&path.to_lowercase(), query)
+}
+
+fn fuzzy_path_score_ascii(path: &str, query: &str) -> Option<usize> {
+    use crate::text_match::{find_ignore_ascii_case, subsequence_gaps_ignore_ascii_case};
+    if let Some(index) = find_ignore_ascii_case(path, query) {
+        let basename = path.rsplit('/').next().unwrap_or(path);
+        return Some(
+            index
+                + if find_ignore_ascii_case(basename, query).is_some() {
+                    0
+                } else {
+                    100
+                },
+        );
+    }
+    Some(200 + subsequence_gaps_ignore_ascii_case(path, query)?)
+}
+
+fn fuzzy_path_score_lowercased(path: &str, query: &str) -> Option<usize> {
     if let Some(index) = path.find(query) {
         let basename = path.rsplit('/').next().unwrap_or(path);
         return Some(index + if basename.contains(query) { 0 } else { 100 });
@@ -1981,6 +2006,14 @@ mod tests {
 
         assert_eq!(results, vec!["src/file_context.rs"]);
         assert_eq!(fuzzy_path_score("src/main.rs", "main"), Some(4));
+        // 大小写不敏感：ASCII 路径走无分配快路径，得分与全小写路径一致。
+        assert_eq!(fuzzy_path_score("src/Main.RS", "main"), Some(4));
+        assert_eq!(fuzzy_path_score("src/Main.RS", "smr"), Some(207));
+        // 非 ASCII 路径保留整体转小写的回退语义。
+        assert_eq!(
+            fuzzy_path_score("文档/Src/Main.RS", "main"),
+            fuzzy_path_score("文档/src/main.rs", "main")
+        );
     }
 
     #[tokio::test]
