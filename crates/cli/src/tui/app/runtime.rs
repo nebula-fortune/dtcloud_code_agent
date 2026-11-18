@@ -494,6 +494,12 @@ impl TuiRuntime {
             // 字段级拆分借用：turn future 占 agent/app/shared_terminal，
             // select 的另一分支要同时读 rx / pause，不能走 &mut self 方法。
             let mut pending_tools = VecDeque::new();
+            // 文本/推理增量是每 token 一条的高频事件：合并为约 20fps 重绘，
+            // 避免终端 IO 挤占流式期间的主线程。工具、摘要、终态事件立即重绘；
+            // turn 返回后主循环顶部还会再画一次最终状态，丢弃的末次增量不会
+            // 留下过期画面。
+            const STREAM_DRAW_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+            let mut last_draw: Option<std::time::Instant> = None;
             let app = &mut self.app;
             let shared_terminal = &self.shared_terminal;
             let agent = &mut self.agent;
@@ -501,11 +507,20 @@ impl TuiRuntime {
             let pause = &self.pause;
             let turn = run_agent_turn(agent, input, move |event| {
                 update_active_tool(app, &mut pending_tools, event);
+                let coalesce = matches!(
+                    event,
+                    dtcloud_code_core::agent::StreamEvent::TextDelta(_)
+                        | dtcloud_code_core::agent::StreamEvent::ReasoningDelta(_)
+                );
+                if coalesce && last_draw.is_some_and(|t| t.elapsed() < STREAM_DRAW_INTERVAL) {
+                    return;
+                }
                 shared_terminal
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .draw(|f| ui::render(f, app))
                     .ok();
+                last_draw = Some(std::time::Instant::now());
             });
             tokio::pin!(turn);
             let mut rx_open = true;
