@@ -96,15 +96,24 @@ pub(super) fn render_chat(f: &mut Frame, app: &App, area: Rect) {
     });
 
     // Pass 1: 只取每条 entry 的行数（命中缓存时零克隆），据此算出 tail-anchored
-    // 可见窗口。历史上限不再取决于会话长度。
+    // 可见窗口。历史上限不再取决于会话长度。顺带缓存非 Thinking 条目的指纹，
+    // 供 pass 2 复用，避免可见条目（往往是最长的那条）每帧被完整哈希两次。
+    let mut fingerprints: Vec<u64> = Vec::with_capacity(app.entries.len());
     let heights: Vec<usize> = app
         .entries
         .iter()
         .enumerate()
         .map(|(i, entry)| {
+            let fingerprint = if matches!(entry, ChatEntry::Thinking { .. }) {
+                0
+            } else {
+                entry_fingerprint(entry)
+            };
+            fingerprints.push(fingerprint);
             with_cached_entry(
                 i,
                 entry,
+                fingerprint,
                 app.active_tool.as_ref(),
                 inner_width,
                 dark,
@@ -127,6 +136,7 @@ pub(super) fn render_chat(f: &mut Frame, app: &App, area: Rect) {
             visible.extend(with_cached_entry(
                 i,
                 entry,
+                fingerprints[i],
                 app.active_tool.as_ref(),
                 inner_width,
                 dark,
@@ -164,10 +174,11 @@ fn visible_window(total: usize, content_height: usize, scroll: usize) -> (usize,
 
 /// 取第 `i` 条 entry 的渲染结果：命中缓存（宽度/主题/内容指纹一致）直接交给
 /// `f` 使用，未命中走 `render_entry` 全量渲染并写回缓存。`Thinking` 含实时
-/// 时钟，永不缓存，每帧重渲。
+/// 时钟，永不缓存，每帧重渲。`fingerprint` 由调用方（pass 1）预先算好传入。
 fn with_cached_entry<T>(
     index: usize,
     entry: &ChatEntry,
+    fingerprint: u64,
     active_tool: Option<&(String, std::time::Instant)>,
     width: usize,
     dark: bool,
@@ -177,7 +188,6 @@ fn with_cached_entry<T>(
         let lines = render_entry(entry, active_tool, width);
         return f(&lines);
     }
-    let fingerprint = entry_fingerprint(entry);
     CHAT_RENDER_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.len() <= index {
