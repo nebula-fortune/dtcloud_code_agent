@@ -12,7 +12,6 @@ use ratatui::{
     Frame,
 };
 use std::cell::RefCell;
-use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use unicode_width::UnicodeWidthStr;
 
@@ -33,9 +32,40 @@ thread_local! {
     static CHAT_RENDER_CACHE: RefCell<Vec<Option<CachedEntryLines>>> = const { RefCell::new(Vec::new()) };
 }
 
+/// 缓存指纹专用哈希器：fxhash 风格的字块乘异或，比标准库 SipHash 快数倍。
+/// 只服务于渲染缓存的命中判断——碰撞（概率约 2^-64）最坏结果是少刷新一次
+/// 画面，不承担哈希表抗攻击职责，因此不需要 SipHash 的密码学强度。
+struct FingerprintHasher(u64);
+
+impl FingerprintHasher {
+    const SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
+
+    fn new() -> Self {
+        Self(Self::SEED)
+    }
+}
+
+impl Hasher for FingerprintHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in chunks.by_ref() {
+            let mut word = [0u8; 8];
+            word.copy_from_slice(chunk);
+            self.0 = (self.0.rotate_left(5) ^ u64::from_le_bytes(word)).wrapping_mul(Self::SEED);
+        }
+        for &byte in chunks.remainder() {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(byte)).wrapping_mul(Self::SEED);
+        }
+    }
+}
+
 /// 决定渲染输出的 entry 字段的廉价指纹（内容哈希），用于缓存命中判断。
 fn entry_fingerprint(entry: &ChatEntry) -> u64 {
-    let mut h = DefaultHasher::new();
+    let mut h = FingerprintHasher::new();
     std::mem::discriminant(entry).hash(&mut h);
     match entry {
         ChatEntry::User { content, ts } | ChatEntry::Assistant { content, ts } => {
@@ -566,7 +596,46 @@ fn render_summary_line(
 
 #[cfg(test)]
 mod tests {
-    use super::visible_window;
+    use super::{entry_fingerprint, visible_window};
+    use crate::tui::state::ChatEntry;
+
+    #[test]
+    fn fingerprint_is_stable_and_tracks_content_fields() {
+        let base = ChatEntry::User {
+            content: "alpha".to_string(),
+            ts: "1".to_string(),
+        };
+        let same = ChatEntry::User {
+            content: "alpha".to_string(),
+            ts: "1".to_string(),
+        };
+        let other_content = ChatEntry::User {
+            content: "beta".to_string(),
+            ts: "1".to_string(),
+        };
+        let other_ts = ChatEntry::User {
+            content: "alpha".to_string(),
+            ts: "2".to_string(),
+        };
+        assert_eq!(entry_fingerprint(&base), entry_fingerprint(&same));
+        assert_ne!(entry_fingerprint(&base), entry_fingerprint(&other_content));
+        assert_ne!(entry_fingerprint(&base), entry_fingerprint(&other_ts));
+    }
+
+    #[test]
+    fn fingerprint_distinguishes_long_tail_edits() {
+        // 4KB 内容仅在末尾不同：字块哈希必须覆盖全书，不能只看前缀。
+        let prefix = "x".repeat(4096);
+        let a = ChatEntry::Assistant {
+            content: format!("{prefix}-a"),
+            ts: String::new(),
+        };
+        let b = ChatEntry::Assistant {
+            content: format!("{prefix}-b"),
+            ts: String::new(),
+        };
+        assert_ne!(entry_fingerprint(&a), entry_fingerprint(&b));
+    }
 
     #[test]
     fn window_anchors_to_tail_and_clamps_to_top() {
