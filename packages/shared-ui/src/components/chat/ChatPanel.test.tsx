@@ -128,6 +128,28 @@ describe("ChatPanel", () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
+  it("offers regenerate only on the last assistant bubble when supported", () => {
+    const regenerate = vi.fn();
+    renderPanel(
+      chatState({
+        messages: [
+          message({ id: "u1", role: "user", content: "q1" }),
+          message({ id: "a1", role: "assistant", content: "a1" }),
+          message({ id: "u2", role: "user", content: "q2" }),
+          message({ id: "a2", role: "assistant", content: "a2" }),
+        ],
+        turnStatus: "completed",
+        regenerateLastTurn: regenerate,
+        canRegenerate: true,
+      }),
+    );
+
+    const buttons = screen.getAllByRole("button", { name: "重新生成" });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]!);
+    expect(regenerate).toHaveBeenCalledTimes(1);
+  });
+
   it("renders the tool timeline with per-tool outcome and failure alert", () => {
     const annotations: ToolAnnotation[] = [
       { id: "t1", label: "bash", type: "result", success: true, durationMs: 800 },

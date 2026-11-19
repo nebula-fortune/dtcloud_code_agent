@@ -570,6 +570,7 @@ fn build_app_with_auth(state: AppState, require_auth: bool) -> axum::Router {
         .route("/api/health", get(health))
         .route("/api/chat", post(chat_handler))
         .route("/api/chat/stream", post(chat_stream_handler))
+        .route("/api/chat/regenerate", post(chat_regenerate_handler))
         .route("/api/chat/cancel", post(cancel_handler))
         .route("/api/chat/clear", post(clear_history_handler))
         .route("/api/session/new", post(new_session_handler))
@@ -1581,9 +1582,6 @@ async fn chat_stream_handler(
     headers: axum::http::HeaderMap,
     axum::extract::Json(body): axum::extract::Json<serde_json::Value>,
 ) -> Result<axum::response::Response, (axum::http::StatusCode, axum::Json<serde_json::Value>)> {
-    use axum::response::IntoResponse;
-    use futures::StreamExt;
-
     let message = body
         .get("message")
         .and_then(|v| v.as_str())
@@ -1592,19 +1590,63 @@ async fn chat_stream_handler(
     let session_id = require_session_id(&headers)?;
     let agent = require_existing_agent(&state, &session_id).await?;
     if message.trim().is_empty() {
-        let stream: std::pin::Pin<
-            Box<
-                dyn futures::Stream<
-                        Item = Result<axum::response::sse::Event, std::convert::Infallible>,
-                    > + Send,
-            >,
-        > = Box::pin(futures::stream::iter(vec![Ok(
-            axum::response::sse::Event::default()
-                .event("error")
-                .data("empty message"),
-        )]));
-        return Ok(axum::response::Sse::new(stream).into_response());
+        return Ok(sse_error_response("empty message"));
     }
+    Ok(start_turn_stream(
+        agent,
+        session_id,
+        StreamTurnAction::Send(message),
+    ))
+}
+
+/// 就地重新生成最后一轮（P2）：回滚到最后一条 user 消息后重跑，不新增
+/// user 行。与 `/api/chat/stream` 共用同一 SSE 管线与 `set_turn` 重入语义。
+async fn chat_regenerate_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::response::Response, ApiError> {
+    let session_id = require_session_id(&headers)?;
+    let agent = require_existing_agent(&state, &session_id).await?;
+    Ok(start_turn_stream(
+        agent,
+        session_id,
+        StreamTurnAction::Regenerate,
+    ))
+}
+
+/// 单条 error 事件的 SSE 响应（请求校验失败等未进入 turn 的场景）。
+fn sse_error_response(message: &str) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let stream: std::pin::Pin<
+        Box<
+            dyn futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>
+                + Send,
+        >,
+    > = Box::pin(futures::stream::iter(vec![Ok(
+        axum::response::sse::Event::default()
+            .event("error")
+            .data(message),
+    )]));
+    axum::response::Sse::new(stream).into_response()
+}
+
+/// 流式 turn 的启动动作：正常发送 vs 就地重新生成。
+enum StreamTurnAction {
+    Send(String),
+    Regenerate,
+}
+
+/// 建立 turn 事件管线（agent → hub → SSE）并启动 turn 任务，返回 SSE 响应。
+///
+/// 同一会话重入时 `set_turn` 会中止上一轮（既有语义），新旧连接互不影响
+/// 其他会话。
+fn start_turn_stream(
+    agent: ManagedAgent,
+    session_id: String,
+    action: StreamTurnAction,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    use futures::StreamExt;
 
     // Agent 侧 chunk sender 类型由 core 固定为 unbounded；M1b（RFC §3.1）
     // 在 agent 与 SSE 响应之间插入广播 hub：agent → pumper → hub（broadcast
@@ -1623,35 +1665,51 @@ async fn chat_stream_handler(
         tokio::sync::mpsc::channel::<dtcloud_code_core::agent::StreamEvent>(SSE_CHANNEL_CAPACITY);
     spawn_sse_forwarder(hub_rx, sse_tx, session_id.clone());
     let sid = session_id.clone();
+    let is_regenerate = matches!(action, StreamTurnAction::Regenerate);
+    // 保留一个发送端副本：重新生成可能在进入 turn 循环前失败（无 user 行、
+    // 回滚 I/O 失败），core 不会自发 Error 事件；补一条，避免客户端只看到
+    // 流关闭而拿不到原因。
+    let error_tx = agent_tx.clone();
     let handle = tokio::spawn(async move {
         let mut agent = agent.lock().await;
         // 立即释放上一条流的发送端，避免同一会话重入时旧 SSE 连接
         // 一直等到新一轮结束才关闭。
         drop(agent.swap_chunk_sender(Some(agent_tx)));
-        // 阶段 39：识别 message 里的图片路径，自动带 Attachment 走 vision 路径。
-        let image_exts = ["png", "jpg", "jpeg", "gif", "webp"];
-        let (clean_input, image_paths) = extract_image_paths_from(&message, &image_exts);
-        let text_input = if image_paths.is_empty() {
-            message.as_str()
-        } else {
-            clean_input.as_str()
-        };
-        let workspace = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-        let expanded_input =
-            dtcloud_code_core::file_context::expand_file_references(text_input, &workspace);
-        let result = if image_paths.is_empty() {
-            agent.run(&expanded_input).await
-        } else {
-            let msg =
-                dtcloud_code_core::message::Message::user_with_images(&expanded_input, image_paths);
-            agent.push_user_message(msg);
-            agent.run_with_attachments(&expanded_input).await
+        let result = match action {
+            StreamTurnAction::Send(message) => {
+                // 阶段 39：识别 message 里的图片路径，自动带 Attachment 走 vision 路径。
+                let image_exts = ["png", "jpg", "jpeg", "gif", "webp"];
+                let (clean_input, image_paths) = extract_image_paths_from(&message, &image_exts);
+                let text_input = if image_paths.is_empty() {
+                    message.as_str()
+                } else {
+                    clean_input.as_str()
+                };
+                let workspace =
+                    std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+                let expanded_input =
+                    dtcloud_code_core::file_context::expand_file_references(text_input, &workspace);
+                if image_paths.is_empty() {
+                    agent.run(&expanded_input).await
+                } else {
+                    let msg = dtcloud_code_core::message::Message::user_with_images(
+                        &expanded_input,
+                        image_paths,
+                    );
+                    agent.push_user_message(msg);
+                    agent.run_with_attachments(&expanded_input).await
+                }
+            }
+            StreamTurnAction::Regenerate => agent.regenerate_last_turn().await,
         };
         agent.swap_chunk_sender(None);
-        crate::webui::clear_turn(&sid);
-        if let Err(e) = result {
+        if let Err(e) = &result {
+            if is_regenerate {
+                let _ = error_tx.send(dtcloud_code_core::agent::StreamEvent::Error(format!("{e}")));
+            }
             eprintln!("\x1b[31mSSE agent error:\x1b[0m {e}");
         }
+        crate::webui::clear_turn(&sid);
     });
     crate::webui::set_turn(&session_id, handle);
 
@@ -1668,9 +1726,9 @@ async fn chat_stream_handler(
                 .data(data))
         }),
     );
-    Ok(axum::response::Sse::new(stream)
+    axum::response::Sse::new(stream)
         .keep_alive(axum::response::sse::KeepAlive::default())
-        .into_response())
+        .into_response()
 }
 
 /// SSE 每客户端有界缓冲容量（事件条数）。TextDelta 粒度的 1024 条对正常

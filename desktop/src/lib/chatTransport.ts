@@ -8,6 +8,7 @@ import {
   onChatEvent,
   tauriChatCancel,
   tauriChatPendingTurn,
+  tauriChatRegenerate,
   tauriChatResumeTurn,
   tauriChatSend,
 } from "./tauri";
@@ -63,45 +64,58 @@ export function toCanonicalEvent(event: ChatEvent): ChatStreamEvent | null {
 export function createTauriChatTransport(
   getDefaultMode: () => AppMode,
 ): ChatTransport<DesktopChatMeta> {
-  return {
-    async *send(message, { meta, signal }) {
-      const queue: Array<ChatStreamEvent | null> = [];
-      let notify: (() => void) | null = null;
-      const push = (event: ChatStreamEvent | null) => {
-        queue.push(event);
-        notify?.();
-      };
-      const onAbort = () => push(null);
-      signal.addEventListener("abort", onAbort);
-      let unlisten: (() => void) | null = null;
-      try {
-        unlisten = await onChatEvent((raw) => {
-          const event = toCanonicalEvent(raw);
-          if (event) push(event);
-        });
-        // invoke 失败（含运行时缺失）直接抛出，由 core 的 catch 走异常路径。
-        await tauriChatSend(
-          message,
-          meta?.mode ?? getDefaultMode(),
-          meta?.expectedWorkspaceFingerprint,
-        );
-        while (true) {
-          if (queue.length === 0) {
-            await new Promise<void>((resolve) => {
-              notify = resolve;
-            });
-            notify = null;
-          }
-          const event = queue.shift() ?? null;
-          if (event === null) return;
-          yield event;
-          if (event.type === "done" || event.type === "error") return;
+  /** send / regenerate 共用：注册事件桥 → 触发 invoke → 逐事件产出。 */
+  async function* runTurn(
+    invokeTurn: () => Promise<void>,
+    signal: AbortSignal,
+  ): AsyncGenerator<ChatStreamEvent> {
+    const queue: Array<ChatStreamEvent | null> = [];
+    let notify: (() => void) | null = null;
+    const push = (event: ChatStreamEvent | null) => {
+      queue.push(event);
+      notify?.();
+    };
+    const onAbort = () => push(null);
+    signal.addEventListener("abort", onAbort);
+    let unlisten: (() => void) | null = null;
+    try {
+      unlisten = await onChatEvent((raw) => {
+        const event = toCanonicalEvent(raw);
+        if (event) push(event);
+      });
+      // invoke 失败（含运行时缺失）直接抛出，由 core 的 catch 走异常路径。
+      await invokeTurn();
+      while (true) {
+        if (queue.length === 0) {
+          await new Promise<void>((resolve) => {
+            notify = resolve;
+          });
+          notify = null;
         }
-      } finally {
-        signal.removeEventListener("abort", onAbort);
-        unlisten?.();
+        const event = queue.shift() ?? null;
+        if (event === null) return;
+        yield event;
+        if (event.type === "done" || event.type === "error") return;
       }
-    },
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      unlisten?.();
+    }
+  }
+
+  return {
+    send: (message, { meta, signal }) =>
+      runTurn(
+        () =>
+          tauriChatSend(
+            message,
+            meta?.mode ?? getDefaultMode(),
+            meta?.expectedWorkspaceFingerprint,
+          ),
+        signal,
+      ),
+    regenerate: ({ meta, signal }) =>
+      runTurn(() => tauriChatRegenerate(meta?.mode ?? getDefaultMode()), signal),
     cancel: () => tauriChatCancel(),
     // 恢复提示：desktop 后端按 AppState 的隐式会话 id 查询/注入。
     loadPendingTurn: () => tauriChatPendingTurn(),

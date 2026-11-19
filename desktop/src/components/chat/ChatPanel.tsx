@@ -140,6 +140,8 @@ export function ChatPanel({ onSendReady, onOpenChangeView, mode = "build", onMod
         pendingQueue: chat.pendingQueue,
         removeFromQueue: chat.removeFromQueue,
         retryLastTurn: chat.retryLastTurn,
+        regenerateLastTurn: chat.regenerateLastTurn,
+        canRegenerate: chat.canRegenerate,
       }}
       toolbar={toolbar}
       planHandoff={planHandoff}

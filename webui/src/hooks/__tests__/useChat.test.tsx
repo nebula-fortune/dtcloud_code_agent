@@ -2,11 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React from "react";
 import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { useChat } from "../useChat";
-import { clearChat, createCheckpoint, listCheckpoints, startWatch, streamChat } from "../../lib/api";
+import { clearChat, createCheckpoint, listCheckpoints, regenerateChat, startWatch, streamChat } from "../../lib/api";
 
 vi.mock("../../lib/api", () => ({
   fetchHistory: vi.fn().mockResolvedValue([]),
   streamChat: vi.fn(),
+  regenerateChat: vi.fn(),
   cancelChat: vi.fn().mockResolvedValue(undefined),
   clearChat: vi.fn().mockResolvedValue(undefined),
   createCheckpoint: vi.fn(),
@@ -350,13 +351,20 @@ describe("useChat reasoning coalescing", () => {
     expect(result.current.messages[result.current.messages.length - 1]?.content).toContain("响应流意外中断");
   });
 
-  it("retries the previous request after a failed turn", async () => {
-    async function* mockStream() {
+  it("retries the failed turn via regenerate instead of resending the user message", async () => {
+    async function* failedStream() {
       yield { type: "error" as const, data: "temporary failure" };
     }
+    async function* regeneratedStream() {
+      yield { type: "text" as const, data: "recovered" };
+      yield { type: "done" as const };
+    }
     const streamChatMock = streamChat as unknown as ReturnType<typeof vi.fn>;
+    const regenerateChatMock = regenerateChat as unknown as ReturnType<typeof vi.fn>;
     streamChatMock.mockClear();
-    streamChatMock.mockImplementation(() => mockStream());
+    regenerateChatMock.mockClear();
+    streamChatMock.mockImplementation(() => failedStream());
+    regenerateChatMock.mockImplementation(() => regeneratedStream());
     const { result } = renderHook(() => useChat("test-sid"));
 
     await act(async () => {
@@ -367,8 +375,15 @@ describe("useChat reasoning coalescing", () => {
       result.current.retryLastTurn();
     });
 
-    await waitFor(() => expect(streamChat).toHaveBeenCalledTimes(2));
-    expect(streamChat).toHaveBeenNthCalledWith(2, "test-sid", "inspect failure", expect.any(AbortSignal));
+    // 重生成走服务端就地回滚：不重发同一 user 消息，避免重复 user 行。
+    await waitFor(() => expect(regenerateChatMock).toHaveBeenCalledTimes(1));
+    expect(regenerateChatMock).toHaveBeenCalledWith("test-sid", expect.any(AbortSignal));
+    expect(streamChatMock).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(result.current.turnStatus).toBe("completed"));
+    expect(result.current.messages.map((m) => [m.role, m.content])).toEqual([
+      ["user", "inspect failure"],
+      ["assistant", "recovered"],
+    ]);
   });
 
   it("stop() commits buffered reasoning before resetting buffers", async () => {

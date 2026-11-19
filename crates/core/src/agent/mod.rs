@@ -338,6 +338,75 @@ impl Agent {
         self.run_turn_core(input, true).await
     }
 
+    /// 就地重新生成最后一轮（P2）。
+    ///
+    /// 持久化语义：保留最后一条 user 行及其之前的历史，删除其后的
+    /// assistant/tool 行，再以该 user 内容重跑一个 turn——不新增 user 行、
+    /// 不新开会话。文件/命令副作用不回滚（只回滚对话上下文）。
+    pub async fn regenerate_last_turn(&mut self) -> Result<()> {
+        if self.config.session_id.is_empty() {
+            return Err(CoreError::ToolError(
+                "regenerate requires a persisted session".into(),
+            ));
+        }
+        // 批量写队列可能还压着 tail 消息：先落盘再删，否则迟到的消息会在
+        // 回滚后以 MAX(seq)+1 重新出现在边界之后。
+        batcher::flush_barrier().await;
+
+        // 内存与库的边界必须一致。serve 的常驻 agent 通常已持有历史；
+        // 全新 Agent（desktop in_process 每轮重建）先按库重建。
+        let mut boundary = self.last_user_content();
+        if boundary.is_none() {
+            self.restore_session()?;
+            boundary = self.last_user_content();
+        }
+        let Some(boundary) = boundary else {
+            return Err(CoreError::ToolError(
+                "session has no user turn to regenerate".into(),
+            ));
+        };
+
+        let session_id = self.config.session_id.clone();
+        let rewound = tokio::task::spawn_blocking(move || {
+            crate::session_store::rewind_last_turn(&session_id)
+        })
+        .await
+        .map_err(|e| CoreError::ToolError(format!("regenerate join failed: {e}")))?
+        .map_err(|e| CoreError::ToolError(format!("regenerate rewind failed: {e}")))?
+        .ok_or_else(|| CoreError::ToolError("session has no user turn to regenerate".into()))?;
+
+        if rewound.input != boundary {
+            // 跨端写入/陈旧内存：以库为准重建，保证重跑的就是被回滚到的那条
+            // user 消息。附件只存在于内存，重建后图片轮退化为纯文本。
+            tracing::warn!(
+                session = %self.config.session_id,
+                "regenerate boundary mismatch; reloading session from store"
+            );
+            self.restore_session()?;
+        } else {
+            // 常规路径：内存截断到同一边界，保留附件（DB 不存 attachments）。
+            let kept = self
+                .session
+                .messages()
+                .iter()
+                .rposition(|m| m.role == crate::message::Role::User)
+                .expect("boundary checked above");
+            self.session.messages_mut().truncate(kept + 1);
+        }
+
+        // pre_pushed=true：user 消息已在内存且已在库，跳过重复 push/落库。
+        self.run_turn_core(&rewound.input, true).await
+    }
+
+    fn last_user_content(&self) -> Option<String> {
+        self.session
+            .messages()
+            .iter()
+            .rev()
+            .find(|m| m.role == crate::message::Role::User)
+            .map(|m| m.content.clone())
+    }
+
     /// `run` / `run_with_attachments` 的共享核心。
     ///
     /// `pre_pushed=true` 时表示带附件的 user 消息已由调用方 push 进 session

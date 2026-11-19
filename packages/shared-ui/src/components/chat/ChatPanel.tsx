@@ -33,6 +33,10 @@ export interface ChatPanelChatState {
   pendingQueue: QueuedMessage[];
   removeFromQueue: (index: number) => void;
   retryLastTurn: () => void;
+  /** 重新生成最后一个 turn（就地回滚重跑）；传输层不支持时不提供。 */
+  regenerateLastTurn?: () => void;
+  /** 传输层是否支持重新生成（由 useChatCore 依据 transport.regenerate 给出）。 */
+  canRegenerate?: boolean;
   /** 未完成 turn 的恢复提示（有 pending 标记且传输层支持时非空）。 */
   pendingTurn?: import("../../types/chat").PendingTurnInfo | null;
   /** 注入恢复提示消息（REPL /resume 等价物）。 */
@@ -138,6 +142,8 @@ export function ChatPanel({
     pendingQueue,
     removeFromQueue,
     retryLastTurn,
+    regenerateLastTurn,
+    canRegenerate,
   } = chat;
 
   const chatRef = useRef<HTMLDivElement>(null);
@@ -172,6 +178,15 @@ export function ChatPanel({
   // 刚发送的气泡会落进 hiddenAfter 而看不见；同时恢复跟随，让下面的
   // 内容长度 effect 把视口带回底部（用户上翻后自己发消息也应看到结果）。
   const lastMessage = messages[messages.length - 1];
+  // 重新生成入口只挂在最后一条 assistant 气泡上：失败轮仍走状态栏的
+  // retry；流式中/历史未定（turnStatus 为 null 但最后一条是 assistant，
+  // 即刚加载的历史）也允许重新生成。
+  const showRegenerate =
+    canRegenerate === true &&
+    !streaming &&
+    (turnStatus === null || turnStatus === "completed") &&
+    lastMessage?.role === "assistant";
+
   useEffect(() => {
     if (lastMessage?.role !== "user") return;
     followOutputRef.current = true;
@@ -322,6 +337,9 @@ export function ChatPanel({
             key={msg.id}
             message={msg}
             {...bubbleProps?.(msg)}
+            onRegenerate={
+              showRegenerate && msg.id === lastMessage?.id ? regenerateLastTurn : undefined
+            }
           />
         ))}
         {hiddenAfter > 0 && (

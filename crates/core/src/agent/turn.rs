@@ -63,6 +63,11 @@ impl Agent {
             self.commands_executed_this_turn.clear();
             self.verify_injected = false;
             self.auto_eval_injected = false;
+            // 与正常路径对齐：系统级验证闭环按 turn 重置，否则重跑
+            // （重新生成/附件重放）会继承上一轮的验证结论。
+            self.system_verify_rounds = 0;
+            self.system_verify_passed = false;
+            self.verify_giveup_injected = false;
             self.runaway_detector.reset();
             self.truncation_retries = 0;
         } else {

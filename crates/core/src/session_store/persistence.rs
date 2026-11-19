@@ -205,6 +205,66 @@ pub fn append_messages_batch(items: &[(String, Message, String)]) -> std::io::Re
     Ok(())
 }
 
+/// `rewind_last_turn` 的结果：边界 user 消息的持久化序号与内容。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RewoundTurn {
+    /// 最后一条 user 行的 seq；回滚后新行从 `user_seq + 1` 重新取号。
+    pub user_seq: i64,
+    /// 边界 user 行的完整内容（重新生成时作为 turn 输入）。
+    pub input: String,
+}
+
+/// 回滚到最后一条持久化 user 消息之后（「重新生成」的持久化语义）。
+///
+/// 保留 seq ≤ U 的全部行（content/seq/created_at 原样不动），删除 seq > U 的
+/// assistant/tool 行；同一事务内 upsert `pending_turns`，回滚与 pending 一起
+/// 落盘——若进程在重跑前崩溃，恢复提示仍能指向原任务。
+///
+/// 没有 tail 是合法状态（首轮就失败/取消，assistant 行尚未落库）：删除 0 行，
+/// 调用方仍从 U 重跑，因此失败重试与成功重生成共用这一个入口。
+///
+/// 新行 seq 复用被删区间（从 U+1 起），不维护单调高水位：读取方每次都从
+/// `/api/chat/history` 重新取序号，`branchable` 由服务端判定，不存在跨回滚
+/// 的陈旧锚点；`rewrite_session` 的 `MAX(seq)+1` 续编是压缩场景的独立取舍。
+///
+/// 返回 `None` 表示会话没有 user 行（无从重生成）；SQL/IO 错误原样上抛。
+pub fn rewind_last_turn(id: &str) -> std::io::Result<Option<RewoundTurn>> {
+    if id.is_empty() {
+        return Ok(None);
+    }
+    with_db(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        let boundary: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT seq, content FROM sessions
+                 WHERE id = ?1 AND role = 'user'
+                 ORDER BY seq DESC LIMIT 1",
+                rusqlite::params![id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((user_seq, input)) = boundary else {
+            return Ok(None);
+        };
+        tx.execute(
+            "DELETE FROM sessions WHERE id = ?1 AND seq > ?2",
+            rusqlite::params![id, user_seq],
+        )?;
+        // 与 turn 启动时的 mark_turn_pending 同形（截断 200 字符），
+        // 但在同一事务内写入，消除「已删除 tail 但 pending 未落盘」的窗口。
+        let snapshot: String = input.chars().take(200).collect();
+        let started_at = chrono::Utc::now().to_rfc3339();
+        tx.execute(
+            "INSERT OR REPLACE INTO pending_turns (session_id, input, started_at)
+             VALUES (?1, ?2, ?3)",
+            rusqlite::params![id, snapshot, started_at],
+        )?;
+        tx.commit()?;
+        Ok(Some(RewoundTurn { user_seq, input }))
+    })
+    .map_err(|e| std::io::Error::other(e.to_string()))
+}
+
 /// 整体重写会话消息行（压缩投影落盘）。
 ///
 /// 压缩不再只改内存：投影结果（kept + digest + tail）整体写回，`sessions`

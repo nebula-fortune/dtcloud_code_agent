@@ -72,6 +72,7 @@ pub fn run() {
             commands::workspace_fingerprint,
             // AI 聊天
             commands::chat_send,
+            commands::chat_regenerate,
             commands::chat_cancel,
             commands::chat_pending_turn,
             commands::chat_resume_turn,

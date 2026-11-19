@@ -31,8 +31,14 @@ pub(crate) enum BatchCmd<T> {
     Flush(oneshot::Sender<()>),
 }
 
-/// 在当前 runtime 上启动 drain 循环（生产路径：`#[tokio::main]` 的进程
-/// runtime）。`flush` 是同步闭包，循环内部经 `spawn_blocking` 调用。
+/// 在进程级专用 runtime 上启动 drain 循环。
+///
+/// 不能挂在调用方当时的 runtime 上：drain 任务与两个调用方（quota JSONL、
+/// session_store 批量写）都是进程级单例，而 init 发生在「第一个构造 Agent
+/// 的 runtime」里。`#[tokio::test]` 的 runtime 随用例销毁，集成测试与单元
+/// 测试都会出现先到者的 drain 陪葬、通道悄悄关闭、后续写入被静默丢弃的
+/// 问题（表现为持久化「偶发」缺行）。固定用一个活到进程退出的 1 线程
+/// runtime，测试与生产语义一致，drain 的存活期也与它的进程级生命周期相符。
 pub(crate) fn spawn_drain_loop<T, F>(
     rx: mpsc::UnboundedReceiver<BatchCmd<T>>,
     cancel: CancellationToken,
@@ -41,25 +47,15 @@ pub(crate) fn spawn_drain_loop<T, F>(
     T: Send + 'static,
     F: Fn(Vec<T>) + Send + Sync + 'static,
 {
-    #[cfg(not(test))]
-    tokio::spawn(drain_loop(rx, cancel, Arc::new(flush)));
-
-    // 测试：#[tokio::test] 的 runtime 随用例销毁，先到者的 drain 任务会
-    // 陪葬并悄悄关闭通道（曾致后续测试 10s 超时）。统一挂到一个活整个
-    // 测试进程的专用 runtime 上——两个调用方此前各建一个 1 线程 runtime，
-    // 现在共享同一个。
-    #[cfg(test)]
-    {
-        static TEST_RT: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
-        let rt = TEST_RT.get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(1)
-                .enable_all()
-                .build()
-                .expect("test batch-drain runtime must build")
-        });
-        rt.spawn(drain_loop(rx, cancel, Arc::new(flush)));
-    }
+    static DRAIN_RT: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    let rt = DRAIN_RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("batch-drain runtime must build")
+    });
+    rt.spawn(drain_loop(rx, cancel, Arc::new(flush)));
 }
 
 async fn drain_loop<T, F>(

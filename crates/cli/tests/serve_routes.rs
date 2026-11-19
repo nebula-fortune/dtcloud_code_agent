@@ -289,6 +289,7 @@ mod tests {
             ("POST", "/api/mode", r#"{"mode":"plan"}"#),
             ("POST", "/api/chat", r#"{"message":"hello"}"#),
             ("POST", "/api/chat/stream", r#"{"message":"hello"}"#),
+            ("POST", "/api/chat/regenerate", "{}"),
             ("GET", "/api/chat/history", ""),
             ("POST", "/api/chat/clear", ""),
             ("POST", "/api/chat/cancel", ""),
@@ -816,6 +817,46 @@ mod tests {
             .await
             .unwrap();
         assert!(history["messages"].is_array());
+
+        // P2：重新生成回滚最后一轮并重跑——SSE 正常收尾，user 行不重复。
+        // 会话写入走 50ms 异步批处理：先屏障落盘再取基线，否则计数会
+        // 与 drain 的 tick 赛跑（曾出现在并行用例下读到 0 行的抖动）。
+        dtcloud_code_core::agent::batcher::flush_barrier().await;
+        let users_before = dtcloud_code_core::session_store::load_session(&source)
+            .unwrap()
+            .iter()
+            .filter(|m| m.role == dtcloud_code_core::message::Role::User)
+            .count();
+        assert!(users_before > 0, "chat stream must persist the user row");
+        let regen = client
+            .post(format!("{base_url}/api/chat/regenerate"))
+            .header("cookie", &cookie)
+            .header("x-session-id", &source)
+            .json(&serde_json::json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        assert!(regen.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/event-stream"));
+        let regen_wire = regen.text().await.unwrap();
+        assert!(
+            regen_wire.contains("event: done"),
+            "regenerate SSE did not finish cleanly: {regen_wire}"
+        );
+        let users_after = dtcloud_code_core::session_store::load_session(&source)
+            .unwrap()
+            .iter()
+            .filter(|m| m.role == dtcloud_code_core::message::Role::User)
+            .count();
+        assert_eq!(
+            users_after, users_before,
+            "regenerate must reuse the existing user row"
+        );
+
         dtcloud_code_core::session_store::append_message(
             &source,
             &dtcloud_code_core::message::Message::user("branch point"),

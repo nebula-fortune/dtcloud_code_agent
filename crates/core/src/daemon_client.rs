@@ -368,6 +368,29 @@ impl AttachClient {
         Ok(rx)
     }
 
+    /// 就地重新生成最后一轮（POST /api/chat/regenerate），事件泵进
+    /// receiver，与 [`Self::stream_turn`] 同形。
+    pub async fn regenerate_turn(
+        &self,
+        session_id: &str,
+    ) -> anyhow::Result<tokio::sync::mpsc::Receiver<AttachEvent>> {
+        if !transport::already_running().await {
+            return Err(daemon_required_error());
+        }
+        let raw = http_request(
+            "POST",
+            "/api/chat/regenerate",
+            Some("{}"),
+            &[("x-session-id", session_id)],
+        );
+        let reader = transport::connect_write(raw.as_bytes()).await?;
+        let (tx, rx) = tokio::sync::mpsc::channel(64);
+        tokio::spawn(async move {
+            pump_sse(reader, tx).await;
+        });
+        Ok(rx)
+    }
+
     /// 新建会话（daemon 侧 SessionManager）→ session_id。
     pub async fn new_session(&self) -> anyhow::Result<String> {
         let (code, v) = self.request_json("POST", "/api/session/new", None).await?;

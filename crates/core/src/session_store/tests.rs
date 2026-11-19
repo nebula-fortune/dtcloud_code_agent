@@ -1109,3 +1109,85 @@ fn recovery_preserves_preexisting_backups() {
         "pre-existing backup must never be overwritten"
     );
 }
+
+// ---- rewind_last_turn（P2 重新生成的持久化语义）--------------------------
+
+fn rewind_fixture(sid: &str) {
+    for m in [
+        Message::system("sys"),
+        Message::user("q1"),
+        Message::assistant("a1"),
+        Message {
+            role: Role::Tool,
+            content: "tool-result".to_string(),
+            tool_calls: Vec::new(),
+            tool_call_id: Some("call-1".to_string()),
+            is_error: None,
+            attachments: Vec::new(),
+        },
+        Message::user("q2"),
+        Message::assistant("a2"),
+    ] {
+        append_message(sid, &m).unwrap();
+    }
+}
+
+#[test]
+fn rewind_last_turn_keeps_boundary_and_clears_tail() {
+    let _db = temp_db();
+    let sid = format!("rewind-{}", new_session_id());
+    rewind_fixture(&sid);
+
+    let rewound = super::rewind_last_turn(&sid)
+        .unwrap()
+        .expect("user row exists");
+    assert_eq!(rewound.input, "q2");
+    assert_eq!(rewound.user_seq, 5);
+
+    let rows = load_session_with_seq(&sid).unwrap();
+    assert_eq!(rows.len(), 5, "only rows after the boundary are removed");
+    assert_eq!(rows[4].seq, 5);
+    assert_eq!(rows[4].message.content, "q2");
+    assert_eq!(rows[4].message.role, Role::User);
+
+    // pending 与回滚同事务落盘：崩溃后仍可 resume 原任务。
+    let pending = pending_turn(&sid).unwrap().expect("pending marker written");
+    assert_eq!(pending.0, "q2");
+
+    // 新行从 U+1 复用序号。
+    append_message(&sid, &Message::assistant("regenerated")).unwrap();
+    let rows = load_session_with_seq(&sid).unwrap();
+    assert_eq!(rows.len(), 6);
+    assert_eq!(rows[5].seq, 6);
+    assert_eq!(rows[5].message.content, "regenerated");
+    let _ = delete_session(&sid);
+}
+
+#[test]
+fn rewind_last_turn_without_tail_is_valid() {
+    let _db = temp_db();
+    let sid = format!("rewind-empty-tail-{}", new_session_id());
+    append_message(&sid, &Message::system("sys")).unwrap();
+    append_message(&sid, &Message::user("only")).unwrap();
+
+    let rewound = super::rewind_last_turn(&sid)
+        .unwrap()
+        .expect("user row exists");
+    assert_eq!(rewound.input, "only");
+    assert_eq!(rewound.user_seq, 2);
+    assert_eq!(load_session_with_seq(&sid).unwrap().len(), 2);
+    let _ = delete_session(&sid);
+}
+
+#[test]
+fn rewind_last_turn_without_user_returns_none() {
+    let _db = temp_db();
+    let sid = format!("rewind-no-user-{}", new_session_id());
+    append_message(&sid, &Message::system("sys")).unwrap();
+    append_message(&sid, &Message::assistant("a")).unwrap();
+
+    assert!(super::rewind_last_turn(&sid).unwrap().is_none());
+    assert_eq!(load_session_with_seq(&sid).unwrap().len(), 2);
+    assert!(super::rewind_last_turn("").unwrap().is_none());
+    let _ = delete_session(&sid);
+}

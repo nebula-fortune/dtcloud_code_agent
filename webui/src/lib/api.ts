@@ -196,18 +196,41 @@ function parseSseEvent(ev: string): StreamEvent | null {
   }
 }
 
-export async function* streamChat(
+export function streamChat(
   sessionId: string,
   message: string,
   signal?: AbortSignal
 ): AsyncGenerator<StreamEvent> {
-  const response = await fetch("/api/chat/stream", {
+  return postChat("/api/chat/stream", sessionId, JSON.stringify({ message }), signal);
+}
+
+/**
+ * 重新生成最后一个 turn：服务端就地回滚到最后一个持久化 user 行并重跑，
+ * 事件流与 `/api/chat/stream` 完全同构。
+ */
+export function regenerateChat(
+  sessionId: string,
+  signal?: AbortSignal
+): AsyncGenerator<StreamEvent> {
+  return postChat("/api/chat/regenerate", sessionId, "{}", signal);
+}
+
+async function* postChat(
+  path: string,
+  sessionId: string,
+  body: string,
+  signal?: AbortSignal
+): AsyncGenerator<StreamEvent> {
+  const response = await fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json", [SESSION_HEADER]: sessionId },
-    body: JSON.stringify({ message }),
+    body,
     signal,
   });
+  yield* readSseStream(response);
+}
 
+async function* readSseStream(response: Response): AsyncGenerator<StreamEvent> {
   if (!response.ok) {
     yield { type: "error", data: `HTTP ${response.status}: ${response.statusText}` };
     return;
