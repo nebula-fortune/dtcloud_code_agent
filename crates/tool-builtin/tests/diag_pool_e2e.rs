@@ -8,11 +8,22 @@ fn pool() -> &'static LspClientPool {
     POOL.get_or_init(LspClientPool::new)
 }
 
+/// rust-analyzer 是否真的可用：仅查 PATH 不够——rustup 的 shim 总在 PATH，
+/// 但工具链未装 rust-analyzer 组件时启动即退出（"Unknown binary"）。
+async fn rust_analyzer_usable() -> bool {
+    let mut cmd = tokio::process::Command::new("rust-analyzer");
+    cmd.arg("--version").kill_on_drop(true);
+    match tokio::time::timeout(Duration::from_secs(10), cmd.output()).await {
+        Ok(Ok(out)) => out.status.success(),
+        _ => false,
+    }
+}
+
 #[tokio::test]
 async fn pooled_lsp_starts_on_windows_and_reuses() {
-    // 跳过条件：rust-analyzer 不在 PATH（CI/无 LSP 环境跳过而非挂掉）。
-    if dtcloud_code_lsp::detect::find_on_path("rust-analyzer").is_none() {
-        eprintln!("skip: rust-analyzer not on PATH");
+    // 跳过条件：无可用 rust-analyzer（CI/未安装 LSP 组件的环境跳过而非挂掉）。
+    if !rust_analyzer_usable().await {
+        eprintln!("skip: rust-analyzer not usable (missing binary or rustup component)");
         return;
     }
     let dir = std::env::temp_dir().join(format!("dt-diag-e2e-{}", std::process::id()));
