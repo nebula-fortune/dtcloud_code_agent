@@ -6,6 +6,7 @@ export type AppShortcutId =
   | "togglePalette"
   | "openPalette"
   | "toggleTheme"
+  | "focusSessionSearch"
   | "escape";
 
 /**
@@ -20,6 +21,8 @@ export const APP_SHORTCUTS: ReadonlyArray<ShortcutDefinition & { id: AppShortcut
   { id: "togglePalette", keys: "mod+p", labelKey: "commands.title" },
   { id: "openPalette", keys: "mod+k", labelKey: "commands.title" },
   { id: "toggleTheme", keys: "mod+alt+t", labelKey: "commands.toggleTheme" },
+  // 会话搜索聚焦：打开 sessions 面板并聚焦搜索框（Esc 清空，再次按 Esc 收起侧栏）。
+  { id: "focusSessionSearch", keys: "mod+shift+f", labelKey: "commands.focusSessionSearch" },
   { id: "escape", keys: "escape", labelKey: "shortcuts.closeOrCollapse" },
 ];
 

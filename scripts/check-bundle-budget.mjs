@@ -51,7 +51,9 @@ const budgets = [
     // 改 auto 并遵循 reduced-motion、会话列表搜索过滤（含中英文案）。三项
     // 都挂在常驻输入区/会话列表上（SessionList 已是 lazy chunk），无可再拆
     // 的独立模块；实测 504.6 → 507.7 KiB。新基线 509 KiB。
-    maxTotal: 509 * KB,
+    // 同日 follow-up：流式 Markdown 节流渲染、会话搜索 Esc 清空/聚焦快捷键
+    // （App 入口的快捷键接线无法懒加载）后 508.6 → 509.4 KiB。新基线 510 KiB。
+    maxTotal: 510 * KB,
     chunks: [
       // 2026-08 UI 架构重组（聊天栈与 i18n 上收 @dtcloud/shared-ui）后 entry
       // 静态依赖增加 ~18 KiB：245.4 → 262.9 KiB。新基线 270 KiB 留少量余量。

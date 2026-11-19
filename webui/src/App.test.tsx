@@ -127,6 +127,19 @@ describe("App", () => {
     expect(readSidebarMode()).toBe("compact");
   });
 
+  it("opens the sessions panel from the search shortcut", async () => {
+    render(<App />);
+    await screen.findByText("chat");
+
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+    expect(readSidebarMode()).toBe("compact");
+    fireEvent.keyDown(window, { key: "f", ctrlKey: true, shiftKey: true });
+    // 收起态也直接展开到会话面板（openPanel 语义，不 toggle）。
+    expect(readSidebarMode()).toBe("full");
+    // 会话列表懒加载：等 chunk/悬空 fallback 切换后再断言面板内容。
+    expect(await screen.findByText("sessions")).toBeInTheDocument();
+  });
+
   it("Ctrl+P toggles the command palette", async () => {
     render(<App />);
     await screen.findByText("chat");

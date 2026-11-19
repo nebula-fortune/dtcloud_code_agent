@@ -10,6 +10,7 @@ describe("shortcuts registry", () => {
       ["togglePalette", "mod+p"],
       ["openPalette", "mod+k"],
       ["toggleTheme", "mod+alt+t"],
+      ["focusSessionSearch", "mod+shift+f"],
       ["escape", "escape"],
     ]);
   });
@@ -20,6 +21,7 @@ describe("shortcuts registry", () => {
     expect(displayShortcut("togglePalette")).toBe("Ctrl+P");
     expect(displayShortcut("openPalette")).toBe("Ctrl+K");
     expect(displayShortcut("toggleTheme")).toBe("Ctrl+Alt+T");
+    expect(displayShortcut("focusSessionSearch")).toBe("Ctrl+Shift+F");
     expect(displayShortcut("escape")).toBe("Esc");
   });
 

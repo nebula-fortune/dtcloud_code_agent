@@ -95,6 +95,8 @@ function AppShell() {
   }, []);
 
   const sidebarFull = shell.sidebarMode === "full";
+  // 会话搜索快捷键：key 递增触发 SessionList 聚焦，消费后归零避免重复聚焦。
+  const [sessionSearchFocusKey, setSessionSearchFocusKey] = useState(0);
 
   // 窄屏侧栏是 fixed 抽屉：打开期间背景主区 inert（不可聚焦/读屏跳过），
   // 焦点陷阱与焦点归还由 SidebarSection 的 useFocusTrap 负责。
@@ -114,6 +116,11 @@ function AppShell() {
       shell.modal === "palette" ? actions.closeModal() : actions.openModal("palette"),
     openPalette: () => actions.openModal("palette"),
     toggleTheme,
+    // openPanel 而非 selectPanel：已在该面板时不能把侧栏收起，只保证可见并聚焦。
+    focusSessionSearch: () => {
+      runGuarded(() => actions.openPanel("sessions"));
+      setSessionSearchFocusKey((key) => key + 1);
+    },
     escape: actions.escape,
   });
 
@@ -168,6 +175,8 @@ function AppShell() {
               onCurrentSessionDeleted={() => void shellActions.handleNewSession()}
               confirm={confirm}
               onPanelDirtyChange={onPanelDirtyChange}
+              sessionSearchFocusKey={sessionSearchFocusKey}
+              onSessionSearchFocusHandled={() => setSessionSearchFocusKey(0)}
             />
           ) : null
         }
