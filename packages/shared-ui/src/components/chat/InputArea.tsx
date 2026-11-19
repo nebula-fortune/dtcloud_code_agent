@@ -50,6 +50,10 @@ export interface InputAreaProps {
 /// provider.
 const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
 
+/// 单条消息最多附带的图片数。每张最大 4 MiB，转成 base64 后约 5.3 MiB；
+/// 再多张会同时撑爆 provider 请求体和上下文窗口，所以在 UI 层先拦住。
+const MAX_ATTACHMENTS = 4;
+
 /// Debounce for the `@`/`#` file-reference search: every keystroke rebuilds
 /// `activeReference`, which resets the timer below — the request only goes
 /// out after typing pauses for this long. Matches the desktop
@@ -60,6 +64,8 @@ const FILE_SEARCH_DEBOUNCE_MS = 150;
 /// representation is the `data:` URL produced by `readAsDataURL` — the
 /// format the agent's `read_image` tool already understands.
 interface Attachment {
+  /// 列表内稳定的 key：同名截图可重复添加，不能用 name 做 key。
+  id: number;
   name: string;
   size: number;
   /// `data:image/png;base64,...` — the same shape as
@@ -82,7 +88,7 @@ export function InputArea({
 }: InputAreaProps) {
   const { t, i18n } = useTranslation();
   const [text, setText] = useState("");
-  const [attachment, setAttachment] = useState<Attachment | null>(null);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [showCommands, setShowCommands] = useState(false);
@@ -95,6 +101,7 @@ export function InputArea({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const commandListRef = useRef<HTMLDivElement>(null);
+  const attachmentSeq = useRef(0);
   const activeReference = useMemo(() => activeFileReference(text, cursor), [cursor, text]);
   const referencedFiles = useMemo(() => fileReferencesIn(text), [text]);
   const language = i18n.language === "en-US" ? "en-US" : "zh-CN";
@@ -192,6 +199,8 @@ export function InputArea({
   };
 
   const selectCommand = (command: SlashCommandDefinition) => {
+    // 断线与 handleSubmit 一致：只允许继续编辑草稿，不派发任何发送。
+    if (!connected) return;
     // desktop 分叉：带必填参数的命令先留在输入框补参，不直接发送。
     if (insertCommandWithArgs && command.usage.includes("<")) {
       setText(`${command.name} `);
@@ -214,14 +223,13 @@ export function InputArea({
     // a parallel SSE session. The textarea + attachment still clear on
     // submit so the user can keep composing the next message.
     let payload = text.trim();
-    if (attachment) {
-      // The leading `data:` URL is the same shape as a `/image` slash
-      // command's output, so the agent's `read_image` / image-handling
-      // logic treats it as a normal image attachment.
-      payload = payload
-        ? `${attachment.dataUrl}\n\n${payload}`
-        : attachment.dataUrl;
-      setAttachment(null);
+    if (attachments.length > 0) {
+      // 多个 `data:` URL 与文本用空行分隔：与 `/image` 命令输出同形，agent 的
+      // `read_image` / 图片处理逻辑无需区分单图还是多图。
+      payload = [...attachments.map((item) => item.dataUrl), payload]
+        .filter(Boolean)
+        .join("\n\n");
+      setAttachments([]);
     }
     if (payload) {
       onSend(payload);
@@ -278,32 +286,49 @@ export function InputArea({
     }
   };
 
-  /// Convert a dropped File to an Attachment and stash it in state. Rejects
-  /// oversize files (the constant above) and non-image MIME types — the
-  /// current agent only understands image attachments.
-  const ingestFile = useCallback((file: File) => {
-    if (file.size > MAX_ATTACHMENT_BYTES) {
-      const mb = (file.size / 1024 / 1024).toFixed(1);
-      setAttachmentError(t("chat.input.imageTooLarge", { size: mb, max: MAX_ATTACHMENT_BYTES / 1024 / 1024 }));
-      return;
-    }
-    if (!file.type.startsWith("image/")) {
-      setAttachmentError(t("chat.input.imageType"));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result ?? "");
-      if (!dataUrl.startsWith("data:")) {
-        setAttachmentError(t("chat.input.imageRead"));
-        return;
+  /// Convert dropped / pasted / picked Files into Attachments. Rejects files
+  /// over the size cap (above), non-image MIME types, and anything past the
+  /// per-message count cap; valid files in the same batch still go through so
+  /// one bad file doesn't discard the good ones.
+  const ingestFiles = useCallback((files: File[]) => {
+    if (files.length === 0) return;
+    let error: string | null = null;
+    let slots = Math.max(0, MAX_ATTACHMENTS - attachments.length);
+    const accepted: File[] = [];
+    for (const file of files) {
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        const mb = (file.size / 1024 / 1024).toFixed(1);
+        error ??= t("chat.input.imageTooLarge", { size: mb, max: MAX_ATTACHMENT_BYTES / 1024 / 1024 });
+      } else if (!file.type.startsWith("image/")) {
+        error ??= t("chat.input.imageType");
+      } else if (slots === 0) {
+        error ??= t("chat.input.imageCountLimit", { max: MAX_ATTACHMENTS });
+      } else {
+        slots -= 1;
+        accepted.push(file);
       }
-      setAttachmentError(null);
-      setAttachment({ name: file.name, size: file.size, dataUrl });
-    };
-    reader.onerror = () => setAttachmentError(t("chat.input.imageRead"));
-    reader.readAsDataURL(file);
-  }, [t]);
+    }
+    if (error) setAttachmentError(error);
+    for (const file of accepted) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result ?? "");
+        if (!dataUrl.startsWith("data:")) {
+          setAttachmentError(t("chat.input.imageRead"));
+          return;
+        }
+        // 同批里有被拒文件时保留错误提示，避免合法文件读取完成把它盖掉。
+        if (!error) setAttachmentError(null);
+        const id = ++attachmentSeq.current;
+        setAttachments((current) => [
+          ...current,
+          { id, name: file.name || "image.png", size: file.size, dataUrl },
+        ]);
+      };
+      reader.onerror = () => setAttachmentError(t("chat.input.imageRead"));
+      reader.readAsDataURL(file);
+    }
+  }, [attachments.length, t]);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -324,9 +349,22 @@ export function InputArea({
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);
-    const file = e.dataTransfer.files[0];
-    if (file) ingestFile(file);
-  }, [ingestFile]);
+    ingestFiles(Array.from(e.dataTransfer.files));
+  }, [ingestFiles]);
+
+  /// 截图直接粘贴（Ctrl+V / Cmd+V）。只有携带图片文件的剪贴板才拦截默认
+  /// 行为，纯文本粘贴仍由 textarea 原生处理。
+  const handlePaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const clipboard = e.clipboardData;
+    if (!clipboard) return;
+    const files = Array.from(clipboard.items)
+      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => file !== null);
+    if (files.length === 0) return;
+    e.preventDefault();
+    ingestFiles(files);
+  }, [ingestFiles]);
 
   return (
     <>
@@ -391,22 +429,26 @@ export function InputArea({
           </button>
         </div>
       )}
-      {attachment && (
-        <div className="flex items-center gap-2 px-3 py-1.5 bg-base border border-border-1 rounded text-xs">
-          <Icon name="image" size={14} className="text-brand shrink-0" />
-          <span className="truncate flex-1 text-content-1">{attachment.name}</span>
-          <span className="text-content-3 shrink-0">
-            {(attachment.size / 1024).toFixed(1)} KB
-          </span>
-          <button
-            type="button"
-            onClick={() => setAttachment(null)}
-            className="text-content-3 hover:text-danger shrink-0"
-            title={t("chat.input.removeAttachment")}
-            aria-label={t("chat.input.removeAttachment")}
-          >
-            <Icon name="close" size={13} />
-          </button>
+      {attachments.length > 0 && (
+        <div className="attachment-list flex flex-col gap-1">
+          {attachments.map((item) => (
+            <div key={item.id} className="flex items-center gap-2 px-3 py-1.5 bg-base border border-border-1 rounded text-xs">
+              <Icon name="image" size={14} className="text-brand shrink-0" />
+              <span className="truncate flex-1 text-content-1" title={item.name}>{item.name}</span>
+              <span className="text-content-3 shrink-0">
+                {(item.size / 1024).toFixed(1)} KB
+              </span>
+              <button
+                type="button"
+                onClick={() => setAttachments((current) => current.filter((entry) => entry.id !== item.id))}
+                className="text-content-3 hover:text-danger shrink-0"
+                title={t("chat.input.removeAttachment")}
+                aria-label={t("chat.input.removeAttachment")}
+              >
+                <Icon name="close" size={13} />
+              </button>
+            </div>
+          ))}
         </div>
       )}
       {referencedFiles.length > 0 && (
@@ -427,13 +469,13 @@ export function InputArea({
           ref={fileInputRef}
           type="file"
           accept="image/png,image/jpeg,image/gif,image/webp"
+          multiple
           // 读屏入口是旁边的可见按钮；隐藏 input 不再暴露同名 label（避免读两遍）。
           aria-hidden="true"
           className="sr-only"
           tabIndex={-1}
           onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) ingestFile(file);
+            ingestFiles(Array.from(event.target.files ?? []));
             event.target.value = "";
           }}
         />
@@ -441,7 +483,6 @@ export function InputArea({
           type="button"
           className="attachment-button"
           onClick={() => fileInputRef.current?.click()}
-          disabled={!connected}
           title={t("chat.input.addImage")}
           aria-label={t("chat.input.addImage")}
         >
@@ -457,6 +498,7 @@ export function InputArea({
           onClick={(e) => setCursor(e.currentTarget.selectionStart ?? text.length)}
           onKeyUp={(e) => setCursor(e.currentTarget.selectionStart ?? text.length)}
           onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
           role="combobox"
           aria-label={t("chat.input.aria")}
           aria-autocomplete="list"
@@ -482,9 +524,8 @@ export function InputArea({
                 : t("chat.input.placeholder")
               : t("chat.input.offlinePlaceholder")
           }
-          disabled={!connected}
           rows={1}
-          className="min-h-10 max-h-[200px] min-w-0 flex-1 resize-none border-0 bg-transparent px-1 py-2.5 text-sm text-content-1 outline-none placeholder:text-content-3 disabled:opacity-50"
+          className="min-h-10 max-h-[200px] min-w-0 flex-1 resize-none border-0 bg-transparent px-1 py-2.5 text-sm text-content-1 outline-none placeholder:text-content-3"
         />
         {streaming && (
           <button
@@ -499,7 +540,7 @@ export function InputArea({
         )}
         <button
           type="submit"
-          disabled={!connected || (!text.trim() && !attachment)}
+          disabled={!connected || (!text.trim() && attachments.length === 0)}
           className="relative grid h-10 w-10 shrink-0 place-items-center rounded-md bg-brand text-white transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-40"
           aria-label={t(streaming ? "chat.input.enqueue" : "chat.input.send")}
           title={t(streaming ? "chat.input.enqueue" : "chat.input.send")}

@@ -119,4 +119,112 @@ describe("InputArea suggestion listbox semantics", () => {
     }, { timeout: 2000 });
     expect(searchFiles).toHaveBeenCalledTimes(1);
   });
+
+  it("断线时仍可编辑草稿，只拦截发送", () => {
+    const onSend = vi.fn();
+    renderInput({ connected: false, onSend });
+    const input = screen.getByRole("combobox");
+
+    expect(input).not.toBeDisabled();
+    fireEvent.change(input, { target: { value: "离线草稿" } });
+    expect(input).toHaveValue("离线草稿");
+    expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(input).toHaveValue("离线草稿");
+  });
+
+  it("断线时斜杠命令补全也不派发命令", () => {
+    const onSend = vi.fn();
+    renderInput({ connected: false, onSend });
+    const input = screen.getByRole("combobox");
+
+    fireEvent.change(input, { target: { value: "/" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(onSend).not.toHaveBeenCalled();
+    expect(input).toHaveValue("/");
+  });
+});
+
+describe("InputArea attachments", () => {
+  /** 同步完成读取的 FileReader 替身：data URL 直接用文件名区分内容。 */
+  class Reader {
+    result: string | null = null;
+    onload: null | (() => void) = null;
+    onerror: null | (() => void) = null;
+    readAsDataURL(file: Blob) {
+      this.result = `data:image/png;base64,${(file as File).name}`;
+      this.onload?.();
+    }
+  }
+
+  const image = (name: string) => new File(["pixel"], name, { type: "image/png" });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("accepts a paste of screenshot images and joins them on send", async () => {
+    vi.stubGlobal("FileReader", Reader);
+    const onSend = vi.fn();
+    renderInput({ onSend });
+    const input = screen.getByRole("combobox");
+    const item = (name: string) => ({
+      kind: "file",
+      type: "image/png",
+      getAsFile: () => image(name),
+    });
+
+    fireEvent.paste(input, { clipboardData: { items: [item("shot-a.png"), item("shot-b.png")] } });
+    await waitFor(() => expect(screen.getByText("shot-b.png")).toBeInTheDocument());
+    expect(screen.getAllByTitle("移除附件")).toHaveLength(2);
+
+    fireEvent.change(input, { target: { value: "对比这两张截图" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+
+    expect(onSend).toHaveBeenCalledWith(
+      "data:image/png;base64,shot-a.png\n\ndata:image/png;base64,shot-b.png\n\n对比这两张截图",
+    );
+  });
+
+  it("ignores text-only paste so the native paste is not blocked", () => {
+    vi.stubGlobal("FileReader", Reader);
+    renderInput();
+    const input = screen.getByRole("combobox");
+
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.assign(event, { clipboardData: { items: [{ kind: "string", type: "text/plain" }] } });
+    input.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("accepts multiple picked images and removes them individually", async () => {
+    vi.stubGlobal("FileReader", Reader);
+    renderInput();
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(fileInput).toHaveAttribute("multiple");
+
+    fireEvent.change(fileInput, { target: { files: [image("one.png"), image("two.png")] } });
+    await waitFor(() => expect(screen.getByText("two.png")).toBeInTheDocument());
+    expect(screen.getAllByTitle("移除附件")).toHaveLength(2);
+
+    fireEvent.click(screen.getAllByTitle("移除附件")[0]!);
+
+    expect(screen.queryByText("one.png")).not.toBeInTheDocument();
+    expect(screen.getByText("two.png")).toBeInTheDocument();
+  });
+
+  it("caps one message at four images and reports the limit", async () => {
+    vi.stubGlobal("FileReader", Reader);
+    renderInput();
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+
+    fireEvent.change(fileInput, {
+      target: { files: [image("1.png"), image("2.png"), image("3.png"), image("4.png"), image("5.png")] },
+    });
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("单条消息最多附加 4 张图片。"));
+    expect(screen.getAllByTitle("移除附件")).toHaveLength(4);
+  });
 });

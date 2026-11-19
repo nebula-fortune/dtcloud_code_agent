@@ -1,9 +1,27 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatPanel } from "./ChatPanel";
 import type { ChatPanelChatState } from "./ChatPanel";
 import type { Message, ToolAnnotation } from "../../types/chat";
 import type { TurnSummary } from "../../types/turn";
+
+afterEach(() => {
+  delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
+  delete (window as { matchMedia?: unknown }).matchMedia;
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+/** jsdom 没有 Element#scrollTo；补一个可断言的替身。 */
+function stubElementScrollTo() {
+  const scrollTo = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollTo", {
+    configurable: true,
+    writable: true,
+    value: scrollTo,
+  });
+  return scrollTo;
+}
 
 const formatElapsed = (seconds: number) => `00:${seconds.toString().padStart(2, "0")}`;
 
@@ -136,5 +154,85 @@ describe("ChatPanel", () => {
     const removeButtons = screen.getAllByRole("button", { name: /移除排队消息/ });
     fireEvent.click(removeButtons[0]!);
     expect(removeFromQueue).toHaveBeenCalledWith(0);
+  });
+
+  it("returns to the latest window when a new user message arrives", () => {
+    const history: Message[] = Array.from({ length: 70 }, (_, index) => message({
+      id: `m${index}`,
+      role: index % 2 === 0 ? "user" : "assistant",
+      content: `历史 ${index}`,
+    }));
+    const view = renderPanel(chatState({ messages: history }));
+
+    // 默认只渲染最近 60 条；点"显示更早"把窗口钉在历史区间。
+    fireEvent.click(screen.getByRole("button", { name: "显示更早的 10 条消息" }));
+    expect(screen.getByRole("button", { name: "显示较新的 10 条消息" })).toBeVisible();
+
+    view.rerender(
+      <ChatPanel
+        chat={chatState({
+          messages: [...history, message({ id: "new-user", role: "user", content: "刚发送的消息" })],
+        })}
+        input={<input aria-label="composer" />}
+        emptyState={<div>空状态插槽</div>}
+      />,
+    );
+
+    // 新用户消息落地后窗口复位到最新，钉住状态解除。
+    expect(screen.getByText("刚发送的消息")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /显示较新的/ })).toBeNull();
+  });
+
+  it("scrolls without animation while streaming so the viewport keeps up with tokens", async () => {
+    const scrollTo = stubElementScrollTo();
+    const panel = (content: string) => (
+      <ChatPanel
+        chat={chatState({ streaming: true, turnStatus: "running", streamingContent: content })}
+        input={<input aria-label="composer" />}
+        emptyState={<div>空状态插槽</div>}
+      />
+    );
+    const view = render(panel("a"));
+
+    await waitFor(() =>
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: "auto" })),
+    );
+
+    scrollTo.mockClear();
+    view.rerender(panel("ab"));
+    await waitFor(() =>
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: "auto" })),
+    );
+  });
+
+  it("scrolls smoothly when idle", async () => {
+    const scrollTo = stubElementScrollTo();
+    renderPanel(chatState({ messages: [message({ id: "a1", role: "assistant", content: "先看测试。" })] }));
+
+    await waitFor(() =>
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" })),
+    );
+  });
+
+  it("honors prefers-reduced-motion for programmatic scrolling", async () => {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: (query: string) => ({
+        matches: query === "(prefers-reduced-motion: reduce)",
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }),
+    });
+    const scrollTo = stubElementScrollTo();
+    renderPanel(chatState({ messages: [message({ id: "a1", role: "assistant", content: "先看测试。" })] }));
+
+    await waitFor(() =>
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: "auto" })),
+    );
   });
 });

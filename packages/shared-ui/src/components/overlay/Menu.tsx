@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Icon, type IconName } from "../Icons";
 import { useAnchoredOverlay, type AnchorSide } from "./anchoredOverlay";
-import { usePrefersReducedMotion } from "./OverlayFrame";
+import { usePrefersReducedMotion } from "../../hooks/usePrefersReducedMotion";
 
 /** typeahead 缓冲的空闲重置窗口 */
 const TYPEAHEAD_RESET_MS = 1000;

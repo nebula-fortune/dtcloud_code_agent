@@ -99,6 +99,7 @@
       "imageTooLarge": "图片过大（{{size}} MiB），最大支持 {{max}} MiB。",
       "imageType": "仅支持 PNG、JPEG、GIF 或 WebP 图片。",
       "imageRead": "图片读取失败，请重新选择。",
+      "imageCountLimit": "单条消息最多附加 {{max}} 张图片。",
       "closeAttachmentNotice": "关闭附件提示",
       "removeAttachment": "移除附件",
       "addImage": "添加图片",

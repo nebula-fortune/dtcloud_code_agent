@@ -5,6 +5,7 @@ import type { QueuedMessage } from "../../hooks/useChatCore";
 import type { Message, ToolAnnotation } from "../../types/chat";
 import type { TurnStatus, TurnSummary } from "../../types/turn";
 import { Icon } from "../Icons";
+import { usePrefersReducedMotion } from "../../hooks/usePrefersReducedMotion";
 import { MessageBubble } from "./MessageBubble";
 
 // 恢复提示条极少出现（仅会话有 pending 标记时），懒加载以保住
@@ -66,9 +67,9 @@ export interface ChatPanelProps {
 }
 
 /** 端差异注入前：jsdom 等无滚动实现的环境里 scrollTo 抛错，回退到 scrollTop 赋值。 */
-function scrollElementToBottom(el: HTMLDivElement) {
+function scrollElementToBottom(el: HTMLDivElement, behavior: ScrollBehavior) {
   try {
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    el.scrollTo({ top: el.scrollHeight, behavior });
   } catch {
     el.scrollTop = el.scrollHeight;
   }
@@ -133,6 +134,7 @@ export function ChatPanel({
   const chatRef = useRef<HTMLDivElement>(null);
   const historyAnchorRef = useRef<{ height: number; top: number } | null>(null);
   const [followOutput, setFollowOutput] = useState(true);
+  const reducedMotion = usePrefersReducedMotion();
   const {
     visibleMessages,
     windowStart,
@@ -145,6 +147,13 @@ export function ChatPanel({
     showLatest,
   } = useMessageWindow(messages);
 
+  // 新用户消息落地后回到最新窗口：用户此前点过"显示更早"时窗口被钉住，
+  // 刚发送的气泡会落进 hiddenAfter 而看不见。
+  const lastMessage = messages[messages.length - 1];
+  useEffect(() => {
+    if (lastMessage?.role === "user") showLatest();
+  }, [lastMessage?.id, lastMessage?.role, showLatest]);
+
   const lastContentLen = messages[messages.length - 1]?.content.length ?? 0;
   // 帧间隙内的最新跟随意图：handleScroll 同步写入，帧回调执行前复查，
   // 保证"用户已上翻"能拦住已排队的自动滚动。
@@ -154,14 +163,17 @@ export function ChatPanel({
   // 滚动跟随：rAF 合帧，流式期间每帧最多一次 scrollTo（原先每个 length 变化都
   // 立即 smooth scroll，动画连续排队、互相重定向）。仅 followOutput（用户贴近
   // 底部）时跟随；帧回调前复查 ref，用户在帧间隙上翻则丢弃本次滚动。
+  // 流式期间用 auto：内容每帧都在长，smooth 动画永远追不上目标，只会让视口
+  // 滞后于最新 token；一次性跳转反而稳定。系统要求减动效时同样不播动画。
+  const followBehavior: ScrollBehavior = reducedMotion || streaming ? "auto" : "smooth";
   useEffect(() => {
     if (!followOutput || !chatRef.current) return;
     scheduleScrollFrame(scrollFrameRef, () => {
       scrollFrameRef.current = null;
       const el = chatRef.current;
-      if (el && followOutputRef.current) scrollElementToBottom(el);
+      if (el && followOutputRef.current) scrollElementToBottom(el, followBehavior);
     });
-  }, [lastContentLen, streamingContent.length, toolAnnotations.length, reasoning.length, followOutput]);
+  }, [lastContentLen, streamingContent.length, toolAnnotations.length, reasoning.length, followOutput, followBehavior]);
 
   useEffect(() => () => cancelScrollFrame(scrollFrameRef), []);
 
@@ -178,7 +190,7 @@ export function ChatPanel({
     if (!el) return;
     followOutputRef.current = true;
     setFollowOutput(true);
-    scrollElementToBottom(el);
+    scrollElementToBottom(el, reducedMotion ? "auto" : "smooth");
   };
 
   useLayoutEffect(() => {

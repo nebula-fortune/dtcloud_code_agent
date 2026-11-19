@@ -146,6 +146,7 @@ export function ChatPanel({ onSendReady, onOpenChangeView, mode = "build", onMod
       emptyState={emptyState}
       onOpenChangeView={onOpenChangeView}
       queuePreviewPosition="above-input"
+      scrollToBottomFab
       input={
         <InputArea
           onSend={send}

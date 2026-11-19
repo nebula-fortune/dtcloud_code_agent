@@ -124,7 +124,10 @@
     "deleteBusy": "Session is answering; stop it or retry later",
     "renameAction": "Rename session",
     "renameFailed": "Failed to rename, please retry",
-    "renameAria": "Session name"
+    "renameAria": "Session name",
+    "searchPlaceholder": "Search sessions…",
+    "searchLabel": "Search sessions by title, recovery point, or model",
+    "noMatches": "No matching sessions"
   },
   "errorBoundary": {
     "title": "Something went wrong",

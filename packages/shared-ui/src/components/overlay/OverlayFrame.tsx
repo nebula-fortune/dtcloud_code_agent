@@ -8,6 +8,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
+import { usePrefersReducedMotion } from "../../hooks/usePrefersReducedMotion";
 
 /** 退场窗口与 design-tokens motion.durationNormal（200ms）保持一致。 */
 const EXIT_MS = 200;
@@ -48,24 +49,6 @@ function useInertAppRoot(active: boolean) {
  * 读取 prefers-reduced-motion 并跟随系统切换。
  * jsdom 与旧浏览器没有 window.matchMedia，按 false（不减免）处理。
  */
-export function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(() =>
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      : false,
-  );
-
-  useLayoutEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return undefined;
-    const mql = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const onChange = (event: MediaQueryListEvent) => setReduced(event.matches);
-    mql.addEventListener?.("change", onChange);
-    return () => mql.removeEventListener?.("change", onChange);
-  }, []);
-
-  return reduced;
-}
-
 export interface OverlayFrameProps {
   open: boolean;
   onClose: () => void;

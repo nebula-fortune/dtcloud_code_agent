@@ -39,6 +39,7 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   // 行内重命名编辑态：正在编辑的会话 id + 草稿
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -55,6 +56,16 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
   };
   const statusLabel = (status: SessionSummary["status"]) =>
     t(`sessions.${status}`);
+
+  // 会话数量是几十条量级，直接在渲染期过滤；匹配标题、恢复点与模型
+  //（后者常用于按 provider/model 找历史会话）。
+  const needle = query.trim().toLowerCase();
+  const visibleSessions = needle
+    ? sessions.filter((session) =>
+        [session.taskSummary, session.recoveryPoint, session.model]
+          .some((field) => field?.toLowerCase().includes(needle)),
+      )
+    : sessions;
 
   const reload = useCallback(async () => {
     setIsLoading(true);
@@ -138,7 +149,7 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
     <div className="flex flex-col h-full">
       <div className="flex items-center gap-2 px-3 py-2 border-b border-border">
         <span className="text-xs font-semibold uppercase tracking-wide text-muted flex-1">
-          {t("sessions.title", { count: sessions.length })}
+          {t("sessions.title", { count: visibleSessions.length })}
         </span>
         <Tooltip content={t("chat.newSession")} side="bottom">
           <button
@@ -149,6 +160,18 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
           </button>
         </Tooltip>
       </div>
+      {sessions.length > 0 && (
+        <div className="border-b border-border px-2 py-1.5">
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={t("sessions.searchPlaceholder")}
+            aria-label={t("sessions.searchLabel")}
+            className="h-7 w-full rounded border border-border bg-base px-2 text-xs text-content outline-none focus:border-primary focus:ring-2 focus:ring-[var(--focus-ring)]"
+          />
+        </div>
+      )}
       <div className="flex-1 overflow-y-auto">
         {isLoading && sessions.length === 0 && (
           <div className="px-3 py-2 text-xs text-muted">{t("sidebarPanel.loading")}</div>
@@ -165,7 +188,10 @@ export function SessionList({ currentSessionId, onSelect, onNewSession, refreshK
             <button className="shrink-0 text-content-2 underline" onClick={reload}>{t("sidebarPanel.retry")}</button>
           </div>
         )}
-        {sessions.map((session) => {
+        {!isLoading && sessions.length > 0 && visibleSessions.length === 0 && (
+          <div className="px-3 py-2 text-xs text-muted">{t("sessions.noMatches")}</div>
+        )}
+        {visibleSessions.map((session) => {
           const isActive = session.id === currentSessionId;
           const isDeleting = deletingId === session.id;
           const isRenaming = renamingId === session.id;

@@ -99,6 +99,7 @@
       "imageTooLarge": "Image is {{size}} MiB; the maximum is {{max}} MiB.",
       "imageType": "Only PNG, JPEG, GIF, and WebP images are supported.",
       "imageRead": "Could not read the image. Please select it again.",
+      "imageCountLimit": "You can attach up to {{max}} images per message.",
       "closeAttachmentNotice": "Close attachment notification",
       "removeAttachment": "Remove attachment",
       "addImage": "Add image",

@@ -9,7 +9,7 @@ import {
   type ReactElement,
 } from "react";
 import { createPortal } from "react-dom";
-import { usePrefersReducedMotion } from "./OverlayFrame";
+import { usePrefersReducedMotion } from "../../hooks/usePrefersReducedMotion";
 
 export interface TooltipProps {
   content: string;
