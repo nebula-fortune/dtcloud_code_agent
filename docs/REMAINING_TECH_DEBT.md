@@ -415,12 +415,11 @@ webui cmd.help 文案进 canonical i18n 后 280.1/276。根因是
   webpki-root-certs 1.0.11），两侧 0285 ignore 条目已删除，deny advisories
   全绿。
 
-- **zip RUSTSEC-2026-0367/0368/0369（2026-10 批量披露，修复版 9.0.0）** —
-  修复版跨大版本：root 锁 zip 6.0.0 由 self_update 0.44 约束、tauri 锁
-  4.6.1 由 tauri updater 约束，均无法在本仓库单侧升级。两侧 deny.toml
-  已按惯例 ignore + 理由留账（2026-10-23）。上游（self_update / tauri）
-  适配 zip ≥9 后：两侧各执行 `cargo update -p zip`、复跑
-  `cargo deny check`，并删除两侧 ignore 条目与本条。
+- ~~**zip RUSTSEC-2026-0367/0368/0369（2026-10 批量披露，修复版 9.0.0）**~~ —
+  ✅ 已解决（2026-11-19）：两侧锁均已到 zip 9.3.0（quick-xml 也到 0.41.0，
+  对应 RUSTSEC-2026-0194/0195），两侧 deny.toml 的 5 条 ignore 已删除，
+  `cargo deny check advisories` 全绿。教训：依赖升级后必须同步清理 ignore，
+  cargo-deny 会把未命中的 ignore 判为 advisory-not-detected 直接失败。
 
 ## 10. 2026-11-04~07 headless 与生态批次（!136–!155）
 
