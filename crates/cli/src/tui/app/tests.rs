@@ -180,4 +180,97 @@ mod sidebar_interaction_tests {
         assert!(app.file_explorer_focused);
         assert!(!app.input_focused);
     }
+
+    #[test]
+    fn file_tree_cache_tracks_query_and_expansion() {
+        let mut app = App::new();
+        app.all_files = vec![
+            "src/main.rs".to_string(),
+            "src/lib.rs".to_string(),
+            "README.md".to_string(),
+        ];
+
+        // 初始折叠：根层有 src，但不显示其子文件。
+        let collapsed = app.file_tree_entries();
+        assert!(collapsed.iter().any(|(_, name, ..)| name.as_str() == "src"));
+        assert!(!collapsed
+            .iter()
+            .any(|(_, name, ..)| name.as_str() == "main.rs"));
+
+        // 展开目录后缓存失效，子文件出现在列表里。
+        app.set_dir_expanded("src", true);
+        let expanded = app.file_tree_entries();
+        assert!(expanded
+            .iter()
+            .any(|(_, name, ..)| name.as_str() == "main.rs"));
+
+        // 修改搜索词后缓存失效，只保留匹配项。
+        app.mutate_file_search(|q| q.push_str("readme"));
+        let filtered = app.file_tree_entries();
+        assert!(filtered
+            .iter()
+            .any(|(_, name, ..)| name.as_str() == "README.md"));
+        assert!(filtered
+            .iter()
+            .all(|(_, _, path, ..)| { path.to_lowercase().contains("readme") }));
+    }
+}
+
+#[cfg(test)]
+mod tool_output_tests {
+    use super::super::helpers::{append_tool_output, truncate_output};
+    use crate::tui::state::{App, StatusState};
+    use std::borrow::Cow;
+
+    #[test]
+    fn truncate_output_borrows_short_content() {
+        let out = truncate_output("all good");
+        assert!(matches!(out, Cow::Borrowed("all good")));
+    }
+
+    #[test]
+    fn truncate_output_falls_back_to_char_boundary() {
+        // 600 字节 CJK：字节 500 不是字符边界，直接切片会 panic。
+        let content = "中".repeat(200);
+        let out = truncate_output(&content);
+        assert!(out.ends_with("..."));
+        assert_eq!(out.len(), 498 + 3, "should cut at last boundary <= 500");
+    }
+
+    #[test]
+    fn append_tool_output_routes_bash_to_terminal() {
+        let mut app = App::new();
+        append_tool_output(&mut app, "Bash", "line1\nline2", false);
+        assert_eq!(app.terminal_lines, vec!["$ line1", "$ line2"]);
+        assert_eq!(app.panel_messages.len(), 1);
+        assert_eq!(app.panel_messages[0].0, "[Bash] line1\nline2");
+        assert_eq!(app.panel_messages[0].1, StatusState::Ready);
+    }
+
+    #[test]
+    fn append_tool_output_non_bash_skips_terminal() {
+        let mut app = App::new();
+        append_tool_output(&mut app, "Read", "file body", true);
+        assert!(app.terminal_lines.is_empty());
+        assert_eq!(app.panel_messages[0].1, StatusState::Error);
+    }
+
+    #[test]
+    fn append_tool_output_trims_oldest_entries() {
+        let mut app = App::new();
+        app.terminal_lines
+            .extend((0..500).map(|i| format!("old {i}")));
+        app.panel_messages
+            .extend((0..200).map(|i| (format!("old {i}"), StatusState::Ready)));
+
+        append_tool_output(&mut app, "Bash", "new line", false);
+
+        assert_eq!(app.terminal_lines.len(), 500);
+        assert_eq!(app.terminal_lines.last().unwrap(), "$ new line");
+        // 500 旧行 + 1 新行 → 丢掉最旧的 1 行。
+        assert_eq!(app.terminal_lines.first().unwrap(), "old 1");
+        assert_eq!(app.panel_messages.len(), 200);
+        assert_eq!(app.panel_messages.last().unwrap().0, "[Bash] new line");
+        assert_eq!(app.panel_messages.first().unwrap().0, "old 1");
+    }
 }

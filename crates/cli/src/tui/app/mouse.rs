@@ -62,7 +62,7 @@ pub(crate) fn handle_mouse_event(app: &mut App, mouse: MouseEvent) {
             app.set_sidebar_mode(app.sidebar_mode.toggle());
             if !app.sidebar_mode.renders_sidebar() {
                 app.file_explorer_focused = false;
-                app.file_search_query.clear();
+                app.mutate_file_search(|q| q.clear());
             }
             app.entries.push(ChatEntry::System(format!(
                 "侧边栏:{}",
@@ -101,11 +101,7 @@ pub(super) fn handle_sidebar_click(app: &mut App, col: u16, row: u16, width: u16
         return;
     }
 
-    let entries = crate::tui::state::visible_file_entries(
-        &app.all_files,
-        &app.expanded_dirs,
-        &app.file_search_query,
-    );
+    let entries = app.file_tree_entries();
     let footer_rows = if app.task_tree.is_empty() { 2 } else { 3 };
     let file_rows = (body_height as usize).saturating_sub(2 + footer_rows);
     let selected = app

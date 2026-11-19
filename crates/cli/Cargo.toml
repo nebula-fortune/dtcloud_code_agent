@@ -38,7 +38,6 @@ reqwest = { workspace = true, features = ["blocking"] }
 futures = { workspace = true }
 tokio-stream = { workspace = true }
 tokio-util = { workspace = true }
-notify = { version = "7" }
 ctrlc = "3"
 axum.workspace = true
 # M1b daemon IPC 面：named pipe/UDS 上 serve axum Router（见根 Cargo.toml 注释）。
@@ -55,7 +54,6 @@ pulldown-cmark = { workspace = true }
 unicode-width = { workspace = true }
 glob.workspace = true
 chrono.workspace = true
-base64 = "0.22"
 async-trait = { workspace = true }
 regex = { workspace = true }
 qrcode = { version = "0.14", default-features = false }

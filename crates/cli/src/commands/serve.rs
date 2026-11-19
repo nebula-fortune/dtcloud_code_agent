@@ -869,24 +869,51 @@ fn fuzzy_project_file_paths(cwd: &std::path::Path, query: &str) -> Vec<String> {
     // 每键全仓递归 read_dir；失效语义见 fs_cache.rs（mtime 指纹 + TTL 兜底）。
     let all_files = super::fs_cache::cached_project_file_paths(cwd);
     let mut scored = Vec::new();
-    for relative in all_files {
-        if let Some(score) = fuzzy_path_score(&relative.to_lowercase(), &query) {
+    // 清单是共享快照：只对命中的 ≤50 条结果克隆路径，避免每次按键深拷贝
+    // 全量文件列表（可达 20k 条）。
+    for relative in all_files.iter() {
+        if let Some(score) = fuzzy_path_score(relative, &query) {
             scored.push((score, relative));
         }
     }
     scored.sort_by(|a, b| {
         a.0.cmp(&b.0)
             .then_with(|| a.1.len().cmp(&b.1.len()))
-            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.1.cmp(b.1))
     });
     scored
         .into_iter()
         .take(MAX_RESULTS)
-        .map(|(_, path)| path)
+        .map(|(_, path)| path.clone())
         .collect()
 }
 
+/// `query` 必须是已小写的查询串。ASCII 路径走无分配快路径，
+/// 避免每键为全仓每个路径 `to_lowercase()`。
 fn fuzzy_path_score(path: &str, query: &str) -> Option<usize> {
+    if path.is_ascii() {
+        return fuzzy_path_score_ascii(path, query);
+    }
+    fuzzy_path_score_lowercased(&path.to_lowercase(), query)
+}
+
+fn fuzzy_path_score_ascii(path: &str, query: &str) -> Option<usize> {
+    use crate::text_match::{find_ignore_ascii_case, subsequence_gaps_ignore_ascii_case};
+    if let Some(index) = find_ignore_ascii_case(path, query) {
+        let basename = path.rsplit('/').next().unwrap_or(path);
+        return Some(
+            index
+                + if find_ignore_ascii_case(basename, query).is_some() {
+                    0
+                } else {
+                    100
+                },
+        );
+    }
+    Some(200 + subsequence_gaps_ignore_ascii_case(path, query)?)
+}
+
+fn fuzzy_path_score_lowercased(path: &str, query: &str) -> Option<usize> {
     if let Some(index) = path.find(query) {
         let basename = path.rsplit('/').next().unwrap_or(path);
         return Some(index + if basename.contains(query) { 0 } else { 100 });
@@ -1635,7 +1662,7 @@ async fn chat_stream_handler(
         >,
     > = Box::pin(
         tokio_stream::wrappers::ReceiverStream::new(sse_rx).map(|event| {
-            let (event_type, data) = stream_event_to_sse(&event);
+            let (event_type, data) = stream_event_to_sse(event);
             Ok(axum::response::sse::Event::default()
                 .event(event_type)
                 .data(data))
@@ -1749,15 +1776,14 @@ async fn cancel_handler(
 ///
 /// Pure function — no I/O, no HTTP dependencies — making it easy to
 /// unit-test the exact wire format that Web UI clients receive.
-pub fn stream_event_to_sse(
-    event: &dtcloud_code_core::agent::StreamEvent,
-) -> (&'static str, String) {
+/// Takes ownership: text/reasoning deltas are the hot path (one per streamed
+/// token), so moving their payload out beats cloning it per event.
+pub fn stream_event_to_sse(event: dtcloud_code_core::agent::StreamEvent) -> (&'static str, String) {
+    use dtcloud_code_core::agent::StreamEvent as E;
     match event {
-        dtcloud_code_core::agent::StreamEvent::TextDelta(delta) => ("text", delta.clone()),
-        dtcloud_code_core::agent::StreamEvent::ReasoningDelta(delta) => {
-            ("reasoning", delta.clone())
-        }
-        dtcloud_code_core::agent::StreamEvent::ToolCall {
+        E::TextDelta(delta) => ("text", delta),
+        E::ReasoningDelta(delta) => ("reasoning", delta),
+        E::ToolCall {
             name,
             id,
             arguments,
@@ -1765,7 +1791,7 @@ pub fn stream_event_to_sse(
             "tool_call",
             serde_json::json!({"name": name, "id": id, "arguments": arguments}).to_string(),
         ),
-        dtcloud_code_core::agent::StreamEvent::ToolResult {
+        E::ToolResult {
             name,
             id,
             result,
@@ -1775,25 +1801,25 @@ pub fn stream_event_to_sse(
             serde_json::json!({"name": name, "id": id, "result": result, "success": success})
                 .to_string(),
         ),
-        dtcloud_code_core::agent::StreamEvent::TurnSummary(summary) => (
+        E::TurnSummary(summary) => (
             "turn_summary",
-            serde_json::to_string(summary).unwrap_or_else(|_| "{}".to_string()),
+            serde_json::to_string(&summary).unwrap_or_else(|_| "{}".to_string()),
         ),
-        dtcloud_code_core::agent::StreamEvent::Done => ("done", String::new()),
-        dtcloud_code_core::agent::StreamEvent::Error(e) => ("error", e.clone()),
+        E::Done => ("done", String::new()),
+        E::Error(e) => ("error", e),
         // 阶段 45：降级事件——SSE 透传给 WebUI，让前端展示"换了模型 + 为什么换"
-        dtcloud_code_core::agent::StreamEvent::Failover { from, to, reason } => (
+        E::Failover { from, to, reason } => (
             "failover",
             serde_json::json!({"from": from, "to": to, "reason": reason}).to_string(),
         ),
         // 阶段 46：路由事件——SSE 透传给 WebUI，让前端展示"任务被路由到了哪个模型"
-        dtcloud_code_core::agent::StreamEvent::Routed { to, tier, gate } => (
+        E::Routed { to, tier, gate } => (
             "routed",
             serde_json::json!({"to": to, "tier": tier, "gate": gate}).to_string(),
         ),
         // 协调器阶段标记（headless run --output-format 消费；WebUI switch
         // 对未知类型静默忽略，SSE 透传即可）。
-        dtcloud_code_core::agent::StreamEvent::Phase { phase } => ("phase", phase.clone()),
+        E::Phase { phase } => ("phase", phase),
     }
 }
 
@@ -1823,7 +1849,7 @@ mod tests {
     use super::*;
     use dtcloud_code_core::agent::StreamEvent;
 
-    fn sse(event: &StreamEvent) -> (String, String) {
+    fn sse(event: StreamEvent) -> (String, String) {
         let (ty, data) = stream_event_to_sse(event);
         (ty.to_string(), data)
     }
@@ -1831,22 +1857,19 @@ mod tests {
     #[test]
     fn text_delta() {
         let e = StreamEvent::TextDelta("hello".into());
-        assert_eq!(sse(&e), ("text".to_string(), "hello".to_string()));
+        assert_eq!(sse(e), ("text".to_string(), "hello".to_string()));
     }
 
     #[test]
     fn text_delta_empty() {
         let e = StreamEvent::TextDelta(String::new());
-        assert_eq!(sse(&e), ("text".to_string(), String::new()));
+        assert_eq!(sse(e), ("text".to_string(), String::new()));
     }
 
     #[test]
     fn reasoning_delta() {
         let e = StreamEvent::ReasoningDelta("thinking...".into());
-        assert_eq!(
-            sse(&e),
-            ("reasoning".to_string(), "thinking...".to_string())
-        );
+        assert_eq!(sse(e), ("reasoning".to_string(), "thinking...".to_string()));
     }
 
     #[test]
@@ -1856,7 +1879,7 @@ mod tests {
             id: "tc1".into(),
             arguments: r#"{"cmd":"ls"}"#.into(),
         };
-        let (ty, data) = sse(&e);
+        let (ty, data) = sse(e);
         assert_eq!(ty, "tool_call");
         let v: serde_json::Value = serde_json::from_str(&data).unwrap();
         assert_eq!(v["name"], "bash");
@@ -1872,7 +1895,7 @@ mod tests {
             result: "file content".into(),
             success: true,
         };
-        let (ty, data) = sse(&e);
+        let (ty, data) = sse(e);
         assert_eq!(ty, "tool_result");
         let v: serde_json::Value = serde_json::from_str(&data).unwrap();
         assert_eq!(v["name"], "read_file");
@@ -1889,7 +1912,7 @@ mod tests {
             result: "command not found".into(),
             success: false,
         };
-        let (_ty, data) = sse(&e);
+        let (_ty, data) = sse(e);
         let v: serde_json::Value = serde_json::from_str(&data).unwrap();
         assert_eq!(v["success"], false);
     }
@@ -1910,7 +1933,7 @@ mod tests {
                 is_test: true,
             }],
         });
-        let (ty, data) = sse(&e);
+        let (ty, data) = sse(e);
         let v: serde_json::Value = serde_json::from_str(&data).unwrap();
         assert_eq!(ty, "turn_summary");
         assert_eq!(v["files_changed"][0], "src/agent.rs");
@@ -1921,14 +1944,14 @@ mod tests {
     #[test]
     fn done_event() {
         let e = StreamEvent::Done;
-        assert_eq!(sse(&e), ("done".to_string(), String::new()));
+        assert_eq!(sse(e), ("done".to_string(), String::new()));
     }
 
     #[test]
     fn error_event() {
         let e = StreamEvent::Error("something went wrong".into());
         assert_eq!(
-            sse(&e),
+            sse(e),
             ("error".to_string(), "something went wrong".to_string())
         );
     }
@@ -1936,7 +1959,7 @@ mod tests {
     #[test]
     fn error_empty_string() {
         let e = StreamEvent::Error(String::new());
-        assert_eq!(sse(&e), ("error".to_string(), String::new()));
+        assert_eq!(sse(e), ("error".to_string(), String::new()));
     }
 
     #[test]
@@ -1946,7 +1969,7 @@ mod tests {
             id: String::new(),
             arguments: String::new(),
         };
-        let (ty, data) = sse(&e);
+        let (ty, data) = sse(e);
         assert_eq!(ty, "tool_call");
         let v: serde_json::Value = serde_json::from_str(&data).unwrap();
         assert_eq!(v["name"], "");
@@ -1979,6 +2002,14 @@ mod tests {
 
         assert_eq!(results, vec!["src/file_context.rs"]);
         assert_eq!(fuzzy_path_score("src/main.rs", "main"), Some(4));
+        // 大小写不敏感：ASCII 路径走无分配快路径，得分与全小写路径一致。
+        assert_eq!(fuzzy_path_score("src/Main.RS", "main"), Some(4));
+        assert_eq!(fuzzy_path_score("src/Main.RS", "smr"), Some(207));
+        // 非 ASCII 路径保留整体转小写的回退语义。
+        assert_eq!(
+            fuzzy_path_score("文档/Src/Main.RS", "main"),
+            fuzzy_path_score("文档/src/main.rs", "main")
+        );
     }
 
     #[tokio::test]

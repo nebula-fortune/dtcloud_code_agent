@@ -20,8 +20,8 @@ env:
 
 jobs:
   quality:
-    # 门禁基线（scripts/quality-gate.sh quick）之上的全量测试：额外跑
-    # cargo test --workspace 全 target 与 JS build，覆盖 doc/bin 测试。
+    # 门禁基线（scripts/quality-gate.sh quick）之上补全：cargo test 全
+    # target（覆盖 doc/bin 测试）与桌面端 clippy。
     timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
@@ -31,11 +31,12 @@ jobs:
           node-version: 22
 
       # 不用第三方 action 安装工具链（AtomGit 的 action 解析能力未验证）；
-      # rustup 预装于 runner，rust-toolchain.toml 锁定 1.88.0。
+      # rustup 预装于 runner，`rustup show` 按 rust-toolchain.toml 安装/激活
+      # 锁定版本（当前 1.90.0），避免与 Cargo.toml 的 MSRV 漂移。
       - name: Install Rust toolchain
         run: |
-          rustup toolchain install 1.88.0 --profile minimal --component clippy,rustfmt
-          rustup default 1.88.0
+          rustup show active-toolchain
+          rustc --version
 
       - name: Install desktop system dependencies
         run: |
@@ -45,35 +46,15 @@ jobs:
       - name: Install JS dependencies
         run: npm ci
 
-      - name: Check scripts and release version
-        run: |
-          node scripts/check-release-version.mjs
-          node --test scripts/*.test.mjs
+      # 门禁单一来源：与本地/GitHub/GitCode 共用 scripts/quality-gate.sh，
+      # 避免各平台 workflow 复制步骤后漂移（此前漏跑 ratchet/i18n/protocol/
+      # bundle 检查）。
+      - name: Quality gate (quick)
+        run: bash scripts/quality-gate.sh quick
 
-      - name: Rust format
-        run: cargo fmt --all --check
-
-      # desktop/src-tauri 是独立 workspace，根 fmt/clippy 覆盖不到，需单独跑。
-      - name: Desktop backend format
-        run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --all --check
-
-      - name: Rust lints
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-
-      - name: Rust tests
+      # quick 档之上补全：全 target 测试（含 doc/bin 测试）与桌面端 clippy。
+      - name: Rust tests (all targets)
         run: cargo test --workspace
 
-      - name: Tauri backend format and lints
+      - name: Tauri backend lints
         run: cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
-
-      - name: Tauri backend check
-        run: cargo check --manifest-path desktop/src-tauri/Cargo.toml --all-targets
-
-      - name: JS tests
-        run: npm test
-
-      - name: JS lint
-        run: npm run lint
-
-      - name: JS build
-        run: npm run build

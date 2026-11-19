@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 const MAX_CACHED_ROOTS: usize = 8;
@@ -25,15 +25,16 @@ struct CachedScan {
     /// 目录 mtime 指纹（含根目录自身）。
     dir_mtimes: Vec<(PathBuf, SystemTime)>,
     /// 相对根的可移植路径（'/' 分隔），与扫描产物一致。
-    files: Vec<String>,
+    /// 用 `Arc` 共享：@ 引用选择器每次按键都会取一次，20k 路径深拷贝很贵。
+    files: Arc<Vec<String>>,
     built_at: Instant,
 }
 
 static CACHE: Mutex<Option<HashMap<PathBuf, CachedScan>>> = Mutex::new(None);
 
-/// 带缓存的递归文件清单：校验通过返回缓存副本，否则重建并回填。
+/// 带缓存的递归文件清单：校验通过返回共享快照，否则重建并回填。
 /// 行为与无缓存的全量扫描一致（同样的跳过规则与 20k 上限）。
-pub fn cached_project_file_paths(cwd: &Path) -> Vec<String> {
+pub fn cached_project_file_paths(cwd: &Path) -> Arc<Vec<String>> {
     let root = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
 
     if let Some(hit) = validate_and_get(&root) {
@@ -43,6 +44,7 @@ pub fn cached_project_file_paths(cwd: &Path) -> Vec<String> {
     // 未命中/失效：全量扫描（与 fuzzy_project_file_paths 原逻辑一致的跳过规则）。
     let (files, dir_mtimes) = scan_collect(&root);
 
+    let files = Arc::new(files);
     let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let map = guard.get_or_insert_with(HashMap::new);
     if map.len() >= MAX_CACHED_ROOTS {
@@ -52,15 +54,15 @@ pub fn cached_project_file_paths(cwd: &Path) -> Vec<String> {
         root,
         CachedScan {
             dir_mtimes,
-            files: files.clone(),
+            files: Arc::clone(&files),
             built_at: Instant::now(),
         },
     );
     files
 }
 
-/// 校验目录指纹 + TTL；通过返回缓存清单副本。
-fn validate_and_get(root: &Path) -> Option<Vec<String>> {
+/// 校验目录指纹 + TTL；通过返回缓存的共享清单。
+fn validate_and_get(root: &Path) -> Option<Arc<Vec<String>>> {
     let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let map = guard.as_mut()?;
     let cached = map.get(root)?;
@@ -76,7 +78,7 @@ fn validate_and_get(root: &Path) -> Option<Vec<String>> {
             return None;
         }
     }
-    Some(cached.files.clone())
+    Some(Arc::clone(&cached.files))
 }
 
 /// 全量扫描：收集文件清单 + 目录指纹。跳过规则与原实现一致。
@@ -150,11 +152,11 @@ mod tests {
 
         reset_for_test();
         let first = cached_project_file_paths(&root);
-        assert_eq!(first, vec!["a.txt".to_string()]);
+        assert_eq!(first.as_slice(), ["a.txt"]);
 
         // 无变化：命中缓存（同结果）。
         let second = cached_project_file_paths(&root);
-        assert_eq!(second, first);
+        assert_eq!(*second, *first);
 
         // 新增文件：父目录 mtime 变化 → 失效重建。
         settle_mtime();
@@ -199,6 +201,6 @@ mod tests {
 
         reset_for_test();
         let out = cached_project_file_paths(&root);
-        assert_eq!(out, vec!["ok.rs".to_string()]);
+        assert_eq!(out.as_slice(), ["ok.rs"]);
     }
 }

@@ -36,22 +36,16 @@ ignore = [
     { id = "RUSTSEC-2025-0141", reason = "transitive via syntect (syntax highlight); no safe upgrade; 攻击面局限在本地 TUI 渲染" },
     # syntect 拖入的 yaml-rust 旧版同样无维护 fork，等 syntect 切到 yaml-rust2
     { id = "RUSTSEC-2024-0320", reason = "transitive via syntect; 等待 syntect 切到 yaml-rust2 替代" },
-    # quick-xml 0.38 经 self_update 0.44 引入（stable 线最新仍钉 ^0.38；
-    # 仅 1.0.0-rc 预发布升到 0.41）。quick-xml 只用于解析自更新时 AtomGit
-    # release API 的响应 XML，输入源可信，攻击面局限；等 self_update stable
-    # 升级后移除这两条 ignore。
-    { id = "RUSTSEC-2026-0194", reason = "transitive via self_update 0.44 (quick-xml ^0.38); XML 输入来自可信 AtomGit release API; 等 self_update stable 升级" },
-    { id = "RUSTSEC-2026-0195", reason = "同上：self_update 0.44 传递依赖，无 safe stable upgrade" },
     # notify 7 的 inotify 后端传递依赖 instant（作者推荐 web-time，信息级
     # unmaintained 公告，无漏洞、无安全升级路径）；等 notify 上游移除。
     { id = "RUSTSEC-2024-0384", reason = "instant unmaintained; transitive via notify 7 (inotify backend); informational, no vulnerability" },
-    # zip 三连（RUSTSEC-2026-0367/0368/0369，2026-10 批量披露）：修复版 9.0.0
-    # 跨大版本。根锁 zip 6.0.0 由 self_update 0.44 约束、desktop 锁 4.6.1 由
-    # tauri updater 约束，均无法在本仓库单侧升级；等上游适配 zip ≥9 后执行
-    # cargo update -p zip 并移除本组（与 quick-xml 两条同一跟进范式）。
-    { id = "RUSTSEC-2026-0367", reason = "zip >=9.0.0 required; pinned by self_update 0.44 (root) / tauri (desktop); tracked in /docs/REMAINING_TECH_DEBT.md" },
-    { id = "RUSTSEC-2026-0368", reason = "同上：zip 修复版需上游跨大版本升级" },
-    { id = "RUSTSEC-2026-0369", reason = "同上：zip 修复版需上游跨大版本升级" },
+    # chrono 2026-11 被上游标记 unmaintained（RUSTSEC-2026-0543，全版本；
+    # 官方建议迁 jiff/time）。经 cron、trash 传递且 cli 直接用于时间格式化，
+    # 迁移是独立大改，先按信息级 ignore 留账；无漏洞公告。
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; transitive via cron/trash + direct cli use; informational, no vulnerability; jiff/time migration is a separate refactor" },
+    # 2026-11-19：quick-xml 已到 0.41.0、zip 已到 9.3.0（RUSTSEC-2026-0194/
+    # 0195/0367/0368/0369 的修复版本），对应 ignore 删除；cargo-deny 对未命中
+    # 的 ignore 报 advisory-not-detected，dep 升级后必须同步清理。
 ]
 
 [bans]

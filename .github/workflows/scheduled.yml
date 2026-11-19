@@ -1,0 +1,53 @@
+name: Scheduled full gate
+
+# 周度全量门禁：e2e、覆盖率、npm audit 与 cargo deny 只在 quality-gate
+# full 档执行，普通 PR 走 quick 不覆盖。没有定时任务时这些检查可能长期
+# 无人运行（发布前才发现依赖漏洞或 e2e 回归）。
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scheduled-full-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  full:
+    timeout-minutes: 180
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      # 工具链版本以仓库 rust-toolchain.toml 为唯一来源。
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@aa7c1c80a07a27a84c0aa76d0cef0aad3830e330 # v2.7.8
+
+      - name: Install desktop system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      # full 档要求 cargo-deny 存在；这里装到 runner（每周一次，成本可接受）。
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked
+
+      - name: Full quality gate
+        run: bash scripts/quality-gate.sh full

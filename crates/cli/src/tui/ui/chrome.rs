@@ -1,9 +1,7 @@
 //! 框架渲染：顶部标题栏 / 侧边栏 / 底部状态条。
 
 use crate::tui::format::{fmt_duration, fmt_tokens, truncate_suffix};
-use crate::tui::state::{
-    file_icon, file_name, visible_file_entries, App, Mode, SidebarMode, TaskStatus, Theme,
-};
+use crate::tui::state::{file_icon, file_name, App, Mode, SidebarMode, TaskStatus, Theme};
 use crate::tui::theme;
 use ratatui::{
     layout::Rect,
@@ -171,7 +169,7 @@ pub(super) fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
         Style::default().fg(theme::dim()),
     )));
 
-    let entries = visible_file_entries(&app.all_files, &app.expanded_dirs, search_query);
+    let entries = app.file_tree_entries();
     let footer_rows = if app.task_tree.is_empty() { 2 } else { 3 };
     // Block 标题会占用首个内容行，因此除搜索和分隔线外还需额外预留一行。
     let file_rows = (area.height as usize).saturating_sub(3 + footer_rows);

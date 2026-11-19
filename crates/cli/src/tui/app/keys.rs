@@ -30,11 +30,7 @@ impl App {
                     return None;
                 }
                 KeyCode::Down => {
-                    let entries = crate::tui::state::visible_file_entries(
-                        &self.all_files,
-                        &self.expanded_dirs,
-                        &self.file_search_query,
-                    );
+                    let entries = self.file_tree_entries();
                     if self.file_explorer_selected + 1 < entries.len() {
                         self.file_explorer_selected += 1;
                     }
@@ -46,7 +42,7 @@ impl App {
                 }
                 KeyCode::Esc => {
                     self.file_explorer_focused = false;
-                    self.file_search_query.clear();
+                    self.mutate_file_search(|q| q.clear());
                     return None;
                 }
                 KeyCode::Char(c)
@@ -56,12 +52,14 @@ impl App {
                             | crossterm::event::KeyModifiers::SHIFT
                     ) =>
                 {
-                    self.file_search_query.push(c);
+                    self.mutate_file_search(|q| q.push(c));
                     self.file_explorer_selected = 0;
                     return None;
                 }
                 KeyCode::Backspace => {
-                    self.file_search_query.pop();
+                    self.mutate_file_search(|q| {
+                        q.pop();
+                    });
                     self.file_explorer_selected = 0;
                     return None;
                 }
@@ -95,7 +93,7 @@ impl App {
             self.set_sidebar_mode(new_mode);
             if !self.sidebar_mode.renders_sidebar() {
                 self.file_explorer_focused = false;
-                self.file_search_query.clear();
+                self.mutate_file_search(|q| q.clear());
             }
             self.entries.push(ChatEntry::System(format!(
                 "侧边栏:{}",
@@ -160,7 +158,7 @@ impl App {
         {
             self.file_explorer_focused = true;
             self.set_sidebar_mode(crate::tui::state::SidebarMode::Full);
-            self.file_search_query = String::new();
+            self.mutate_file_search(|q| q.clear());
             self.entries.push(ChatEntry::System(
                 "全局搜索已打开 (在侧边栏输入搜索)".to_string(),
             ));
@@ -298,21 +296,13 @@ impl App {
 
     /// 展开选中目录，或把选中文件作为上下文插入输入框。
     pub(super) fn activate_selected_file_entry(&mut self) {
-        let entries = crate::tui::state::visible_file_entries(
-            &self.all_files,
-            &self.expanded_dirs,
-            &self.file_search_query,
-        );
+        let entries = self.file_tree_entries();
         let Some((_, _, path, is_dir, is_expanded)) = entries.get(self.file_explorer_selected)
         else {
             return;
         };
         if *is_dir {
-            if *is_expanded {
-                self.expanded_dirs.remove(path);
-            } else {
-                self.expanded_dirs.insert(path.clone());
-            }
+            self.set_dir_expanded(path, !*is_expanded);
             return;
         }
 
@@ -326,7 +316,7 @@ impl App {
         self.file_picker.remember(path);
         self.input_focused = true;
         self.file_explorer_focused = false;
-        self.file_search_query.clear();
+        self.mutate_file_search(|q| q.clear());
     }
 
     /// Handle keys while the @/# file picker is active.

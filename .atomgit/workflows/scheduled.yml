@@ -1,0 +1,52 @@
+# AtomGit 周度全量门禁入口（语法与 GitHub Actions 兼容）。
+# 与 .github/workflows/scheduled.yml 保持同步：只保留平台差异（工具链安装
+# 不使用第三方 action）。
+name: Scheduled full gate
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scheduled-full-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  full:
+    timeout-minutes: 180
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # 工具链由 rust-toolchain.toml 锁定；`rustup show` 缺失时自动安装。
+      - name: Install Rust toolchain
+        run: |
+          rustup show active-toolchain
+          rustc --version
+
+      - name: Install desktop system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked
+
+      - name: Full quality gate
+        run: bash scripts/quality-gate.sh full

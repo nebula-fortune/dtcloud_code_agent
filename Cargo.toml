@@ -119,7 +119,10 @@ memchr = "2"
 sha2 = "0.10"
 
 # Cross-process task chain dependencies
-notify = { version = "7", default-features = false }
+# macOS 的 recommended_watcher 只有在默认 feature（macos_fsevent）开启时才走
+# FSEvents，否则退化为轮询。此前靠 cli 的重复直接依赖隐式开启；收编为
+# workspace 唯一定义后必须显式保留，避免文件监听在 macOS 上悄悄降级。
+notify = "7"
 # cli 是唯一使用者且要求精简 feature 集（default-features 关闭，只留 clock）；
 # default-features 只能在 workspace 定义处声明（Cargo 语义：成员侧不可覆盖），
 # 故按使用方的最窄需求定义。

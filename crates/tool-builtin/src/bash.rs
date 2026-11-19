@@ -26,6 +26,19 @@ use std::sync::Arc;
 /// The real OS pid is returned to the caller; this only disambiguates log paths.
 static BG_HANDLE: AtomicU64 = AtomicU64::new(1);
 
+/// 取消守卫：execute future 被上层 `select!` 丢弃（agent 取消）或提前返回
+/// 时触发 token。Windows 沙箱路径据此终止仍在运行的限制令牌子进程——该
+/// 路径的阻塞等待无法靠 drop 取消。进程已退出后触发是无害 no-op。
+#[cfg(windows)]
+struct CancelOnDrop(tokio_util::sync::CancellationToken);
+
+#[cfg(windows)]
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
 /// Log path keyed by a local handle (disambiguates files), NOT the OS pid.
 /// Returns `None` when `$HOME` is unset — the spawned background process
 /// still runs to completion; only the on-disk log file is omitted.
@@ -506,23 +519,25 @@ impl Tool for Bash {
             let cwd = workdir.clone();
             let policy = policy.clone();
             // run_capture 是阻塞 FFI（含等待子进程），放阻塞线程 + 沿用
-            // 前台超时（超时无法精准击杀受限子进程——见模块注释的已知限制）
+            // 前台超时。cancel token 让看门线程在超时或上层取消时
+            // TerminateProcess，避免沙箱子进程与阻塞线程一起泄漏。
+            let cancel = tokio_util::sync::CancellationToken::new();
+            let _cancel_guard = CancelOnDrop(cancel.clone());
+            let blocking_cancel = cancel.clone();
             let spawned = tokio::task::spawn_blocking(move || {
-                dtcloud_code_core::os_sandbox_win::run_capture(
+                dtcloud_code_core::os_sandbox_win::run_capture_cancellable(
                     &policy,
                     &cmdline,
                     cwd.as_deref(),
                     &env_pairs,
+                    &blocking_cancel,
                 )
             });
-            let output =
+            let timed =
                 tokio::time::timeout(std::time::Duration::from_secs(timeout_seconds), spawned)
-                    .await
-                    .map_err(|_| {
-                        dtcloud_code_core::error::CoreError::ToolError(
-                            "command timed out".to_string(),
-                        )
-                    })?
+                    .await;
+            let output = match timed {
+                Ok(joined) => joined
                     .map_err(|e| {
                         dtcloud_code_core::error::CoreError::ToolError(format!(
                             "sandboxed spawn failed: {e}"
@@ -532,7 +547,15 @@ impl Tool for Bash {
                         dtcloud_code_core::error::CoreError::ToolError(format!(
                             "failed to run sandboxed command: {e}"
                         ))
-                    })?;
+                    })?,
+                Err(_) => {
+                    // 先触发 token 击杀子进程，再向模型报超时。
+                    cancel.cancel();
+                    return Err(dtcloud_code_core::error::CoreError::ToolError(
+                        "command timed out".to_string(),
+                    ));
+                }
+            };
             let status = match output.code {
                 Some(code) => std::process::ExitStatus::from_raw(code as u32),
                 None => std::process::ExitStatus::from_raw(1),

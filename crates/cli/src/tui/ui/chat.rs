@@ -12,7 +12,6 @@ use ratatui::{
     Frame,
 };
 use std::cell::RefCell;
-use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use unicode_width::UnicodeWidthStr;
 
@@ -33,9 +32,40 @@ thread_local! {
     static CHAT_RENDER_CACHE: RefCell<Vec<Option<CachedEntryLines>>> = const { RefCell::new(Vec::new()) };
 }
 
+/// 缓存指纹专用哈希器：fxhash 风格的字块乘异或，比标准库 SipHash 快数倍。
+/// 只服务于渲染缓存的命中判断——碰撞（概率约 2^-64）最坏结果是少刷新一次
+/// 画面，不承担哈希表抗攻击职责，因此不需要 SipHash 的密码学强度。
+struct FingerprintHasher(u64);
+
+impl FingerprintHasher {
+    const SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
+
+    fn new() -> Self {
+        Self(Self::SEED)
+    }
+}
+
+impl Hasher for FingerprintHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in chunks.by_ref() {
+            let mut word = [0u8; 8];
+            word.copy_from_slice(chunk);
+            self.0 = (self.0.rotate_left(5) ^ u64::from_le_bytes(word)).wrapping_mul(Self::SEED);
+        }
+        for &byte in chunks.remainder() {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(byte)).wrapping_mul(Self::SEED);
+        }
+    }
+}
+
 /// 决定渲染输出的 entry 字段的廉价指纹（内容哈希），用于缓存命中判断。
 fn entry_fingerprint(entry: &ChatEntry) -> u64 {
-    let mut h = DefaultHasher::new();
+    let mut h = FingerprintHasher::new();
     std::mem::discriminant(entry).hash(&mut h);
     match entry {
         ChatEntry::User { content, ts } | ChatEntry::Assistant { content, ts } => {
@@ -89,70 +119,128 @@ pub(super) fn render_chat(f: &mut Frame, app: &App, area: Rect) {
     // we wrap manually with Unicode-width awareness so logical == display rows.
     let inner_width = area.width.saturating_sub(1) as usize; // 1-col left pad
 
-    let mut lines: Vec<Line> = Vec::new();
-
     let dark = theme::is_dark();
     CHAT_RENDER_CACHE.with(|cache| {
         // entries 被 clear()/retain() 收缩时同步截断缓存。
         cache.borrow_mut().truncate(app.entries.len());
     });
-    for (i, entry) in app.entries.iter().enumerate() {
-        lines.extend(cached_entry_lines(
-            i,
-            entry,
-            app.active_tool.as_ref(),
-            inner_width,
-            dark,
-        ));
-    }
 
-    // Tail-anchor with a user-controlled scroll offset: `chat_scroll = 0`
-    // shows the most recent lines (the tail); increasing it pulls older
-    // content into view. Clamped to the scrollable range so overshoot lands
-    // exactly at the top.
+    // Pass 1: 只取每条 entry 的行数（命中缓存时零克隆），据此算出 tail-anchored
+    // 可见窗口。历史上限不再取决于会话长度。顺带缓存非 Thinking 条目的指纹，
+    // 供 pass 2 复用，避免可见条目（往往是最长的那条）每帧被完整哈希两次。
+    let mut fingerprints: Vec<u64> = Vec::with_capacity(app.entries.len());
+    let heights: Vec<usize> = app
+        .entries
+        .iter()
+        .enumerate()
+        .map(|(i, entry)| {
+            let fingerprint = if matches!(entry, ChatEntry::Thinking { .. }) {
+                0
+            } else {
+                entry_fingerprint(entry)
+            };
+            fingerprints.push(fingerprint);
+            with_cached_entry(
+                i,
+                entry,
+                fingerprint,
+                app.active_tool.as_ref(),
+                inner_width,
+                dark,
+                |lines| lines.len(),
+            )
+        })
+        .collect();
+    let total: usize = heights.iter().sum();
+
     let content_height = area.height as usize;
-    let total = lines.len();
-    let max_scroll = total.saturating_sub(content_height);
-    let effective = app.chat_scroll.min(max_scroll);
-    let start = max_scroll.saturating_sub(effective);
-    let visible: Vec<Line> = lines.into_iter().skip(start).collect();
+    let (start, end) = visible_window(total, content_height, app.chat_scroll);
+
+    // Pass 2: 只物化与窗口相交的 entry 片段。此前每帧克隆整段历史的所有行，
+    // 长会话下即使渲染缓存命中也要付出 O(总行数) 的深拷贝。
+    let mut visible: Vec<Line> = Vec::with_capacity(end.saturating_sub(start));
+    let mut entry_start = 0usize;
+    for (i, entry) in app.entries.iter().enumerate() {
+        let entry_end = entry_start + heights[i];
+        if entry_end > start && entry_start < end {
+            visible.extend(with_cached_entry(
+                i,
+                entry,
+                fingerprints[i],
+                app.active_tool.as_ref(),
+                inner_width,
+                dark,
+                |lines| {
+                    // Thinking 含活动时钟，两次调用之间文本长度可能变化，
+                    // 因此切片上界按实际行数收缩，避免越界。
+                    let lo = start.saturating_sub(entry_start).min(lines.len());
+                    let hi = end.saturating_sub(entry_start).min(lines.len());
+                    if lo < hi {
+                        lines[lo..hi].to_vec()
+                    } else {
+                        Vec::new()
+                    }
+                },
+            ));
+        }
+        entry_start = entry_end;
+        if entry_start >= end {
+            break;
+        }
+    }
 
     let chat = Paragraph::new(visible);
     f.render_widget(chat, area);
 }
 
-/// 取第 `i` 条 entry 的渲染结果：命中缓存（宽度/主题/内容指纹一致）直接
-/// 克隆，未命中走 `render_entry` 全量渲染并写回缓存。`Thinking` 含实时
-/// 时钟，永不缓存，每帧重渲。
-fn cached_entry_lines(
+/// Tail-anchored 可见窗口 `[start, end)`：`scroll = 0` 锚定最新行，增大后向
+/// 上翻；越界钳制到顶端。抽成纯函数以便锁定边界语义。
+fn visible_window(total: usize, content_height: usize, scroll: usize) -> (usize, usize) {
+    let max_scroll = total.saturating_sub(content_height);
+    let effective = scroll.min(max_scroll);
+    let start = max_scroll.saturating_sub(effective);
+    (start, (start + content_height).min(total))
+}
+
+/// 取第 `i` 条 entry 的渲染结果：命中缓存（宽度/主题/内容指纹一致）直接交给
+/// `f` 使用，未命中走 `render_entry` 全量渲染并写回缓存。`Thinking` 含实时
+/// 时钟，永不缓存，每帧重渲。`fingerprint` 由调用方（pass 1）预先算好传入。
+fn with_cached_entry<T>(
     index: usize,
     entry: &ChatEntry,
+    fingerprint: u64,
     active_tool: Option<&(String, std::time::Instant)>,
     width: usize,
     dark: bool,
-) -> Vec<Line<'static>> {
+    f: impl FnOnce(&[Line<'static>]) -> T,
+) -> T {
     if matches!(entry, ChatEntry::Thinking { .. }) {
-        return render_entry(entry, active_tool, width);
+        let lines = render_entry(entry, active_tool, width);
+        return f(&lines);
     }
-    let fingerprint = entry_fingerprint(entry);
     CHAT_RENDER_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.len() <= index {
             cache.resize_with(index + 1, || None);
         }
-        if let Some(c) = &cache[index] {
-            if c.width == width && c.dark == dark && c.fingerprint == fingerprint {
-                return c.lines.clone();
-            }
+        let needs_render = match &cache[index] {
+            Some(c) => c.width != width || c.dark != dark || c.fingerprint != fingerprint,
+            None => true,
+        };
+        if needs_render {
+            let lines = render_entry(entry, active_tool, width);
+            cache[index] = Some(CachedEntryLines {
+                width,
+                dark,
+                fingerprint,
+                lines,
+            });
         }
-        let lines = render_entry(entry, active_tool, width);
-        cache[index] = Some(CachedEntryLines {
-            width,
-            dark,
-            fingerprint,
-            lines: lines.clone(),
-        });
-        lines
+        match cache[index].as_ref() {
+            Some(c) => f(&c.lines),
+            // 刚写入，不可达；退化渲染空切片而不是 panic。
+            None => f(&[]),
+        }
     })
 }
 
@@ -504,4 +592,65 @@ fn render_summary_line(
         Span::styled(body, Style::default().fg(theme::role_user())),
         Span::styled("─".repeat(right), rule_style),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{entry_fingerprint, visible_window};
+    use crate::tui::state::ChatEntry;
+
+    #[test]
+    fn fingerprint_is_stable_and_tracks_content_fields() {
+        let base = ChatEntry::User {
+            content: "alpha".to_string(),
+            ts: "1".to_string(),
+        };
+        let same = ChatEntry::User {
+            content: "alpha".to_string(),
+            ts: "1".to_string(),
+        };
+        let other_content = ChatEntry::User {
+            content: "beta".to_string(),
+            ts: "1".to_string(),
+        };
+        let other_ts = ChatEntry::User {
+            content: "alpha".to_string(),
+            ts: "2".to_string(),
+        };
+        assert_eq!(entry_fingerprint(&base), entry_fingerprint(&same));
+        assert_ne!(entry_fingerprint(&base), entry_fingerprint(&other_content));
+        assert_ne!(entry_fingerprint(&base), entry_fingerprint(&other_ts));
+    }
+
+    #[test]
+    fn fingerprint_distinguishes_long_tail_edits() {
+        // 4KB 内容仅在末尾不同：字块哈希必须覆盖全书，不能只看前缀。
+        let prefix = "x".repeat(4096);
+        let a = ChatEntry::Assistant {
+            content: format!("{prefix}-a"),
+            ts: String::new(),
+        };
+        let b = ChatEntry::Assistant {
+            content: format!("{prefix}-b"),
+            ts: String::new(),
+        };
+        assert_ne!(entry_fingerprint(&a), entry_fingerprint(&b));
+    }
+
+    #[test]
+    fn window_anchors_to_tail_and_clamps_to_top() {
+        // 内容超过一屏：scroll=0 取最后 height 行。
+        assert_eq!(visible_window(100, 40, 0), (60, 100));
+        // 上翻 10 行。
+        assert_eq!(visible_window(100, 40, 10), (50, 90));
+        // 越界钳制到顶端。
+        assert_eq!(visible_window(100, 40, 999), (0, 40));
+    }
+
+    #[test]
+    fn window_returns_whole_content_when_shorter_than_viewport() {
+        assert_eq!(visible_window(10, 40, 0), (0, 10));
+        assert_eq!(visible_window(10, 40, 5), (0, 10));
+        assert_eq!(visible_window(0, 40, 0), (0, 0));
+    }
 }

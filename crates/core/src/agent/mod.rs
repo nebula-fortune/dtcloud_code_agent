@@ -654,15 +654,7 @@ impl Agent {
                 // exits 0 on success but the model may have ignored the output.
                 // 只匹配真正的编译/构建失败信号，避免 grep 搜索 "failed"、
                 // 读取名为 test_failed.py 的文件等误触发 verify nudge。
-                let out = msg.content.to_lowercase();
-                if out.contains("build failed")
-                    || out.contains("error[")
-                    || out.contains("error[e")
-                    || out.contains("compilation failed")
-                    || out.contains("cargo build failed")
-                    || out.contains("make: *** [")
-                    || out.contains("task failed with exit")
-                {
+                if has_build_failure_signal(&msg.content) {
                     last_result_success = false;
                 }
             }
@@ -1003,6 +995,33 @@ impl Agent {
         let tokens = (chars / 4) as u32;
         (self.session.len(), tokens)
     }
+}
+
+/// 构建失败信号检测。`should_verify` 每步都会调用，工具输出可能达数十 KB；
+/// 纯 ASCII 输出走字节级大小写不敏感匹配，避免整串 `to_lowercase()` 的复制。
+/// 非 ASCII 输出保留原来的 Unicode 小写语义（如 U+212A 小写为 `k`）作为回退。
+fn has_build_failure_signal(content: &str) -> bool {
+    const SIGNALS: [&str; 7] = [
+        "build failed",
+        "error[",
+        "error[e",
+        "compilation failed",
+        "cargo build failed",
+        "make: *** [",
+        "task failed with exit",
+    ];
+    if content.is_ascii() {
+        let hay = content.as_bytes();
+        return SIGNALS.iter().any(|sig| {
+            let needle = sig.as_bytes();
+            hay.len() >= needle.len()
+                && hay
+                    .windows(needle.len())
+                    .any(|w| w.eq_ignore_ascii_case(needle))
+        });
+    }
+    let lower = content.to_lowercase();
+    SIGNALS.iter().any(|sig| lower.contains(sig))
 }
 
 /// 阶段 34：判断两个 prompt 是否"高度相似"（用户重试同一任务）。

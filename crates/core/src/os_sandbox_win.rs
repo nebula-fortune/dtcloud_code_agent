@@ -5,24 +5,33 @@
 //!   SeBackup/SeRestore/SeTakeOwnership 等特权，防止靠特权绕过 DACL；
 //! - **Low integrity**：子进程主令牌降到 Low IL（"No Write Up"）——普通
 //!   Medium IL 文件全盘不可写（含 TEMP、用户目录），实现 read_only；
-//! - **workspace_write 的写授权**：对授权根（工作区/额外可写根/TEMP）
-//!   递归打 Low 完整性标签（SDDL `S:(ML;;NW;;;LW)`，带 OI/CI 继承），
+//! - **workspace_write 的写授权**：对授权根（工作区/额外可写根）递归打
+//!   Low 完整性标签（SDDL `S:(ML;;NW;;;LW)`，不带 OI/CI，故逐项标注），
 //!   Low IL 子进程即可写这些位置；保护基名（.git 等）不打标 → 保持只读。
-//!   标签只放宽（Medium 进程写 Low 对象是允许的"write down"），不恢复
-//!   也不影响用户自身进程。
+//!   临时目录用每进程一个专用子目录（`%TEMP%\dtcloud-sandbox-<pid>`，
+//!   只标注自身），子进程 TMP/TEMP/TMPDIR 指向它——不递归标注用户整个
+//!   `%TEMP%`（大临时目录首次标注可达数分钟）。标签只放宽（Medium 进程写
+//!   Low 对象是允许的"write down"），不恢复也不影响用户自身进程。
 //!
 //! 与 Linux 不同，Windows 没有 pre_exec 挂点：token 必须在进程创建时
 //! 传入，因此 spawn 走本模块的 `CreateProcessAsUserW` 封装（bash 工具在
 //! 沙箱启用时改走这里，替代 `std::process::Command`）。
 //!
-//! 已知限制：标注是对既有文件的**递归遍历**（landlock 一期同款枚举语义），
-//! 大工作区首次 prepare 有 IO 成本；沙箱运行期间工作区外新建的文件不受
-//! 标签影响（自然保持 Medium=不可写，行为正确，只是"新文件可写"仅限
-//! 已标注目录内）。
+//! 已知限制：标注是对授权根内既有文件的**递归遍历**（landlock 一期同款
+//! 枚举语义），大工作区首次 prepare 有 IO 成本；进程内按 path+戳记忆已标
+//! 条目，重复 prepare 只付枚举（stat）成本，改写过的文件仍会重新打标。
+//! 沙箱运行期间授权根外新建的文件不受标签影响（自然保持 Medium=不可写，
+//! 行为正确，只是"新文件可写"仅限已标注目录内）。专用 TEMP 之外的既有
+//! 临时文件同样保持 Medium，子进程不可改写。
 
 use crate::os_sandbox::{OsSandboxMode, OsSandboxPolicy, PROTECTED_BASENAMES};
+use std::collections::HashMap;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
+use tokio_util::sync::CancellationToken;
 
 use windows_sys::core::{PCWSTR, PWSTR};
 use windows_sys::Win32::Foundation::LocalFree;
@@ -41,7 +50,7 @@ use windows_sys::Win32::Storage::FileSystem::ReadFile;
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{
     CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken,
-    WaitForSingleObject, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW,
+    TerminateProcess, WaitForSingleObject, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW,
 };
 
 pub(crate) type RawHandle = *mut core::ffi::c_void;
@@ -80,7 +89,7 @@ fn win_err(context: &str) -> io::Error {
 
 // ───────────────────── 准备：标注 + restricted token ─────────────────────
 
-/// 对单个路径打 Low 完整性标签（SACL 继承标志让新建子对象自动继承）。
+/// 对单个路径打 Low 完整性标签（只作用于该对象本身，不向下继承）。
 fn label_low(path: &Path) -> io::Result<()> {
     let mut wide: Vec<u16> = path
         .as_os_str()
@@ -88,8 +97,9 @@ fn label_low(path: &Path) -> io::Result<()> {
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
-    // S:(ML;;NW;;;LW)：mandatory label，No-Write-Up，Low level；
-    // SACL ACE 的继承位（OI|CI）由 SetNamedSecurityInfo 按 SE_SACL 保护目录传播
+    // S:(ML;;NW;;;LW)：mandatory label，No-Write-Up，Low level。
+    // SDDL 不带 OI|CI，标签不会继承给已存在的子对象，所以目录树必须逐个
+    // 标注；子项在同一目录内新建时由创建者 IL 决定（Low 子进程写出的即 Low）。
     let sddl: Vec<u16> = "S:(ML;;NW;;;LW)\0".encode_utf16().collect();
     let mut sd: *mut core::ffi::c_void = std::ptr::null_mut();
     if unsafe {
@@ -136,6 +146,52 @@ fn label_low(path: &Path) -> io::Result<()> {
     result
 }
 
+/// 打标记忆键：mtime + 文件长度（粗粒度文件系统上同长度改写能落到同一时间
+/// 刻度，加长度可显著收紧误判面）。
+type LabelStamp = (SystemTime, u64);
+
+/// 进程内打标记忆：path → 上次成功打标时的 [`LabelStamp`]。
+///
+/// Windows 沙箱每次 spawn 都重新 prepare，而整棵工作区的 ACL 标注是逐文件
+/// syscall，重复标注是纯浪费。条目戳没变即说明标签仍是上次写入的那个；
+/// 父进程改写出的新内容（Medium）戳会变，仍会重标，因此只减少 syscall，
+/// 不改变"既有文件可写 / 外部拒写"的授权语义。
+static LABEL_CACHE: OnceLock<Mutex<HashMap<PathBuf, LabelStamp>>> = OnceLock::new();
+
+/// 记忆上限：超过后整表清空重新积累，避免长进程把大目录树全量留在内存。
+const LABEL_CACHE_LIMIT: usize = 200_000;
+
+fn label_stamp(meta: &std::fs::Metadata) -> Option<LabelStamp> {
+    meta.modified().ok().map(|mtime| (mtime, meta.len()))
+}
+
+/// 打标单个条目；戳与记忆一致时跳过。目录打标失败返回 false（调用方不再
+/// 下钻，与无记忆时的行为一致）。
+fn label_entry_low(path: &Path, stamp: Option<LabelStamp>) -> bool {
+    let cache = LABEL_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(stamp) = stamp {
+        let unchanged = cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(path)
+            .is_some_and(|cached| *cached == stamp);
+        if unchanged {
+            return true;
+        }
+    }
+    if label_low(path).is_err() {
+        return false;
+    }
+    if let Some(stamp) = stamp {
+        let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.len() >= LABEL_CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(path.to_path_buf(), stamp);
+    }
+    true
+}
+
 /// 递归标注目录树（跳过保护基名）。失败条目静默跳过——沙箱宁可少授权。
 fn label_tree_low(root: &Path) {
     let name_protected = root
@@ -145,7 +201,13 @@ fn label_tree_low(root: &Path) {
     if name_protected {
         return;
     }
-    if label_low(root).is_err() {
+    let Ok(meta) = std::fs::metadata(root) else {
+        return;
+    };
+    if !label_entry_low(root, label_stamp(&meta)) {
+        return;
+    }
+    if !meta.is_dir() {
         return;
     }
     let Ok(entries) = std::fs::read_dir(root) else {
@@ -153,10 +215,14 @@ fn label_tree_low(root: &Path) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
-            label_tree_low(&path);
-        } else {
-            let _ = label_low(&path);
+        // 不信任 DirEntry 的缓存类型：Windows 上 reparse point 需要跟随
+        // 符号链接语义（旧实现用 Path::is_dir，保持一致）。
+        match std::fs::metadata(&path) {
+            Ok(meta) if meta.is_dir() => label_tree_low(&path),
+            Ok(meta) => {
+                let _ = label_entry_low(&path, label_stamp(&meta));
+            }
+            Err(_) => {}
         }
     }
 }
@@ -164,12 +230,36 @@ fn label_tree_low(root: &Path) {
 /// Windows 沙箱句柄：restricted + Low IL 主令牌。
 pub struct WindowsPrepared {
     token: OwnedHandle,
+    /// WorkspaceWrite 档位的专用 TEMP：子进程的 TMP/TEMP/TMPDIR 指向它。
+    /// read_only 档位为 None（子进程继承调用方环境，全盘不可写）。
+    temp_dir: Option<PathBuf>,
+}
+
+/// 每进程一个专用沙箱 TEMP，只标注自身一次。
+///
+/// 不再递归标注用户的 `%TEMP%`：数万级文件的临时目录首次标注要数分钟，
+/// 直接把 bash 工具的默认 120s 超时撑爆。子进程的新临时文件由 Low 创建者
+/// 天然是 Low，无需预标注；预置的 Medium 临时文件本就该拒绝写入。
+fn sandbox_temp_dir() -> io::Result<PathBuf> {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(dir) = DIR.get() {
+        return Ok(dir.clone());
+    }
+    let base = std::env::temp_dir()
+        .canonicalize()
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let dir = base.join(format!("dtcloud-sandbox-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    label_low(&dir)?;
+    Ok(DIR.get_or_init(|| dir).clone())
 }
 
 /// 准备：按档位标注授权根 + 创建 restricted token（降 Low IL）。
 pub fn prepare(policy: &OsSandboxPolicy) -> io::Result<WindowsPrepared> {
+    let mut temp_dir = None;
     if policy.mode == OsSandboxMode::WorkspaceWrite {
-        // 授权根与 Linux 侧同一语义：工作区（保护基名枚举规避）+ 额外根 + TEMP
+        // 授权根与 Linux 侧同一语义：工作区（保护基名枚举规避）+ 额外根；
+        // 临时目录走专用子目录，不整目录标注
         let workspace = policy.workspace_root.canonicalize().ok();
         if let Some(ws) = workspace {
             let has_protected = std::fs::read_dir(&ws)
@@ -196,10 +286,7 @@ pub fn prepare(policy: &OsSandboxPolicy) -> io::Result<WindowsPrepared> {
                 label_tree_low(&p);
             }
         }
-        let temp = std::env::temp_dir()
-            .canonicalize()
-            .unwrap_or_else(|_| std::env::temp_dir());
-        label_tree_low(&temp);
+        temp_dir = Some(sandbox_temp_dir()?);
     }
     // read_only：不标注任何位置 → Low IL 子进程全盘不可写
 
@@ -282,7 +369,10 @@ pub fn prepare(policy: &OsSandboxPolicy) -> io::Result<WindowsPrepared> {
             return Err(win_err("SetTokenInformation(TokenIntegrityLevel)"));
         }
 
-        Ok(WindowsPrepared { token: restricted })
+        Ok(WindowsPrepared {
+            token: restricted,
+            temp_dir,
+        })
     }
 }
 
@@ -311,6 +401,12 @@ fn make_pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
     Ok((OwnedHandle(read), OwnedHandle(write)))
 }
 
+fn is_temp_var(key: &str) -> bool {
+    ["TMP", "TEMP", "TMPDIR"]
+        .iter()
+        .any(|name| key.eq_ignore_ascii_case(name))
+}
+
 /// 创建受限进程。stdin 置空；stdout/stderr 可指定继承句柄（文件），
 /// None 则接管道（由调用方读取）。
 fn spawn_restricted(
@@ -335,10 +431,23 @@ fn spawn_restricted(
     // UTF-16 环境块："K=V\0...\0\0"
     let mut env_block: Vec<u16> = Vec::new();
     for (k, v) in env_pairs {
+        // 专用 TEMP 覆盖调用方环境里的 TMP/TEMP/TMPDIR（Windows 变量名
+        // 不区分大小写），避免子进程写回未授权的用户临时目录。
+        if prepared.temp_dir.is_some() && is_temp_var(k) {
+            continue;
+        }
         env_block.extend(k.encode_utf16());
         env_block.push('=' as u16);
         env_block.extend(v.encode_utf16());
         env_block.push(0);
+    }
+    if let Some(temp) = &prepared.temp_dir {
+        for key in ["TMP", "TEMP", "TMPDIR"] {
+            env_block.extend(key.encode_utf16());
+            env_block.push('=' as u16);
+            env_block.extend(temp.as_os_str().to_string_lossy().encode_utf16());
+            env_block.push(0);
+        }
     }
     env_block.push(0);
 
@@ -434,6 +543,71 @@ pub fn run_capture(
     })
 }
 
+/// [`run_capture`] 的可取消版本。
+///
+/// `run_capture` 用 INFINITE 等待子进程并阻塞读管道，调用方的 tokio 超时
+/// 只会放弃等待，子进程与阻塞线程仍会继续运行。本版本另起看门线程轮询
+/// `cancel`，触发后 `TerminateProcess` 结束子进程——管道随即 EOF，
+/// `wait_process` 返回，阻塞任务得以释放进程句柄。
+pub fn run_capture_cancellable(
+    policy: &OsSandboxPolicy,
+    command_line: &str,
+    cwd: Option<&Path>,
+    env_pairs: &[(String, String)],
+    cancel: &CancellationToken,
+) -> io::Result<RestrictedOutput> {
+    let prepared = prepare(policy)?;
+    let (out_read, out_write) = make_pipe()?;
+    let (err_read, err_write) = make_pipe()?;
+    let mut pi = spawn_restricted(
+        &prepared,
+        command_line,
+        cwd,
+        env_pairs,
+        Some(out_write.raw()),
+        Some(err_write.raw()),
+    )?;
+    drop(out_write);
+    drop(err_write);
+
+    // 裸指针非 Send：句柄值是进程级资源，转 usize 传给看门线程。
+    let process = pi.hProcess as usize;
+    let done = Arc::new(AtomicBool::new(false));
+    let watcher = {
+        let done = Arc::clone(&done);
+        let cancel = cancel.clone();
+        std::thread::spawn(move || {
+            while !done.load(Ordering::Acquire) {
+                if cancel.is_cancelled() {
+                    unsafe {
+                        TerminateProcess(process as HANDLE, 1);
+                    }
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        })
+    };
+
+    let err_reader = std::thread::spawn(move || read_pipe_to_end(&err_read));
+    let stdout = read_pipe_to_end(&out_read);
+    let stderr = err_reader.join().unwrap_or_default();
+
+    let code = wait_process(&mut pi);
+    // 先通知看门线程退出并 join，之后才能安全关闭进程句柄。
+    done.store(true, Ordering::Release);
+    let _ = watcher.join();
+    unsafe {
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+    }
+    Ok(RestrictedOutput {
+        stdout,
+        stderr,
+        code,
+    })
+}
+
 /// 后台执行受限命令：stdout/stderr 重定向到日志文件，立即返回 pid。
 pub fn run_detached(
     policy: &OsSandboxPolicy,
@@ -509,6 +683,19 @@ fn wait_process(pi: &mut PROCESS_INFORMATION) -> Option<i32> {
 mod tests {
     use super::*;
 
+    fn cached_stamp(path: &Path) -> Option<LabelStamp> {
+        LABEL_CACHE
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(path)
+            .copied()
+    }
+
+    fn stamp_of(path: &Path) -> Option<LabelStamp> {
+        std::fs::metadata(path).ok().and_then(|m| label_stamp(&m))
+    }
+
     #[test]
     fn label_low_sets_mandatory_label_on_temp_file() {
         // 纯功能烟囱：打标不报错即可（行为断言在集成测试覆盖）
@@ -516,6 +703,77 @@ mod tests {
         let file = dir.path().join("labeled.txt");
         std::fs::write(&file, "x").unwrap();
         label_low(&file).expect("label");
+    }
+
+    #[test]
+    fn label_entry_low_skips_unchanged_stamp_and_refreshes_after_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tracked.txt");
+        std::fs::write(&file, "one").unwrap();
+
+        let first = stamp_of(&file).unwrap();
+        assert!(label_entry_low(&file, Some(first)));
+        assert_eq!(cached_stamp(&file), Some(first));
+
+        // 戳未变：命中记忆，不再发起 ACL 系统调用（返回值仍为成功）。
+        assert!(label_entry_low(&file, Some(first)));
+        assert_eq!(cached_stamp(&file), Some(first));
+
+        // 同 mtime、不同长度（粗粒度文件系统上的典型改写）也必须重标。
+        std::fs::write(&file, "one-and-longer").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(first.0)
+            .unwrap();
+        let reshaped = stamp_of(&file).unwrap();
+        assert_eq!(reshaped.0, first.0, "mtime should be restored");
+        assert_ne!(reshaped, first, "length must distinguish the edit");
+        assert!(label_entry_low(&file, Some(reshaped)));
+        assert_eq!(cached_stamp(&file), Some(reshaped));
+
+        // 新 mtime 同样要刷新记忆。
+        let bumped = reshaped.0 + Duration::from_secs(1);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(bumped)
+            .unwrap();
+        let after_bump = stamp_of(&file).unwrap();
+        assert_eq!(after_bump.0, bumped);
+        assert!(label_entry_low(&file, Some(after_bump)));
+        assert_eq!(cached_stamp(&file), Some(after_bump));
+    }
+
+    #[test]
+    fn label_tree_low_records_every_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("src");
+        std::fs::create_dir_all(&sub).unwrap();
+        let file = sub.join("main.rs");
+        std::fs::write(&file, "fn main() {}").unwrap();
+
+        label_tree_low(dir.path());
+
+        for path in [dir.path(), sub.as_path(), file.as_path()] {
+            assert!(
+                cached_stamp(path).is_some(),
+                "missing cache entry: {path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_only_prepare_has_no_dedicated_temp() {
+        let policy = OsSandboxPolicy {
+            mode: OsSandboxMode::ReadOnly,
+            workspace_root: std::env::temp_dir(),
+            extra_writable: vec![],
+        };
+        let prepared = prepare(&policy).expect("prepare");
+        assert!(prepared.temp_dir.is_none());
     }
 }
 
@@ -597,8 +855,8 @@ mod behavior_tests {
     #[test]
     fn workspace_write_allows_labeled_roots_denies_existing_elsewhere() {
         let ws = tempfile::tempdir().unwrap();
-        // "工作区外"必须放在 %TEMP% 之外：workspace_write 会递归标注整个
-        // %TEMP%（bash 子进程依赖临时目录），TEMP 下的目录都属授权范围
+        // 工作区外目录放在 USERPROFILE：%TEMP% 现在只有专用沙箱子目录被授权，
+        // 用真实用户目录更能验证"授权根之外一律拒写"
         let outside_base = std::env::var_os("USERPROFILE")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::path::PathBuf::from("."));
@@ -702,5 +960,46 @@ mod behavior_tests {
             "gitcfg
 "
         );
+    }
+
+    #[test]
+    fn workspace_write_redirects_temp_to_dedicated_dir() {
+        // 专用 TEMP 替代整目录标注：子进程的 %TMP% 必须落在沙箱专用目录，
+        // 且 Low 子进程可在其中新建文件。
+        let ws = tempfile::tempdir().unwrap();
+        let policy = OsSandboxPolicy {
+            mode: OsSandboxMode::WorkspaceWrite,
+            workspace_root: ws.path().to_path_buf(),
+            extra_writable: vec![],
+        };
+        let env = env_pairs();
+        let probe = format!("dtcloud-temp-probe-{}.txt", std::process::id());
+
+        let out = run_capture(
+            &policy,
+            &format!("cmd /c echo temp-ok > \"%TMP%\\{probe}\" && type \"%TMP%\\{probe}\""),
+            None,
+            &env,
+        )
+        .expect("spawn");
+        assert_eq!(
+            out.code,
+            Some(0),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(String::from_utf8_lossy(&out.stdout).contains("temp-ok"));
+
+        let prepared = prepare(&policy).expect("prepare");
+        let dir = prepared.temp_dir.clone().expect("dedicated temp");
+        let base = std::env::temp_dir()
+            .canonicalize()
+            .unwrap_or_else(|_| std::env::temp_dir());
+        assert!(
+            dir.starts_with(&base),
+            "dedicated temp should live under {:?}, got {dir:?}",
+            base
+        );
+        assert!(dir.join(&probe).exists(), "child output missing in {dir:?}");
     }
 }

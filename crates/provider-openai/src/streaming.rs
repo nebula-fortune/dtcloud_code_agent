@@ -358,6 +358,16 @@ struct InbandThinkingScanner {
 impl InbandThinkingScanner {
     /// 输入一个 text delta，输出 (正文, 思考)。二者都可为 None。
     fn scan(&mut self, delta: &str) -> (Option<String>, Option<String>) {
+        // 快路径：无跨 chunk 残留且本 delta 不含 '<' 时，不可能出现标签
+        // 或被劈开的标签前缀。流式响应的绝大多数 delta 走这里，省掉一次
+        // 整串复制进缓冲与多次标签/前缀扫描。
+        if self.pending.is_empty() && !delta.is_empty() && !delta.contains('<') {
+            return if self.in_thinking {
+                (None, Some(delta.to_string()))
+            } else {
+                (Some(delta.to_string()), None)
+            };
+        }
         const OPEN: &str = "<think>";
         const CLOSE: &str = "</think>";
         let mut buf = std::mem::take(&mut self.pending);
@@ -462,6 +472,11 @@ fn strip_known_template_tokens(s: &str) -> String {
         "<think>",
         "</think>",
     ];
+    // 绝大多数 delta 不含任何特殊 token：先做无分配的预检，命中才走替换，
+    // 避免每个 chunk 都跑 9 次 `replace`（每次都会克隆整串）。
+    if !KNOWN.iter().any(|tok| s.contains(tok)) {
+        return s.to_string();
+    }
     let mut out = s.to_string();
     for tok in KNOWN {
         out = out.replace(tok, "");
@@ -615,6 +630,20 @@ mod tests {
     }
 
     #[test]
+    fn inband_scanner_fast_path_preserves_state() {
+        // 进入 thinking 后，后续无 '<' 的 delta 直接改道 reasoning。
+        let mut s = InbandThinkingScanner::default();
+        let (t, r) = s.scan("<think>第一步");
+        assert_eq!(t, None);
+        assert_eq!(r.as_deref(), Some("第一步"));
+        let (t2, r2) = s.scan("第二步");
+        assert_eq!(t2, None);
+        assert_eq!(r2.as_deref(), Some("第二步"));
+        // 空 delta 保持原语义：(None, None)。
+        assert_eq!(s.scan(""), (None, None));
+    }
+
+    #[test]
     fn pad9_normalizes_tool_ids() {
         // Mistral：恰好 9 位字母数字——超长截断、不足补 A、非法字符替换。
         assert_eq!(pad9_tool_id("call_ABC123"), "callAABC1");
@@ -633,5 +662,8 @@ mod tests {
         assert_eq!(strip_known_template_tokens(dirty), "real answer");
         let clean = "普通文本";
         assert_eq!(strip_known_template_tokens(clean), "普通文本");
+        // 预检不能误伤普通尖括号文本（代码、HTML 片段很常见）。
+        let angle = "if a < b && c > d { }";
+        assert_eq!(strip_known_template_tokens(angle), angle);
     }
 }
