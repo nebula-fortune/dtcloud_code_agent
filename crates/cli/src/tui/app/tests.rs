@@ -274,3 +274,58 @@ mod tool_output_tests {
         assert_eq!(app.panel_messages.first().unwrap().0, "old 1");
     }
 }
+
+#[cfg(test)]
+mod chat_scroll_tests {
+    use super::super::handle_mouse_event;
+    use crate::tui::state::App;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+
+    fn wheel(kind: MouseEventKind) -> MouseEvent {
+        MouseEvent {
+            kind,
+            column: 1,
+            row: 1,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn page_keys_scroll_transcript_and_clamp_at_limits() {
+        let mut app = App::new();
+        app.chat_scroll_limit = 25;
+
+        app.handle_key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+        assert_eq!(app.chat_scroll, 10);
+        app.handle_key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+        assert_eq!(app.chat_scroll, 25);
+
+        app.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        assert_eq!(app.chat_scroll, 15);
+    }
+
+    #[test]
+    fn mouse_wheel_scrolls_transcript_by_wheel_step() {
+        let mut app = App::new();
+        app.chat_scroll_limit = 10;
+
+        for _ in 0..5 {
+            handle_mouse_event(&mut app, wheel(MouseEventKind::ScrollUp));
+        }
+        assert_eq!(app.chat_scroll, 10);
+
+        handle_mouse_event(&mut app, wheel(MouseEventKind::ScrollDown));
+        assert_eq!(app.chat_scroll, 7);
+    }
+
+    #[test]
+    fn non_scroll_mouse_motion_is_ignored() {
+        let mut app = App::new();
+        app.chat_scroll_limit = 10;
+
+        handle_mouse_event(&mut app, wheel(MouseEventKind::Moved));
+
+        assert_eq!(app.chat_scroll, 0);
+    }
+}

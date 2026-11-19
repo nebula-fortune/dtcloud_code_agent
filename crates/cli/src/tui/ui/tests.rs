@@ -6,7 +6,7 @@ mod chat_window_tests {
     use crate::tui::state::{App, ChatEntry, SidebarMode};
     use ratatui::{backend::TestBackend, Terminal};
 
-    fn render_text(width: u16, height: u16, app: &App) -> String {
+    fn render_text(width: u16, height: u16, app: &mut App) -> String {
         let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal.draw(|frame| render(frame, app)).unwrap();
@@ -32,15 +32,52 @@ mod chat_window_tests {
             });
         }
 
-        let tail = render_text(80, 20, &app);
+        let tail = render_text(80, 20, &mut app);
         assert!(tail.contains("message-39"), "{tail}");
         assert!(!tail.contains("message-00"), "{tail}");
 
         // 窗口裁剪后向上翻到顶：最旧的 entry 可见，最新的不可见。
         app.chat_scroll = usize::MAX;
-        let top = render_text(80, 20, &app);
+        let top = render_text(80, 20, &mut app);
         assert!(top.contains("message-00"), "{top}");
         assert!(!top.contains("message-39"), "{top}");
+    }
+
+    #[test]
+    fn chat_scrolled_viewport_stays_anchored_while_new_lines_stream_in() {
+        fn visible_message_lines(screen: &str) -> Vec<String> {
+            screen
+                .lines()
+                .filter(|line| line.contains("message-"))
+                .map(str::to_string)
+                .collect()
+        }
+
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        for i in 0..40 {
+            app.entries.push(ChatEntry::User {
+                content: format!("message-{i:02}"),
+                ts: String::new(),
+            });
+        }
+        // 首帧算出可回滚上限，再上翻 5 行。
+        let _ = render_text(80, 20, &mut app);
+        app.chat_scroll = 5;
+        let before = render_text(80, 20, &mut app);
+        let before_visible = visible_message_lines(&before);
+
+        // 模拟流式新增 5 条：窗口起点不应随总行数下移。
+        for i in 40..45 {
+            app.entries.push(ChatEntry::User {
+                content: format!("message-{i:02}"),
+                ts: String::new(),
+            });
+        }
+        let after = render_text(80, 20, &mut app);
+        assert_eq!(visible_message_lines(&after), before_visible);
+        assert!(app.chat_scroll > 5, "offset should grow with new lines");
+        assert!(app.chat_scroll <= app.chat_scroll_limit);
     }
 
     #[test]
@@ -53,12 +90,12 @@ mod chat_window_tests {
             content: "first-copy".to_string(),
             ts: String::new(),
         });
-        assert!(render_text(80, 20, &app).contains("first-copy"));
+        assert!(render_text(80, 20, &mut app).contains("first-copy"));
 
         if let ChatEntry::User { content, .. } = &mut app.entries[0] {
             *content = "second-copy".to_string();
         }
-        let updated = render_text(80, 20, &app);
+        let updated = render_text(80, 20, &mut app);
         assert!(updated.contains("second-copy"), "{updated}");
         assert!(!updated.contains("first-copy"), "{updated}");
     }
@@ -70,7 +107,7 @@ mod sidebar_render_tests {
     use crate::tui::state::{App, SidebarMode};
     use ratatui::{backend::TestBackend, Terminal};
 
-    fn render_text(width: u16, height: u16, app: &App) -> String {
+    fn render_text(width: u16, height: u16, app: &mut App) -> String {
         let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal.draw(|frame| render(frame, app)).unwrap();
@@ -91,7 +128,7 @@ mod sidebar_render_tests {
         app.sidebar_mode = SidebarMode::Full;
         app.all_files = vec!["src/main.rs".to_string(), "README.md".to_string()];
 
-        let screen = render_text(120, 32, &app);
+        let screen = render_text(120, 32, &mut app);
         let compact = screen.replace(' ', "");
 
         assert!(compact.contains("资源管理器"), "{screen}");
@@ -107,7 +144,7 @@ mod sidebar_render_tests {
         app.sidebar_mode = SidebarMode::Full;
         app.all_files = (0..40).map(|i| format!("file-{i:02}.rs")).collect();
 
-        let screen = render_text(100, 24, &app);
+        let screen = render_text(100, 24, &mut app);
 
         assert!(screen.contains("⇧^E 聚"), "{screen}");
         assert!(screen.contains("^B 隐"), "{screen}");
@@ -119,7 +156,7 @@ mod sidebar_render_tests {
         app.sidebar_mode = SidebarMode::Hidden;
         app.turn_status = Some(dtcloud_code_core::agent::TurnStatus::Cancelled);
 
-        let screen = render_text(100, 24, &app);
+        let screen = render_text(100, 24, &mut app);
 
         assert!(screen.contains("CANCELLED"), "{screen}");
         assert!(!screen.contains("READY"), "{screen}");

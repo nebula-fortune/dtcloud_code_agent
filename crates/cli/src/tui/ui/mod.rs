@@ -47,7 +47,7 @@ type Word = (Vec<Cell>, usize, bool);
 /// └───────────────────────────────────────────────┘
 /// ```
 /// 左侧边栏在窄终端(<100列)或非 Full 模式时自动隐藏，回退到纯竖向布局。
-pub fn render(f: &mut Frame, app: &App) {
+pub fn render(f: &mut Frame, app: &mut App) {
     let area = f.area();
 
     let sidebar_w = if app.sidebar_mode.renders_sidebar() {

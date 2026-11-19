@@ -3,6 +3,9 @@
 use crate::tui::state::{App, BottomPanelTab, ChatEntry, Mode};
 use crossterm::event::{KeyCode, KeyEvent};
 
+/// PgUp/PgDn 在聊天记录中的滚动步长（与 changes 面板的 10 行对齐）。
+const CHAT_SCROLL_PAGE_LINES: usize = 10;
+
 impl App {
     /// Handle a key event. Returns `Some(input)` when the user submits a message.
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<String> {
@@ -275,6 +278,15 @@ impl App {
             }
             KeyCode::End => {
                 self.cursor_pos = self.input.len();
+                None
+            }
+            // PgUp/PgDn 回看聊天记录；↑/↓ 仍归文件浏览器或输入光标。
+            KeyCode::PageUp => {
+                self.scroll_chat_up(CHAT_SCROLL_PAGE_LINES);
+                None
+            }
+            KeyCode::PageDown => {
+                self.scroll_chat_down(CHAT_SCROLL_PAGE_LINES);
                 None
             }
             KeyCode::Tab => {

@@ -110,7 +110,7 @@ fn entry_fingerprint(entry: &ChatEntry) -> u64 {
     h.finish()
 }
 
-pub(super) fn render_chat(f: &mut Frame, app: &App, area: Rect) {
+pub(super) fn render_chat(f: &mut Frame, app: &mut App, area: Rect) {
     // Build the transcript as styled lines, then pre-wrap each line to the
     // available width. We MUST NOT combine `skip(start)` (tail-anchoring) with
     // `Paragraph::Wrap`: Wrap splits one logical line into many display rows,
@@ -154,6 +154,16 @@ pub(super) fn render_chat(f: &mut Frame, app: &App, area: Rect) {
     let total: usize = heights.iter().sum();
 
     let content_height = area.height as usize;
+    let max_scroll = total.saturating_sub(content_height);
+    // 用户上翻后，流式新增行不能让视口继续向下漂移：新行数与最大偏移
+    // 同步增长，`max_scroll - chat_scroll`（窗口起点）保持不变。
+    if app.chat_scroll > 0 && max_scroll > app.chat_scroll_limit {
+        app.chat_scroll = app
+            .chat_scroll
+            .saturating_add(max_scroll - app.chat_scroll_limit);
+    }
+    app.chat_scroll = app.chat_scroll.min(max_scroll);
+    app.chat_scroll_limit = max_scroll;
     let (start, end) = visible_window(total, content_height, app.chat_scroll);
 
     // Pass 2: 只物化与窗口相交的 entry 片段。此前每帧克隆整段历史的所有行，

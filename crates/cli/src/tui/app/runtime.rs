@@ -198,19 +198,23 @@ impl TuiRuntime {
 
     /// 重绘（忽略绘制错误），对应原循环顶部与流式回调中的 `.ok()` 画法。
     pub(crate) fn draw(&mut self) {
-        self.shared_terminal
+        let shared_terminal = &self.shared_terminal;
+        let app = &mut self.app;
+        shared_terminal
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .draw(|f| ui::render(f, &self.app))
+            .draw(|f| ui::render(f, app))
             .ok();
     }
 
     /// 重绘（`?` 传播错误），对应原面板消费后与 agent turn 前的画法。
     pub(crate) fn draw_strict(&mut self) -> anyhow::Result<()> {
-        self.shared_terminal
+        let shared_terminal = &self.shared_terminal;
+        let app = &mut self.app;
+        shared_terminal
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .draw(|f| ui::render(f, &self.app))?;
+            .draw(|f| ui::render(f, app))?;
         Ok(())
     }
 

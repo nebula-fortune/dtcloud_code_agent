@@ -3,14 +3,27 @@
 use crate::tui::state::{App, BottomPanelTab, ChatEntry, Mode};
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
+/// 滚轮一格对应的聊天记录行数。
+const CHAT_SCROLL_WHEEL_LINES: usize = 3;
+
 pub(crate) fn handle_mouse_event(app: &mut App, mouse: MouseEvent) {
     let MouseEvent {
         kind, column, row, ..
     } = mouse;
 
-    // Only handle left-click press events.
-    if !matches!(kind, MouseEventKind::Down(MouseButton::Left)) {
-        return;
+    // Wheel events first: the alternate screen has no terminal scrollback of
+    // its own, so the app owns transcript scrolling.
+    match kind {
+        MouseEventKind::ScrollUp => {
+            app.scroll_chat_up(CHAT_SCROLL_WHEEL_LINES);
+            return;
+        }
+        MouseEventKind::ScrollDown => {
+            app.scroll_chat_down(CHAT_SCROLL_WHEEL_LINES);
+            return;
+        }
+        MouseEventKind::Down(MouseButton::Left) => {}
+        _ => return,
     }
     let col = column;
     // row is already u16 from destructuring
