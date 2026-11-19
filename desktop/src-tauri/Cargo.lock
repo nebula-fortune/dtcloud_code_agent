@@ -1093,11 +1093,9 @@ dependencies = [
 name = "dtcloud-code-lsp"
 version = "0.10.0"
 dependencies = [
- "async-trait",
  "dtcloud-code-core",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
  "tokio",
  "tracing",
 ]
@@ -1108,7 +1106,6 @@ version = "0.10.0"
 dependencies = [
  "dtcloud-code-core",
  "rusqlite",
- "serde",
  "tokio-util",
  "tracing",
 ]
@@ -1123,7 +1120,6 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
  "tokio",
  "tracing",
 ]
@@ -1135,9 +1131,7 @@ dependencies = [
  "async-trait",
  "dtcloud-code-core",
  "reqwest 0.12.28",
- "serde",
  "serde_json",
- "thiserror 2.0.21",
  "tokio",
  "tracing",
 ]
@@ -1152,7 +1146,6 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "tracing",
@@ -1168,7 +1161,6 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
  "tokio-util",
@@ -1203,11 +1195,9 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
  "tokio-util",
- "tracing",
  "trash",
 ]
 
@@ -1224,7 +1214,6 @@ dependencies = [
  "serde",
  "serde_json",
  "streaming-iterator",
- "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tree-sitter",
