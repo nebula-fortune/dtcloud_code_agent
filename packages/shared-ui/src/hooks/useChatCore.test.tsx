@@ -9,6 +9,7 @@ interface MockTransport extends ChatTransport {
   cancel: ReturnType<typeof vi.fn>;
   clear: ReturnType<typeof vi.fn>;
   loadHistory: ReturnType<typeof vi.fn>;
+  regenerate?: ReturnType<typeof vi.fn>;
 }
 
 function createMockTransport(): MockTransport {
@@ -427,6 +428,116 @@ describe("useChatCore stop and retry", () => {
     expect(transport.send.mock.calls[1]?.[1]).toMatchObject({
       meta: { contextFiles: ["a.ts"] },
     });
+  });
+});
+
+describe("useChatCore regenerate", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  function regenerateTransport(events: ChatStreamEvent[]): MockTransport {
+    const transport = createMockTransport();
+    transport.regenerate = vi.fn(() =>
+      (async function* (): AsyncGenerator<ChatStreamEvent> {
+        for (const event of events) yield event;
+      })(),
+    );
+    return transport;
+  }
+
+  it("streams a regenerated turn without appending a duplicate user message", async () => {
+    const transport = regenerateTransport([
+      { type: "text", data: "fresh answer" },
+      { type: "done" },
+    ]);
+    transport.loadHistory.mockResolvedValue([
+      { role: "user", content: "q1", id: "h-1" },
+      { role: "assistant", content: "old answer", id: "h-2" },
+    ]);
+    const { result } = renderHook(() => useChatCore(makeOptions(transport)));
+    await waitFor(() => expect(result.current.messages).toHaveLength(2));
+    expect(result.current.canRegenerate).toBe(true);
+
+    await act(async () => {
+      await result.current.regenerateLastTurn();
+    });
+
+    expect(transport.send).not.toHaveBeenCalled();
+    expect(transport.regenerate).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "s1" }));
+    expect(result.current.messages.map((m) => [m.role, m.content])).toEqual([
+      ["user", "q1"],
+      ["assistant", "fresh answer"],
+    ]);
+    expect(result.current.turnStatus).toBe("completed");
+  });
+
+  it("trims trailing assistant and tool messages before regenerating", async () => {
+    const transport = regenerateTransport([{ type: "done" }]);
+    transport.loadHistory.mockResolvedValue([
+      { role: "user", content: "q1", id: "h-1" },
+      { role: "assistant", content: "a1", id: "h-2" },
+      { role: "user", content: "q2", id: "h-3" },
+      { role: "assistant", content: "a2", id: "h-4" },
+      { role: "tool", content: "tool out", id: "h-5" },
+    ]);
+    const { result } = renderHook(() => useChatCore(makeOptions(transport)));
+    await waitFor(() => expect(result.current.messages).toHaveLength(5));
+
+    await act(async () => {
+      await result.current.regenerateLastTurn();
+    });
+
+    expect(result.current.messages.map((m) => [m.role, m.content])).toEqual([
+      ["user", "q1"],
+      ["assistant", "a1"],
+      ["user", "q2"],
+    ]);
+  });
+
+  it("is a no-op when the transport does not support regenerate", async () => {
+    const transport = createMockTransport();
+    transport.loadHistory.mockResolvedValue([
+      { role: "user", content: "q1", id: "h-1" },
+    ]);
+    const { result } = renderHook(() => useChatCore(makeOptions(transport)));
+    await waitFor(() => expect(result.current.messages).toHaveLength(1));
+    expect(result.current.canRegenerate).toBe(false);
+
+    await act(async () => {
+      await result.current.regenerateLastTurn();
+    });
+
+    expect(transport.send).not.toHaveBeenCalled();
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.turnStatus).toBeNull();
+  });
+
+  it("retryLastTurn regenerates instead of resending when supported", async () => {
+    const transport = regenerateTransport([
+      { type: "text", data: "recovered" },
+      { type: "done" },
+    ]);
+    transport.send.mockImplementation(() => (async function* (): AsyncGenerator<ChatStreamEvent> {
+      yield { type: "error", data: "boom" };
+    })());
+    const { result } = renderHook(() => useChatCore(makeOptions(transport)));
+
+    await act(async () => {
+      await result.current.send("inspect");
+    });
+    expect(result.current.turnStatus).toBe("failed");
+    expect(result.current.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+
+    act(() => {
+      result.current.retryLastTurn();
+    });
+
+    await waitFor(() => expect(transport.regenerate).toHaveBeenCalledTimes(1));
+    expect(transport.send).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(result.current.turnStatus).toBe("completed"));
+    expect(result.current.messages.map((m) => [m.role, m.content])).toEqual([
+      ["user", "inspect"],
+      ["assistant", "recovered"],
+    ]);
   });
 });
 

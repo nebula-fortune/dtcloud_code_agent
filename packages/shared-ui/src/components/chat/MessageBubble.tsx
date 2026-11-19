@@ -10,6 +10,8 @@ export interface MessageBubbleProps {
   /** 消息级分支入口（webui）；端无分支能力时不传，按钮不渲染。 */
   onBranch?: (seq: number) => void;
   branching?: boolean;
+  /** 重新生成入口（仅最后一条 assistant 气泡注入）；不可用时不传。 */
+  onRegenerate?: () => void;
 }
 
 /**
@@ -26,7 +28,7 @@ export interface MessageBubbleProps {
  * still re-render if any field on `message` changed. Since `id` and
  * `content` are the only fields we render, keying on those is enough.
  */
-function MessageBubbleInner({ message, onBranch, branching = false }: MessageBubbleProps) {
+function MessageBubbleInner({ message, onBranch, branching = false, onRegenerate }: MessageBubbleProps) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const isUser = message.role === "user";
@@ -146,6 +148,16 @@ function MessageBubbleInner({ message, onBranch, branching = false }: MessageBub
           <Icon name={branching ? "loading" : "branch"} size={12} className={branching ? "animate-spin" : ""} />
         </button>
       )}
+      {onRegenerate && (
+        <button
+          type="button"
+          onClick={onRegenerate}
+          aria-label={t("chat.message.regenerate")}
+          className="msg-action-btn"
+        >
+          <Icon name="refresh" size={12} />
+        </button>
+      )}
       <button
         type="button"
         onClick={handleCopy}
@@ -198,6 +210,7 @@ export const MessageBubble = memo(MessageBubbleInner, (prev, next) => {
     prev.message.seq === next.message.seq &&
     prev.message.branchable === next.message.branchable &&
     prev.branching === next.branching &&
-    prev.onBranch === next.onBranch
+    prev.onBranch === next.onBranch &&
+    prev.onRegenerate === next.onRegenerate
   );
 });

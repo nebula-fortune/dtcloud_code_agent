@@ -4,6 +4,7 @@ import {
   clearChat,
   fetchHistory,
   fetchPendingTurn,
+  regenerateChat,
   resumeTurn,
   streamChat,
 } from "./api";
@@ -14,12 +15,15 @@ import {
  * 可直接透传，无需转换。
  */
 export function createSseChatTransport(): ChatTransport {
+  const requireSessionId = (sessionId?: string) => {
+    if (!sessionId) throw new Error("chatTransport: missing sessionId");
+    return sessionId;
+  };
   return {
     loadHistory: (sessionId) => fetchHistory(sessionId),
-    send: (message, { sessionId, signal }) => {
-      if (!sessionId) throw new Error("chatTransport: missing sessionId");
-      return streamChat(sessionId, message, signal);
-    },
+    send: (message, { sessionId, signal }) =>
+      streamChat(requireSessionId(sessionId), message, signal),
+    regenerate: ({ sessionId, signal }) => regenerateChat(requireSessionId(sessionId), signal),
     cancel: (sessionId) => (sessionId ? cancelChat(sessionId) : Promise.resolve()),
     clear: (sessionId) => (sessionId ? clearChat(sessionId) : Promise.resolve()),
     loadPendingTurn: (sessionId) => (sessionId ? fetchPendingTurn(sessionId) : Promise.resolve(null)),

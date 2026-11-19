@@ -10,11 +10,13 @@ const qaLookupMock = vi.fn<(q: string) => Promise<QaHit | null>>(async () => nul
 type ChatHandler = (event: { event_type: string; data: string }) => void;
 let capturedChatHandler: ChatHandler | null = null;
 let chatSendMock: ReturnType<typeof vi.fn>;
+let chatRegenerateMock: ReturnType<typeof vi.fn>;
 let chatCancelMock: ReturnType<typeof vi.fn>;
 let workspaceFingerprintMock: ReturnType<typeof vi.fn>;
 
 vi.mock("../../lib/tauri", () => ({
   tauriChatSend: (...args: unknown[]) => chatSendMock(...args),
+  tauriChatRegenerate: (...args: unknown[]) => chatRegenerateMock(...args),
   tauriChatCancel: (...args: unknown[]) => chatCancelMock(...args),
   onChatEvent: async (handler: ChatHandler) => {
     capturedChatHandler = handler;
@@ -38,6 +40,7 @@ import { useChat } from "../useChat";
 beforeEach(() => {
   capturedChatHandler = null;
   chatSendMock = vi.fn(async () => undefined);
+  chatRegenerateMock = vi.fn(async () => undefined);
   chatCancelMock = vi.fn(async () => undefined);
   workspaceFingerprintMock = vi.fn(async () => "workspace-v1");
   // 重置问答库 mock：默认未命中
@@ -192,7 +195,7 @@ describe("useChat - 流式消息合并", () => {
     })]);
   });
 
-  it("失败后可以重新提交上一轮原始请求", async () => {
+  it("失败后通过重新生成重跑上一轮（不重复追加 user 消息）", async () => {
     const { result } = renderHook(() => useChat());
 
     await act(async () => {
@@ -206,8 +209,9 @@ describe("useChat - 流式消息合并", () => {
       result.current.retryLastTurn();
     });
 
-    await waitFor(() => expect(chatSendMock).toHaveBeenCalledTimes(2));
-    expect(chatSendMock).toHaveBeenNthCalledWith(2, "检查失败原因", "build", undefined);
+    await waitFor(() => expect(chatRegenerateMock).toHaveBeenCalledTimes(1));
+    expect(chatRegenerateMock).toHaveBeenCalledWith("build");
+    expect(chatSendMock).toHaveBeenCalledTimes(1);
     expect(result.current.turnStatus).toBe("running");
   });
 

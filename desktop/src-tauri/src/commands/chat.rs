@@ -296,7 +296,43 @@ pub async fn chat_send(
         return super::daemon::daemon_chat_send(&app, &state, &message, mode.as_deref()).await;
     }
 
-    ensure_initialized(&state).await?;
+    run_local_turn(&app, &state, plan_mode, LocalTurnAction::Send(message)).await
+}
+
+/// 重新生成：就地回滚到最后一个持久化 user 消息并重跑同一 turn。
+/// 语义与 serve `/api/chat/regenerate` 一致——不新增 user 行、不换会话；
+/// 分支/序号由服务端重写后前端通过历史接口刷新。
+#[tauri::command]
+pub async fn chat_regenerate(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mode: Option<String>,
+) -> Result<(), String> {
+    let plan_mode = match mode.as_deref().unwrap_or("build") {
+        "build" => false,
+        "plan" => true,
+        other => return Err(format!("不支持的聊天模式: {other}")),
+    };
+    if super::daemon::is_shared_mode().await {
+        return super::daemon::daemon_chat_regenerate(&app, &state, mode.as_deref()).await;
+    }
+    run_local_turn(&app, &state, plan_mode, LocalTurnAction::Regenerate).await
+}
+
+/// in_process 模式的 turn 执行入口：send 与 regenerate 共用 agent 装配、
+/// 事件转发与终止语义，差异只在最后调用的 agent 方法。
+enum LocalTurnAction {
+    Send(String),
+    Regenerate,
+}
+
+async fn run_local_turn(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    plan_mode: bool,
+    action: LocalTurnAction,
+) -> Result<(), String> {
+    ensure_initialized(state).await?;
 
     // 取出组件（不持锁运行 agent）
     let provider = state
@@ -419,10 +455,16 @@ pub async fn chat_send(
 
     // 运行 agent
     eprintln!("[chat_send] 开始运行 agent...");
-    let workspace = std::env::current_dir().map_err(|e| format!("无法获取工作目录: {e}"))?;
-    let expanded_message =
-        dtcloud_code_core::file_context::expand_file_references(&message, &workspace);
-    let result = agent.run(&expanded_message).await;
+    let result = match &action {
+        LocalTurnAction::Send(message) => {
+            let workspace =
+                std::env::current_dir().map_err(|e| format!("无法获取工作目录: {e}"))?;
+            let expanded =
+                dtcloud_code_core::file_context::expand_file_references(message, &workspace);
+            agent.run(&expanded).await
+        }
+        LocalTurnAction::Regenerate => agent.regenerate_last_turn().await,
+    };
     match &result {
         Ok(()) => eprintln!("[chat_send] agent 运行结束: ok"),
         // 失败原因必须落 stderr——只打 is_ok() 曾让一次真实故障无从排查。

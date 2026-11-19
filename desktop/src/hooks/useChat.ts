@@ -296,6 +296,8 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
     pendingQueue: core.pendingQueue,
     removeFromQueue: core.removeFromQueue,
     retryLastTurn: core.retryLastTurn,
+    regenerateLastTurn: core.regenerateLastTurn,
+    canRegenerate: core.canRegenerate,
     pendingTurn: core.pendingTurn,
     resumePendingTurn: core.resumePendingTurn,
     applyPlan,

@@ -70,6 +70,7 @@
     "newSession": "新建会话",
     "toggleSidebar": "切换侧边栏",
     "toggleTheme": "切换明暗主题",
+    "focusSessionSearch": "搜索会话",
     "clearChat": "清空聊天",
     "categorySession": "会话",
     "categoryView": "视图",
@@ -124,7 +125,10 @@
     "deleteBusy": "会话正在回答中，请先停止或稍后再删",
     "renameAction": "重命名会话",
     "renameFailed": "重命名失败，请重试",
-    "renameAria": "会话名称"
+    "renameAria": "会话名称",
+    "searchPlaceholder": "搜索会话…",
+    "searchLabel": "按标题、恢复点或模型搜索会话",
+    "noMatches": "没有匹配的会话"
   },
   "errorBoundary": {
     "title": "出错了",

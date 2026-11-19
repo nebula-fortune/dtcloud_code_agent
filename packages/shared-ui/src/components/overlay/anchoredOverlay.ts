@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
-import { usePrefersReducedMotion } from "./OverlayFrame";
+import { usePrefersReducedMotion } from "../../hooks/usePrefersReducedMotion";
 
 export type AnchorSide = "bottom-start" | "bottom-end" | "top-start";
 

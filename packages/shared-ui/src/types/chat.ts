@@ -78,6 +78,11 @@ export interface ChatTransport<TMeta = unknown> {
   loadHistory?: (sessionId: string) => Promise<Message[]>;
   /** 发起一轮对话，以 async iterable 推送 canonical 事件。 */
   send: (message: string, ctx: ChatSendContext<TMeta>) => AsyncIterable<ChatStreamEvent>;
+  /**
+   * 重新生成最后一个 turn：后端就地回滚到最后一个持久化 user 消息并重跑，
+   * 不新增 user 行。事件流形状与 send 相同；未实现的端不提供该动作。
+   */
+  regenerate?: (ctx: ChatSendContext<TMeta>) => AsyncIterable<ChatStreamEvent>;
   /** 取消当前 turn（后端层面）；失败不应阻断调用方本地清理。 */
   cancel: (sessionId?: string) => Promise<void>;
   /** 清空会话历史（/clear）；无服务端清空的端可不实现。 */

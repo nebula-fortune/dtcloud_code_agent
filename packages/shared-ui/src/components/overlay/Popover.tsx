@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useAnchoredOverlay, type AnchorSide } from "./anchoredOverlay";
-import { usePrefersReducedMotion } from "./OverlayFrame";
+import { usePrefersReducedMotion } from "../../hooks/usePrefersReducedMotion";
 
 export interface PopoverProps {
   open: boolean;

@@ -3,6 +3,12 @@
 use crate::tui::state::{App, BottomPanelTab, ChatEntry, Mode};
 use crossterm::event::{KeyCode, KeyEvent};
 
+/// PgUp/PgDn 在聊天记录中的滚动步长（与 changes 面板的 10 行对齐）。
+const CHAT_SCROLL_PAGE_LINES: usize = 10;
+
+/// Esc 双击退出的时间窗，与 runtime 空闲 Ctrl+C 的 2 秒判定保持一致。
+const ESC_QUIT_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
+
 impl App {
     /// Handle a key event. Returns `Some(input)` when the user submits a message.
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<String> {
@@ -277,6 +283,15 @@ impl App {
                 self.cursor_pos = self.input.len();
                 None
             }
+            // PgUp/PgDn 回看聊天记录；↑/↓ 仍归文件浏览器或输入光标。
+            KeyCode::PageUp => {
+                self.scroll_chat_up(CHAT_SCROLL_PAGE_LINES);
+                None
+            }
+            KeyCode::PageDown => {
+                self.scroll_chat_down(CHAT_SCROLL_PAGE_LINES);
+                None
+            }
             KeyCode::Tab => {
                 self.mode = match self.mode {
                     Mode::Plan => Mode::Build,
@@ -287,7 +302,20 @@ impl App {
                 None
             }
             KeyCode::Esc => {
-                self.should_quit = true;
+                // 双击退出：Esc 常被输入法取消或顺手按下，单次直接退出会
+                // 误伤进行中的会话；2 秒内第二次才退出（与空闲 Ctrl+C 一致）。
+                let now = std::time::Instant::now();
+                let repeated = self
+                    .last_esc_at
+                    .is_some_and(|at| now.duration_since(at) < ESC_QUIT_WINDOW);
+                if repeated {
+                    self.should_quit = true;
+                } else {
+                    self.last_esc_at = Some(now);
+                    self.entries.push(ChatEntry::System(
+                        "再按一次 Esc 退出（Ctrl-D 直接退出）。".to_string(),
+                    ));
+                }
                 None
             }
             _ => None,

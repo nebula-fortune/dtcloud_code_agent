@@ -722,7 +722,13 @@ pub struct App {
     /// Vertical scroll offset of the chat transcript (0 = tail / newest).
     /// Increases as the user scrolls up through history (mouse wheel / PgUp).
     pub chat_scroll: usize,
+    /// 上一帧渲染算出的最大回滚行数（总行数 − 可视高度）。滚轮/PgUp 用它
+    /// 钳制上翻上限；流式新增行时也据此同步推进偏移，保持阅读位置不漂移。
+    pub chat_scroll_limit: usize,
     pub should_quit: bool,
+    /// 上一次按下 Esc 的时间。Esc 双击才退出，避免输入法取消/误按直接
+    /// 结束会话并中断进行中的 turn；Ctrl+C 双击与 Ctrl+D 仍可直接退出。
+    pub last_esc_at: Option<std::time::Instant>,
     pub mode: Mode,
     pub file_picker: FilePicker,
     /// Byte position in `input` immediately after the '@' that opened the
@@ -848,6 +854,20 @@ impl App {
         save_sidebar_mode(mode);
     }
 
+    /// 上翻聊天记录（滚轮/PgUp）。用最近一帧的可回滚行数钳制，
+    /// 避免越过顶部后要反向补偿同样的步数。
+    pub fn scroll_chat_up(&mut self, lines: usize) {
+        self.chat_scroll = self
+            .chat_scroll
+            .saturating_add(lines)
+            .min(self.chat_scroll_limit);
+    }
+
+    /// 下翻聊天记录；回到 0 即恢复跟随最新输出。
+    pub fn scroll_chat_down(&mut self, lines: usize) {
+        self.chat_scroll = self.chat_scroll.saturating_sub(lines);
+    }
+
     /// 侧栏可见条目（扁平化文件树）。构建成本高，按状态变更失效缓存后复用，
     /// 渲染与键盘/鼠标导航共用同一份快照。
     pub fn file_tree_entries(&self) -> Arc<Vec<FileTreeEntry>> {
@@ -890,7 +910,9 @@ impl App {
             cursor_pos: 0,
             input_focused: true,
             chat_scroll: 0,
+            chat_scroll_limit: 0,
             should_quit: false,
+            last_esc_at: None,
             mode: Mode::Build,
             file_picker: FilePicker::new(),
             picker_anchor: None,

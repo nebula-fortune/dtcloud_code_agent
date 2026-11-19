@@ -77,6 +77,7 @@
       "ariaLabel": "已排队等待发送的消息",
       "count": "已排队 {{count}} 条",
       "afterCurrent": "当前回答结束后自动发送",
+      "imagePlaceholder": "[图片]",
       "remove": "移除排队消息 {{index}}",
       "removeTitle": "移除"
     },
@@ -99,8 +100,10 @@
       "imageTooLarge": "图片过大（{{size}} MiB），最大支持 {{max}} MiB。",
       "imageType": "仅支持 PNG、JPEG、GIF 或 WebP 图片。",
       "imageRead": "图片读取失败，请重新选择。",
+      "imageCountLimit": "单条消息最多附加 {{max}} 张图片。",
       "closeAttachmentNotice": "关闭附件提示",
       "removeAttachment": "移除附件",
+      "attachmentsStatus": "已附加 {{count}} 张图片",
       "addImage": "添加图片",
       "aria": "输入消息"
     },
@@ -109,6 +112,7 @@
       "branch": "从此处分支",
       "copied": "已复制",
       "copy": "复制消息",
+      "regenerate": "重新生成",
       "you": "你",
       "agent": "智能体"
     },

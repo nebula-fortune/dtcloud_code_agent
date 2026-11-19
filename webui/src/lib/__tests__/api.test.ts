@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StreamEvent } from "../../types";
-import { branchSession, fetchHistory, fetchSessions, streamChat } from "../api";
+import { branchSession, fetchHistory, fetchSessions, regenerateChat, streamChat } from "../api";
 
 /** Build a fake fetch Response whose body streams the given SSE chunks. */
 function sseResponse(...chunks: string[]): Response {
@@ -159,6 +159,27 @@ describe("streamChat SSE parsing", () => {
     await expect(collect(streamChat("s1", "hi"))).rejects.toThrow(
       "chat/stream: response has no body"
     );
+  });
+});
+
+describe("regenerateChat", () => {
+  it("posts to /api/chat/regenerate with the session header and parses the SSE stream", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      sseResponse("event: text\ndata: fresh\n\n", "event: done\ndata: {}\n\n")
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const events = await collect(regenerateChat("s1"));
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/chat/regenerate",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({ "X-Session-Id": "s1" }),
+        body: "{}",
+      })
+    );
+    expect(events).toEqual([{ type: "text", data: "fresh" }, { type: "done" }]);
   });
 });
 

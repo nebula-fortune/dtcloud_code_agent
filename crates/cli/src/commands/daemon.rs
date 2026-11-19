@@ -178,7 +178,7 @@ pub(crate) async fn reject_new_turns_when_draining(
     let turn_starting = request.method() == axum::http::Method::POST
         && matches!(
             request.uri().path(),
-            "/api/chat" | "/api/chat/stream" | "/daemon/bg"
+            "/api/chat" | "/api/chat/stream" | "/api/chat/regenerate" | "/daemon/bg"
         );
     if turn_starting {
         if let Some(axum::Extension(runtime)) = daemon {

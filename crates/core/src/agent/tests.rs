@@ -1840,3 +1840,114 @@ async fn allowed_tools_whitelist_blocks_other_tools() {
     };
     assert!(!out.contains("whitelist"), "got: {out}");
 }
+
+// ── P2：就地重新生成（rewind_last_turn）────────────────────────────────
+
+/// 内存已载入历史：重生成保留边界 user 行与其 seq，不重复落库 user 消息。
+#[tokio::test]
+async fn regenerate_last_turn_rewinds_tail_without_duplicating_user() {
+    use crate::session_store;
+    let sid = format!("regen-{}", session_store::new_session_id());
+    for msg in [
+        Message::user("q1"),
+        Message::assistant("a1"),
+        Message::user("q2"),
+        Message::assistant("a2"),
+    ] {
+        session_store::append_message(&sid, &msg).unwrap();
+    }
+
+    let mut agent = make_agent(0, 0);
+    agent.config.session_id = sid.clone();
+    agent.config.max_steps = 1;
+    for msg in [
+        Message::user("q1"),
+        Message::assistant("a1"),
+        Message::user("q2"),
+        Message::assistant("a2"),
+    ] {
+        agent.session.push(msg);
+    }
+
+    agent.regenerate_last_turn().await.unwrap();
+    crate::agent::batcher::flush_barrier().await;
+
+    let rows = session_store::load_session_with_seq(&sid).unwrap();
+    let users: Vec<_> = rows
+        .iter()
+        .filter(|row| row.message.role == crate::message::Role::User)
+        .collect();
+    assert_eq!(users.len(), 2, "user rows must not be duplicated");
+    assert_eq!(users[1].message.content, "q2");
+    assert_eq!(users[1].seq, 3, "boundary user keeps its seq");
+    // 旧 a2 (seq 4) 被删除；新 assistant 行从 U+1 复用。
+    assert!(
+        rows.iter()
+            .any(|row| row.seq == 4 && row.message.role == crate::message::Role::Assistant),
+        "regenerated assistant row must reuse seq 4, got {rows:?}"
+    );
+
+    let mem_users = agent
+        .session()
+        .messages()
+        .iter()
+        .filter(|m| m.role == crate::message::Role::User)
+        .count();
+    assert_eq!(mem_users, 2, "in-memory boundary must match the store");
+    let _ = session_store::delete_session(&sid);
+}
+
+/// 全新 Agent（desktop in_process 每轮重建）内存只有 system：重生成先从库
+/// 重建历史，再回滚重跑。
+#[tokio::test]
+async fn regenerate_last_turn_rebuilds_history_for_fresh_agent() {
+    use crate::session_store;
+    let sid = format!("regen-fresh-{}", session_store::new_session_id());
+    for msg in [Message::user("q1"), Message::assistant("a1")] {
+        session_store::append_message(&sid, &msg).unwrap();
+    }
+
+    let mut agent = make_agent(0, 0);
+    agent.config.session_id = sid.clone();
+    agent.config.max_steps = 1;
+
+    agent.regenerate_last_turn().await.unwrap();
+    crate::agent::batcher::flush_barrier().await;
+
+    let rows = session_store::load_session_with_seq(&sid).unwrap();
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.message.role == crate::message::Role::User)
+            .count(),
+        1,
+        "fresh-agent regenerate must not append a second user row"
+    );
+    let mem_users: Vec<_> = agent
+        .session()
+        .messages()
+        .iter()
+        .filter(|m| m.role == crate::message::Role::User)
+        .collect();
+    assert_eq!(mem_users.len(), 1);
+    assert_eq!(mem_users[0].content, "q1");
+    let _ = session_store::delete_session(&sid);
+}
+
+/// 没有 user 行时显式报错（无从重生成），不写 pending、不动历史。
+#[tokio::test]
+async fn regenerate_last_turn_errors_without_user_message() {
+    use crate::session_store;
+    let sid = format!("regen-none-{}", session_store::new_session_id());
+    session_store::append_message(&sid, &Message::assistant("only-assistant")).unwrap();
+
+    let mut agent = make_agent(0, 0);
+    agent.config.session_id = sid.clone();
+
+    let err = agent.regenerate_last_turn().await.unwrap_err();
+    assert!(
+        format!("{err}").contains("no user turn"),
+        "unexpected error: {err}"
+    );
+    assert_eq!(session_store::load_session(&sid).unwrap().len(), 1);
+    let _ = session_store::delete_session(&sid);
+}

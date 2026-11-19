@@ -191,42 +191,81 @@ pub(crate) async fn daemon_chat_send(
         *state.session_id.lock().await = session_id.clone();
     }
 
-    // plan/build 与 daemon 侧 gate 对齐（serve `/api/mode` 同一契约）。
-    // 评审 C2①：应用失败必须 fail-closed——放行会让计划轮以 daemon 会话
-    // 当前 gate（缺省 build/WorkspaceWrite）执行，可能产生写操作；前端
-    // 据 [daemon_mode_fail] 前缀机器判读（与 [daemon_off]/[plan_stale] 同范式）。
-    if let Some(mode) = mode.filter(|m| !m.is_empty()) {
-        let body = serde_json::json!({ "mode": mode }).to_string();
-        match client
-            .request_json_with_headers(
-                "POST",
-                "/api/mode",
-                Some(&body),
-                &[("x-session-id", session_id.as_str())],
-            )
-            .await
-        {
-            Ok((200, _)) => {}
-            Ok((code, v)) => {
-                let detail = v
-                    .get("error")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                eprintln!("[daemon_chat] /api/mode({mode}) 失败 ({code}){detail}，fail-closed");
-                return Err(daemon_mode_failure_message(mode, Some(code), detail));
-            }
-            Err(e) => {
-                eprintln!("[daemon_chat] /api/mode({mode}) 不可达: {e}，fail-closed");
-                return Err(daemon_mode_failure_message(mode, None, &e.to_string()));
-            }
-        }
-    }
+    apply_daemon_mode(&client, &session_id, mode).await?;
 
-    let mut rx = client
+    let rx = client
         .stream_turn(&session_id, message)
         .await
         .map_err(|e| format!("[daemon_off] {e}"))?;
+    pump_turn_events(app, rx).await;
+    Ok(())
+}
 
+/// 共享模式的 chat_regenerate：daemon 侧 `/api/chat/regenerate`（就地回滚到
+/// 最后一个持久化 user 行并重跑），事件形状与 send 完全一致。
+pub(crate) async fn daemon_chat_regenerate(
+    app: &tauri::AppHandle,
+    state: &State<'_, AppState>,
+    mode: Option<&str>,
+) -> Result<(), String> {
+    let client = ensure_daemon_available().await?;
+    let session_id = state.session_id.lock().await.clone();
+    if session_id.is_empty() {
+        return Err("当前会话尚无消息，无法重新生成".into());
+    }
+    apply_daemon_mode(&client, &session_id, mode).await?;
+    let rx = client
+        .regenerate_turn(&session_id)
+        .await
+        .map_err(|e| format!("[daemon_off] {e}"))?;
+    pump_turn_events(app, rx).await;
+    Ok(())
+}
+
+/// plan/build 与 daemon 侧 gate 对齐（serve `/api/mode` 同一契约）。
+/// 评审 C2①：应用失败必须 fail-closed——放行会让计划轮以 daemon 会话
+/// 当前 gate（缺省 build/WorkspaceWrite）执行，可能产生写操作；前端
+/// 据 [daemon_mode_fail] 前缀机器判读（与 [daemon_off]/[plan_stale] 同范式）。
+async fn apply_daemon_mode(
+    client: &AttachClient,
+    session_id: &str,
+    mode: Option<&str>,
+) -> Result<(), String> {
+    let Some(mode) = mode.filter(|m| !m.is_empty()) else {
+        return Ok(());
+    };
+    let body = serde_json::json!({ "mode": mode }).to_string();
+    match client
+        .request_json_with_headers(
+            "POST",
+            "/api/mode",
+            Some(&body),
+            &[("x-session-id", session_id)],
+        )
+        .await
+    {
+        Ok((200, _)) => Ok(()),
+        Ok((code, v)) => {
+            let detail = v
+                .get("error")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            eprintln!("[daemon_chat] /api/mode({mode}) 失败 ({code}){detail}，fail-closed");
+            Err(daemon_mode_failure_message(mode, Some(code), detail))
+        }
+        Err(e) => {
+            eprintln!("[daemon_chat] /api/mode({mode}) 不可达: {e}，fail-closed");
+            Err(daemon_mode_failure_message(mode, None, &e.to_string()))
+        }
+    }
+}
+
+/// 将 daemon 侧 turn 事件泵成前端 `chat-event`；流关闭但无终止事件时补
+/// done，让前端退出加载态（与本地取消路径同一语义；error 已发则不重复）。
+async fn pump_turn_events(
+    app: &tauri::AppHandle,
+    mut rx: tokio::sync::mpsc::Receiver<AttachEvent>,
+) {
     let mut done_seen = false;
     let mut errored = false;
     while let Some(event) = rx.recv().await {
@@ -248,8 +287,6 @@ pub(crate) async fn daemon_chat_send(
             break;
         }
     }
-    // 流关闭但无 Done（daemon abort/连接断开）且未发过 error：补 done 让
-    // 前端退出加载态（与本地取消路径同一语义；error 已发则不重复）。
     if !done_seen && !errored {
         let _ = app.emit(
             "chat-event",
@@ -259,7 +296,6 @@ pub(crate) async fn daemon_chat_send(
             },
         );
     }
-    Ok(())
 }
 
 /// 共享模式的 chat_cancel：daemon 侧 abort（与 WebUI cancel 同语义）。

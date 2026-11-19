@@ -75,6 +75,9 @@ export const tauriChatSend = (
   expectedWorkspaceFingerprint: expectedWorkspaceFingerprint ?? null,
 });
 
+export const tauriChatRegenerate = (mode: "build" | "plan" = "build") =>
+  invoke<void>("chat_regenerate", { mode });
+
 export const tauriWorkspaceFingerprint = () =>
   invoke<string>("workspace_fingerprint");
 

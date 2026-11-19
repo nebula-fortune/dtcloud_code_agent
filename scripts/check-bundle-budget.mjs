@@ -47,7 +47,17 @@ const budgets = [
     // 2026-11-05:!134-!142 合并后 Windows 本机构建总量 504.6(C4 分支对
     // webui 零改动、与 master 内容一致,Linux CI 同源通过——构建产物亚
     // KiB 级平台微差)。无新增代码可拆,新基线 506 KiB。
-    maxTotal: 506 * KB,
+    // 2026-11-19 聊天交互增强：InputArea 多附件 + 剪贴板粘贴图片、流式滚动
+    // 改 auto 并遵循 reduced-motion、会话列表搜索过滤（含中英文案）。三项
+    // 都挂在常驻输入区/会话列表上（SessionList 已是 lazy chunk），无可再拆
+    // 的独立模块；实测 504.6 → 507.7 KiB。新基线 509 KiB。
+    // 同日 follow-up：流式 Markdown 节流渲染、会话搜索 Esc 清空/聚焦快捷键
+    // （App 入口的快捷键接线无法懒加载）后 508.6 → 509.4 KiB。新基线 510 KiB。
+    // 2026-11-19 P2 重新生成：只回滚最后一轮并重跑的按钮/气泡动作 + 共享
+    // useChatCore 的派发复用（entry 侧 api/transport 增量已合并去重，实测
+    // 508.6 → 510.5 KiB）。按钮必须与消息同步出现，无可再懒加载的模块；
+    // 新基线 512 KiB 留平台微差余量。
+    maxTotal: 512 * KB,
     chunks: [
       // 2026-08 UI 架构重组（聊天栈与 i18n 上收 @dtcloud/shared-ui）后 entry
       // 静态依赖增加 ~18 KiB：245.4 → 262.9 KiB。新基线 270 KiB 留少量余量。
@@ -72,7 +82,13 @@ const budgets = [
       // 较 45 KiB 基线多 6 B（改动前 46064 B，余量本就只有 16 B）。
       // 无产品代码可拆（slashCommands/工具摘要均被入口静态引用），按亚 KiB
       // 平台微差先例把基线放到 46 KiB，恢复约 1 KiB 余量。
-      { label: "chat", match: /^ChatPanel-.*\.js$/, max: 46 * KB },
+      // 2026-11-19 队列预览剥离图片 data URL、发送后回底、减动效滚动：本机
+      // 47109 B，超 46 KiB 基线 5 B。以上逻辑均属于 ChatPanel 自身渲染路径，
+      // 继续按亚 KiB 平台微差先例放到 47 KiB。
+      // 2026-11-19 P2 重新生成：气泡动作按钮 + ChatPanel 入口判定 +
+      // useChatCore 的 regenerateLastTurn/dispatchStream（钩子随本 chunk
+      // 静态加载，无法再拆），本机 48701 B ≈ 47.6 KiB。新基线 48 KiB。
+      { label: "chat", match: /^ChatPanel-.*\.js$/, max: 48 * KB },
       { label: "markdown", match: /^markdown-runtime-.*\.js$/, max: 80 * KB },
     ],
   },

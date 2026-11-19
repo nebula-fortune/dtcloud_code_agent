@@ -119,11 +119,12 @@ describe("InputArea file context", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("图片读取失败，请重新选择。");
   });
 
-  it("explains why input is disabled while disconnected", () => {
+  it("keeps draft editing available while disconnected and explains send is blocked", () => {
     renderInput({ connected: false });
 
-    expect(screen.getByRole("combobox")).toBeDisabled();
+    expect(screen.getByRole("combobox")).not.toBeDisabled();
     expect(screen.getByPlaceholderText("连接本地服务后即可开始对话")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
   });
 
   it("keeps the textarea enabled while streaming and shows the queue placeholder", () => {

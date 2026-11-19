@@ -8,6 +8,7 @@ import {
   settleRunningAnnotations,
 } from "../lib/chatAnnotations";
 import type {
+  ChatStreamEvent,
   ChatTransport,
   Message,
   PendingTurnInfo,
@@ -418,48 +419,16 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
 
   // ── 派发 ──
 
-  const send = useCallback(
-    async (text: string, meta?: TMeta) => {
-      const trimmed = text.trim();
-      if (!trimmed) return;
-      // webui 守卫：显式传了 sessionId 但为空时不派发。
-      if (options.sessionId !== undefined && !sessionId) return;
-      // 流式期间（含本 tick 内刚派发、streaming state 尚未生效）提交的消息进入队列，
-      // 当前 turn 结束后自动派发。
-      if (streaming || turnActiveRef.current) {
-        setPendingQueue((prev) => {
-          const next = [...prev, { id: `q-${++queuedId.current}`, text: trimmed }];
-          pendingQueueRef.current = next;
-          return next;
-        });
-        return;
-      }
-      if (dispatchingRef.current) return;
-      dispatchingRef.current = true;
-
+  /**
+   * 公共流式派发：send 与 regenerate 共用 turn 状态初始化、事件归约、
+   * 终止/异常归并与缓冲清理；差异只在 openStream 提供的事件源。
+   */
+  const dispatchStream = useCallback(
+    async (
+      meta: TMeta | undefined,
+      openStream: (signal: AbortSignal) => AsyncIterable<ChatStreamEvent>,
+    ) => {
       const { text: textOptions } = optionsRef.current;
-      const helpers: ChatCoreHelpers = { appendMessage, resetConversation };
-
-      // 斜杠命令等本地拦截（/clear、/help、desktop 的模块命令等）。
-      if (await optionsRef.current.interceptCommand?.(trimmed, helpers)) {
-        finishLocalDispatch();
-        return;
-      }
-
-      appendMessage("user", text, "u");
-
-      // 端内预处理（desktop：上下文文件、问答库、plan 指纹）。
-      let outbound = text;
-      if (optionsRef.current.prepareMessage) {
-        const prepared = await optionsRef.current.prepareMessage({ text, trimmed, meta, helpers });
-        if (prepared === null) {
-          finishLocalDispatch();
-          return;
-        }
-        outbound = prepared;
-      }
-
-      lastRequestRef.current = { text, meta };
 
       setTurnStatus("running");
       turnActiveRef.current = true;
@@ -487,11 +456,7 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
         let reachedTerminalEvent = false;
 
         try {
-          for await (const event of transport.send(outbound, {
-            sessionId,
-            meta,
-            signal: abortController.signal,
-          })) {
+          for await (const event of openStream(abortController.signal)) {
             switch (event.type) {
               case "text":
                 performanceTrackerRef.current.recordFirstToken();
@@ -641,15 +606,8 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
       }
     },
     [
-      streaming,
-      sessionId,
-      transport,
-      behavior.settleToolsOnDone,
-      behavior.awaitTurnCompletion,
-      appendMessage,
-      resetConversation,
-      finishLocalDispatch,
       nextMessageId,
+      appendMessage,
       cancelAnnotationsCommit,
       commitAnnotations,
       scheduleActiveToolCommit,
@@ -660,9 +618,99 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
       settleRunningTools,
       startTimer,
       stopTimer,
+      behavior.settleToolsOnDone,
+      behavior.awaitTurnCompletion,
+    ],
+  );
+
+  const send = useCallback(
+    async (text: string, meta?: TMeta) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      // webui 守卫：显式传了 sessionId 但为空时不派发。
+      if (options.sessionId !== undefined && !sessionId) return;
+      // 流式期间（含本 tick 内刚派发、streaming state 尚未生效）提交的消息进入队列，
+      // 当前 turn 结束后自动派发。
+      if (streaming || turnActiveRef.current) {
+        setPendingQueue((prev) => {
+          const next = [...prev, { id: `q-${++queuedId.current}`, text: trimmed }];
+          pendingQueueRef.current = next;
+          return next;
+        });
+        return;
+      }
+      if (dispatchingRef.current) return;
+      dispatchingRef.current = true;
+
+      const helpers: ChatCoreHelpers = { appendMessage, resetConversation };
+
+      // 斜杠命令等本地拦截（/clear、/help、desktop 的模块命令等）。
+      if (await optionsRef.current.interceptCommand?.(trimmed, helpers)) {
+        finishLocalDispatch();
+        return;
+      }
+
+      appendMessage("user", text, "u");
+
+      // 端内预处理（desktop：上下文文件、问答库、plan 指纹）。
+      let outbound = text;
+      if (optionsRef.current.prepareMessage) {
+        const prepared = await optionsRef.current.prepareMessage({ text, trimmed, meta, helpers });
+        if (prepared === null) {
+          finishLocalDispatch();
+          return;
+        }
+        outbound = prepared;
+      }
+
+      lastRequestRef.current = { text, meta };
+
+      await dispatchStream(meta, (signal) =>
+        transport.send(outbound, { sessionId, meta, signal }),
+      );
+    },
+    [
+      streaming,
+      sessionId,
+      transport,
+      appendMessage,
+      resetConversation,
+      finishLocalDispatch,
+      dispatchStream,
       options.sessionId,
     ],
   );
+
+  /**
+   * 重新生成最后一个 turn：先把本地消息裁剪到最后一个 user 消息（含）——
+   * 后端就地回滚并重跑同一输入，不新增 user 行/气泡；随后事件流与 send
+   * 完全同构（完成时追加新的 assistant 气泡）。流式、排队或端不支持时忽略。
+   */
+  const regenerateLastTurn = useCallback(async () => {
+    const regenerate = transport.regenerate;
+    // 边界 = 最后一条 user 气泡；没有它、端不支持、或正在流式/排队时不派发。
+    const lastUser = messages.reduce((index, msg, i) => (msg.role === "user" ? i : index), -1);
+    if (
+      !regenerate ||
+      lastUser < 0 ||
+      streaming ||
+      turnActiveRef.current ||
+      dispatchingRef.current ||
+      pendingQueueRef.current.length > 0 ||
+      (options.sessionId !== undefined && !sessionId)
+    ) {
+      return;
+    }
+    dispatchingRef.current = true;
+    // 后端会就地回滚到同一 user 行并重跑；本地同步裁掉尾部，避免闪现旧回复。
+    setMessages((prev) => prev.slice(0, lastUser + 1));
+    const request = lastRequestRef.current;
+    const meta =
+      request && optionsRef.current.retryMeta
+        ? optionsRef.current.retryMeta(request.meta)
+        : request?.meta;
+    await dispatchStream(meta, (signal) => regenerate({ sessionId, meta, signal }));
+  }, [dispatchStream, messages, sessionId, streaming, transport]);
 
   // 把最新 send 绑定镜像进 sendRef，drain 经由 ref 调用避免把 send 列为依赖。
   useEffect(() => {
@@ -746,11 +794,16 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
   const retryLastTurn = useCallback(() => {
     const request = lastRequestRef.current;
     if (turnStatus !== "failed" || !request || dispatchingRef.current) return;
+    // 支持重生成的端改走就地回滚：重发同一输入会追加重复 user 行。
+    if (transport.regenerate) {
+      void regenerateLastTurn();
+      return;
+    }
     const meta = optionsRef.current.retryMeta
       ? optionsRef.current.retryMeta(request.meta)
       : request.meta;
     void sendRef.current(request.text, meta);
-  }, [turnStatus]);
+  }, [transport, turnStatus, regenerateLastTurn]);
 
   return {
     messages,
@@ -766,6 +819,8 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
     pendingQueue,
     removeFromQueue,
     retryLastTurn,
+    regenerateLastTurn,
+    canRegenerate: transport.regenerate !== undefined,
     pendingTurn,
     resumePendingTurn,
     send,

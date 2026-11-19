@@ -96,4 +96,14 @@ describe("MessageBubble", () => {
 
     expect(screen.getByRole("button", { name: "正在创建分支" })).toBeDisabled();
   });
+
+  it("renders the regenerate action only when onRegenerate is provided", () => {
+    const onRegenerate = vi.fn();
+    const { rerender } = render(<MessageBubble message={assistantMessage("回复")} />);
+    expect(screen.queryByRole("button", { name: "重新生成" })).toBeNull();
+
+    rerender(<MessageBubble message={assistantMessage("回复")} onRegenerate={onRegenerate} />);
+    fireEvent.click(screen.getByRole("button", { name: "重新生成" }));
+    expect(onRegenerate).toHaveBeenCalledTimes(1);
+  });
 });
