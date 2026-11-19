@@ -77,6 +77,7 @@
       "ariaLabel": "Messages queued to send",
       "count": "{{count}} queued",
       "afterCurrent": "Sends after the current response",
+      "imagePlaceholder": "[image]",
       "remove": "Remove queued message {{index}}",
       "removeTitle": "Remove"
     },

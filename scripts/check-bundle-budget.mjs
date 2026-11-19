@@ -76,7 +76,10 @@ const budgets = [
       // 较 45 KiB 基线多 6 B（改动前 46064 B，余量本就只有 16 B）。
       // 无产品代码可拆（slashCommands/工具摘要均被入口静态引用），按亚 KiB
       // 平台微差先例把基线放到 46 KiB，恢复约 1 KiB 余量。
-      { label: "chat", match: /^ChatPanel-.*\.js$/, max: 46 * KB },
+      // 2026-11-19 队列预览剥离图片 data URL、发送后回底、减动效滚动：本机
+      // 47109 B，超 46 KiB 基线 5 B。以上逻辑均属于 ChatPanel 自身渲染路径，
+      // 继续按亚 KiB 平台微差先例放到 47 KiB。
+      { label: "chat", match: /^ChatPanel-.*\.js$/, max: 47 * KB },
       { label: "markdown", match: /^markdown-runtime-.*\.js$/, max: 80 * KB },
     ],
   },

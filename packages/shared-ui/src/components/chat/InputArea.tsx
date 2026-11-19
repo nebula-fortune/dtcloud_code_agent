@@ -433,7 +433,12 @@ export function InputArea({
         <div className="attachment-list flex flex-col gap-1">
           {attachments.map((item) => (
             <div key={item.id} className="flex items-center gap-2 px-3 py-1.5 bg-base border border-border-1 rounded text-xs">
-              <Icon name="image" size={14} className="text-brand shrink-0" />
+              <img
+                src={item.dataUrl}
+                alt=""
+                aria-hidden="true"
+                className="attachment-thumb h-8 w-8 shrink-0 rounded object-cover border border-border-1"
+              />
               <span className="truncate flex-1 text-content-1" title={item.name}>{item.name}</span>
               <span className="text-content-3 shrink-0">
                 {(item.size / 1024).toFixed(1)} KB

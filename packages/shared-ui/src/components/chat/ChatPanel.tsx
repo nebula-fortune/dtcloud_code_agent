@@ -75,6 +75,9 @@ function scrollElementToBottom(el: HTMLDivElement, behavior: ScrollBehavior) {
   }
 }
 
+/** 图片 data URL；队列预览只显示占位符，避免把几 MB base64 铺进气泡。 */
+const DATA_URL_PATTERN = /data:[^,]+;base64,[a-z0-9+/=]+/gi;
+
 /** 与 useChatCore 同款的帧调度：无 rAF 的环境（SSR/部分测试环境）退化为宏任务。 */
 function scheduleScrollFrame(idRef: { current: number | null }, flush: () => void) {
   if (idRef.current !== null) return;
@@ -147,33 +150,38 @@ export function ChatPanel({
     showLatest,
   } = useMessageWindow(messages);
 
-  // 新用户消息落地后回到最新窗口：用户此前点过"显示更早"时窗口被钉住，
-  // 刚发送的气泡会落进 hiddenAfter 而看不见。
-  const lastMessage = messages[messages.length - 1];
-  useEffect(() => {
-    if (lastMessage?.role === "user") showLatest();
-  }, [lastMessage?.id, lastMessage?.role, showLatest]);
-
   const lastContentLen = messages[messages.length - 1]?.content.length ?? 0;
   // 帧间隙内的最新跟随意图：handleScroll 同步写入，帧回调执行前复查，
   // 保证"用户已上翻"能拦住已排队的自动滚动。
   const followOutputRef = useRef(followOutput);
   const scrollFrameRef = useRef<number | null>(null);
 
+  // 新用户消息落地后回到最新窗口：用户此前点过"显示更早"时窗口被钉住，
+  // 刚发送的气泡会落进 hiddenAfter 而看不见；同时恢复跟随，让下面的
+  // 内容长度 effect 把视口带回底部（用户上翻后自己发消息也应看到结果）。
+  const lastMessage = messages[messages.length - 1];
+  useEffect(() => {
+    if (lastMessage?.role !== "user") return;
+    followOutputRef.current = true;
+    setFollowOutput(true);
+    showLatest();
+  }, [lastMessage?.id, lastMessage?.role, showLatest]);
+
   // 滚动跟随：rAF 合帧，流式期间每帧最多一次 scrollTo（原先每个 length 变化都
   // 立即 smooth scroll，动画连续排队、互相重定向）。仅 followOutput（用户贴近
   // 底部）时跟随；帧回调前复查 ref，用户在帧间隙上翻则丢弃本次滚动。
   // 流式期间用 auto：内容每帧都在长，smooth 动画永远追不上目标，只会让视口
   // 滞后于最新 token；一次性跳转反而稳定。系统要求减动效时同样不播动画。
-  const followBehavior: ScrollBehavior = reducedMotion || streaming ? "auto" : "smooth";
   useEffect(() => {
     if (!followOutput || !chatRef.current) return;
     scheduleScrollFrame(scrollFrameRef, () => {
       scrollFrameRef.current = null;
       const el = chatRef.current;
-      if (el && followOutputRef.current) scrollElementToBottom(el, followBehavior);
+      if (el && followOutputRef.current) {
+        scrollElementToBottom(el, reducedMotion || streaming ? "auto" : "smooth");
+      }
     });
-  }, [lastContentLen, streamingContent.length, toolAnnotations.length, reasoning.length, followOutput, followBehavior]);
+  }, [messages.length, lastContentLen, streamingContent.length, toolAnnotations.length, reasoning.length, followOutput, reducedMotion, streaming]);
 
   useEffect(() => () => cancelScrollFrame(scrollFrameRef), []);
 
@@ -236,7 +244,9 @@ export function ChatPanel({
         {pendingQueue.map((item, i) => (
           <div key={item.id} className="queued-message">
             <Icon name="clock" size={13} className="text-content-4 shrink-0" />
-            <span className="queued-message-text">{item.text}</span>
+            <span className="queued-message-text">
+              {item.text.replace(DATA_URL_PATTERN, t("chat.queue.imagePlaceholder"))}
+            </span>
             <button
               type="button"
               className="queued-message-remove"

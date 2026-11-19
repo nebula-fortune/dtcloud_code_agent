@@ -178,6 +178,9 @@ describe("InputArea attachments", () => {
     fireEvent.paste(input, { clipboardData: { items: [item("shot-a.png"), item("shot-b.png")] } });
     await waitFor(() => expect(screen.getByText("shot-b.png")).toBeInTheDocument());
     expect(screen.getAllByTitle("移除附件")).toHaveLength(2);
+    const thumbs = document.querySelectorAll("img.attachment-thumb");
+    expect(thumbs).toHaveLength(2);
+    expect(thumbs[0]).toHaveAttribute("src", "data:image/png;base64,shot-a.png");
 
     fireEvent.change(input, { target: { value: "对比这两张截图" } });
     fireEvent.click(screen.getByRole("button", { name: "发送" }));

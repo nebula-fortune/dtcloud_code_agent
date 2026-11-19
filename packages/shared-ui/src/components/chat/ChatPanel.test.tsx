@@ -183,6 +183,37 @@ describe("ChatPanel", () => {
     expect(screen.queryByRole("button", { name: /显示较新的/ })).toBeNull();
   });
 
+  it("summarizes image attachments in the queued preview", () => {
+    renderPanel(chatState({
+      pendingQueue: [{ id: "q-1", text: "data:image/png;base64,AAAA\n\n修一下这个" }],
+    }));
+
+    expect(screen.getByText("[图片] 修一下这个")).toBeVisible();
+    expect(screen.queryByText(/base64/)).toBeNull();
+  });
+
+  it("scrolls back to the latest output when the user sends a message", async () => {
+    const scrollTo = stubElementScrollTo();
+    const history = [message({ id: "a1", role: "assistant", content: "旧回答" })];
+    const view = renderPanel(chatState({ messages: history }));
+    await waitFor(() => expect(scrollTo).toHaveBeenCalled());
+
+    scrollTo.mockClear();
+    view.rerender(
+      <ChatPanel
+        chat={chatState({
+          messages: [...history, message({ id: "u2", role: "user", content: "新问题" })],
+        })}
+        input={<input aria-label="composer" />}
+        emptyState={<div>空状态插槽</div>}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" })),
+    );
+  });
+
   it("scrolls without animation while streaming so the viewport keeps up with tokens", async () => {
     const scrollTo = stubElementScrollTo();
     const panel = (content: string) => (

@@ -726,6 +726,9 @@ pub struct App {
     /// 钳制上翻上限；流式新增行时也据此同步推进偏移，保持阅读位置不漂移。
     pub chat_scroll_limit: usize,
     pub should_quit: bool,
+    /// 上一次按下 Esc 的时间。Esc 双击才退出，避免输入法取消/误按直接
+    /// 结束会话并中断进行中的 turn；Ctrl+C 双击与 Ctrl+D 仍可直接退出。
+    pub last_esc_at: Option<std::time::Instant>,
     pub mode: Mode,
     pub file_picker: FilePicker,
     /// Byte position in `input` immediately after the '@' that opened the
@@ -909,6 +912,7 @@ impl App {
             chat_scroll: 0,
             chat_scroll_limit: 0,
             should_quit: false,
+            last_esc_at: None,
             mode: Mode::Build,
             file_picker: FilePicker::new(),
             picker_anchor: None,
