@@ -81,6 +81,32 @@ mod chat_window_tests {
     }
 
     #[test]
+    fn scrolled_chat_shows_back_to_bottom_hint() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        for i in 0..40 {
+            app.entries.push(ChatEntry::User {
+                content: format!("message-{i:02}"),
+                ts: String::new(),
+            });
+        }
+
+        // CJK 宽字符在 TestBackend 中占两个单元格（第二个为空），比较前去掉空白。
+        fn compact(text: &str) -> String {
+            text.chars().filter(|c| !c.is_whitespace()).collect()
+        }
+
+        // 锚定尾部时不显示提示；上翻后底部状态条给出回到尾部的快捷键。
+        let bottom = compact(&render_text(120, 20, &mut app));
+        assert!(!bottom.contains("已上翻"), "{bottom}");
+
+        app.chat_scroll = usize::MAX;
+        let scrolled = render_text(120, 20, &mut app);
+        assert!(app.chat_scroll > 0);
+        assert!(compact(&scrolled).contains("已上翻"), "{scrolled}");
+    }
+
+    #[test]
     fn chat_cache_invalidates_when_entry_content_changes_in_place() {
         // 渲染缓存按 (索引, 宽度, 主题, 内容指纹) 命中；同一索引上的内容
         // 被替换（如 /clear 后复用槽位）必须重渲，不能显示旧文案。

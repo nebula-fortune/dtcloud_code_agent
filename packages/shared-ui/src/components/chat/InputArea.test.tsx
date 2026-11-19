@@ -218,6 +218,18 @@ describe("InputArea attachments", () => {
     expect(screen.getByText("two.png")).toBeInTheDocument();
   });
 
+  it("announces the attachment count for screen readers", async () => {
+    vi.stubGlobal("FileReader", Reader);
+    renderInput();
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+
+    fireEvent.change(fileInput, { target: { files: [image("a11y.png")] } });
+    await waitFor(() => expect(screen.getByText("已附加 1 张图片")).toBeInTheDocument());
+
+    fireEvent.change(fileInput, { target: { files: [image("second.png")] } });
+    await waitFor(() => expect(screen.getByText("已附加 2 张图片")).toBeInTheDocument());
+  });
+
   it("caps one message at four images and reports the limit", async () => {
     vi.stubGlobal("FileReader", Reader);
     renderInput();

@@ -377,6 +377,10 @@ export function InputArea({
         isDragOver ? "ring-2 ring-brand" : ""
       }`}
     >
+      {/* 附件列表没有 live 语义：粘贴/选择/移除后靠这条常驻区域播报数量。 */}
+      <span className="sr-only" aria-live="polite" aria-atomic="true">
+        {attachments.length > 0 ? t("chat.input.attachmentsStatus", { count: attachments.length }) : ""}
+      </span>
       {showCommands && (
         <div ref={commandListRef} id="chat-command-listbox" className="command-suggestions" role="listbox" aria-label={t("chat.input.commands")}>
           {filteredCommands.map((command, index) => (

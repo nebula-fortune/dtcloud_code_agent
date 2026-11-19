@@ -99,6 +99,17 @@ describe("ChatPanel", () => {
     expect(screen.getByText("思考中 00:07")).toBeVisible();
   });
 
+  it("renders streaming output as markdown once the throttle window elapses", async () => {
+    const { container } = renderPanel(
+      chatState({ streaming: true, turnStatus: "running", streamingContent: "**加粗** 与 `code`" }),
+    );
+
+    // 首帧先给纯文本兜底，节流窗口到期后替换为渲染结果。
+    await waitFor(() => expect(container.querySelector(".md-content strong")).not.toBeNull());
+    expect(container.querySelector(".md-content strong")?.textContent).toBe("加粗");
+    expect(container.querySelector(".md-content code")?.textContent).toBe("code");
+  });
+
   it("shows the active tool with live duration while streaming", () => {
     renderPanel(
       chatState({

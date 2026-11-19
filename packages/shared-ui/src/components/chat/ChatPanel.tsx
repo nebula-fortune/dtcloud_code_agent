@@ -6,6 +6,7 @@ import type { Message, ToolAnnotation } from "../../types/chat";
 import type { TurnStatus, TurnSummary } from "../../types/turn";
 import { Icon } from "../Icons";
 import { usePrefersReducedMotion } from "../../hooks/usePrefersReducedMotion";
+import { renderMarkdown } from "../../lib/markdown";
 import { MessageBubble } from "./MessageBubble";
 
 // 恢复提示条极少出现（仅会话有 pending 标记时），懒加载以保住
@@ -77,6 +78,11 @@ function scrollElementToBottom(el: HTMLDivElement, behavior: ScrollBehavior) {
 
 /** 图片 data URL；队列预览只显示占位符，避免把几 MB base64 铺进气泡。 */
 const DATA_URL_PATTERN = /data:[^,]+;base64,[a-z0-9+/=]+/gi;
+
+/// 流式块重建 HTML 的最小间隔：每个增量都 parse+sanitize 会占满主线程，
+/// 100ms 既能跟上 token 节奏，又把渲染成本压到每秒 ≤10 次。首帧仍走
+/// 纯文本兜底，避免第一段内容出现前留白。
+const STREAMING_RENDER_MS = 100;
 
 /** 与 useChatCore 同款的帧调度：无 rAF 的环境（SSR/部分测试环境）退化为宏任务。 */
 function scheduleScrollFrame(idRef: { current: number | null }, flush: () => void) {
@@ -156,6 +162,12 @@ export function ChatPanel({
   const followOutputRef = useRef(followOutput);
   const scrollFrameRef = useRef<number | null>(null);
 
+  // 流式 Markdown：源文本每次增量都变，节流窗口内的最新值放 ref，
+  // 到期只 parse 一次；重置流式态时清掉在途定时器，避免回填旧内容。
+  const [streamingHtml, setStreamingHtml] = useState("");
+  const streamingSourceRef = useRef("");
+  const streamingRenderTimerRef = useRef<number | null>(null);
+
   // 新用户消息落地后回到最新窗口：用户此前点过"显示更早"时窗口被钉住，
   // 刚发送的气泡会落进 hiddenAfter 而看不见；同时恢复跟随，让下面的
   // 内容长度 effect 把视口带回底部（用户上翻后自己发消息也应看到结果）。
@@ -184,6 +196,30 @@ export function ChatPanel({
   }, [messages.length, lastContentLen, streamingContent.length, toolAnnotations.length, reasoning.length, followOutput, reducedMotion, streaming]);
 
   useEffect(() => () => cancelScrollFrame(scrollFrameRef), []);
+
+  useEffect(() => {
+    streamingSourceRef.current = streamingContent;
+    if (!streamingContent) {
+      if (streamingRenderTimerRef.current !== null) {
+        window.clearTimeout(streamingRenderTimerRef.current);
+        streamingRenderTimerRef.current = null;
+      }
+      setStreamingHtml("");
+      return;
+    }
+    if (streamingRenderTimerRef.current !== null) return;
+    streamingRenderTimerRef.current = window.setTimeout(() => {
+      streamingRenderTimerRef.current = null;
+      const source = streamingSourceRef.current;
+      if (source) setStreamingHtml(renderMarkdown(source));
+    }, STREAMING_RENDER_MS);
+  }, [streamingContent]);
+
+  useEffect(() => () => {
+    if (streamingRenderTimerRef.current !== null) {
+      window.clearTimeout(streamingRenderTimerRef.current);
+    }
+  }, []);
 
   const handleScroll = () => {
     const el = chatRef.current;
@@ -465,9 +501,16 @@ export function ChatPanel({
             {streamingContent && (
               <div className="border-l-2 border-brand pl-4" aria-live="off">
                 <div className="mb-2 text-xs font-semibold text-content-3">{t("chat.agent")}</div>
-                <div className="md-content max-w-none whitespace-pre-wrap break-words text-content-2">
-                  {streamingContent}
-                </div>
+                {streamingHtml ? (
+                  <div
+                    className="md-content max-w-none text-content-2"
+                    dangerouslySetInnerHTML={{ __html: streamingHtml }}
+                  />
+                ) : (
+                  <div className="md-content max-w-none whitespace-pre-wrap break-words text-content-2">
+                    {streamingContent}
+                  </div>
+                )}
               </div>
             )}
           </div>

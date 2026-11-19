@@ -323,6 +323,18 @@ pub(super) fn render_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
         ));
     }
 
+    // 聊天区上翻提示：Home/End 已能跳转，但视口离开底部时此前没有任何反馈，
+    // 流式输出期间容易被误认为卡住。回到尾部（End 或滚到底）后自然消失。
+    if app.chat_scroll > 0 {
+        left.push(pipe.clone());
+        left.push(Span::styled(
+            "↑ 已上翻 · End 回底",
+            Style::default()
+                .fg(theme::warn_fg())
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+
     // ── 快捷键栏 (VS Code 风格) ──
     let shortcuts = [
         ("Tab", "Mode"),

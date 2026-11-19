@@ -103,6 +103,7 @@
       "imageCountLimit": "You can attach up to {{max}} images per message.",
       "closeAttachmentNotice": "Close attachment notification",
       "removeAttachment": "Remove attachment",
+      "attachmentsStatus": "{{count}} image(s) attached",
       "addImage": "Add image",
       "aria": "Message input"
     },

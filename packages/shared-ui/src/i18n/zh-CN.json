@@ -103,6 +103,7 @@
       "imageCountLimit": "单条消息最多附加 {{max}} 张图片。",
       "closeAttachmentNotice": "关闭附件提示",
       "removeAttachment": "移除附件",
+      "attachmentsStatus": "已附加 {{count}} 张图片",
       "addImage": "添加图片",
       "aria": "输入消息"
     },
