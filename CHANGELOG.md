@@ -2,6 +2,85 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.10.0] - 2026-11-19
+
+### Chat interaction, agent extensibility, and quality hardening
+
+- **Regenerate last turn in place** (three surfaces, one semantic): the
+  server rewinds to the last persisted user row, deletes every later
+  assistant/tool row in a single SQLite transaction (`rewind_last_turn`
+  also upserts the `pending_turns` snapshot, reusing seq from U+1), and
+  reruns the same input without creating a new user row, bubble, or
+  session. `POST /api/chat/regenerate`, Tauri `chat_regenerate`, and
+  `ChatTransport.regenerate` share one `dispatchStream` path in
+  `useChatCore`; failed-turn retry now uses the same rollback instead of
+  appending a duplicate user message, and the entry point only hangs off
+  the last assistant bubble. Cross-end stale memory is rebuilt from the
+  database after the flush barrier.
+- **Multi-attachment input**: image picker, drag-drop, and clipboard
+  paste (4 MiB per image, 4 per message) merged into data URLs on send,
+  with 40px thumbnails, a `live region` announcing add/remove counts,
+  and queue previews that show `[图片]` instead of inlining the base64
+  payload. Drafts remain editable while the stream is disconnected.
+- **Streaming rendering**: streaming Markdown is now throttled (100ms)
+  and the final render is handed to `MessageBubble`, removing per-delta
+  parse/sanitize work and the source-flash reflow; auto-scroll follows
+  new output without animation and honors `prefers-reduced-motion`, and
+  new user messages re-anchor the viewport.
+- **Session discovery**: the WebUI session list filters by title,
+  restore point, and model with an explicit empty state; `Ctrl+Shift+F`
+  focuses search and `Esc` clears the query without collapsing the
+  panel (and without triggering the global sidebar toggle).
+- **TUI chat history**: mouse wheel / PgUp / PgDn scrollback clamped to
+  the previous frame's max offset, with streaming rows advancing the
+  offset so the reading position does not drift; the status bar shows
+  the jump-to-tail shortcut, and `Esc` now requires a double press
+  within 2s to exit so IME cancellation does not end the session.
+- **Custom agents**: declarative `.dtcloud-code/agents/*.md` definitions
+  (frontmatter + system prompt) unified into a core protocol — global
+  and project layers with workspace-trust gating (untrusted repos cannot
+  inject subagent prompts), per-agent model override and tool
+  allowlists, fail-closed plan mode (only fully read-only declarations
+  pass), and explicit rejection of `cross_process` custom agents.
+  `GET /api/agents` exposes the merged roster.
+- **Telemetry**: optional OpenTelemetry metrics export behind a
+  `[telemetry]` config section, disabled by default.
+- **Protocol single-sourcing**: `StreamEvent`, `TurnSummary`,
+  `TurnCommand`, and `TurnStatus` are generated from Rust with ts-rs
+  (committed under `types/generated/`, zero wire change), deleting the
+  hand-synced unions in WebUI and Desktop; a `check-protocol-schema`
+  gate fails on drift, `useChatCore` gained a `never` exhaustiveness
+  guard, and previously silent drops (`phase`, `failover`/`routed`) are
+  now parsed or warned.
+- **Performance batch**: TUI render passes reuse entry fingerprints and
+  materialize only the visible window; streaming text deltas coalesce
+  before repaint; the sidebar file tree caches flattened results; SSE
+  frame parsing scans incrementally instead of rescanning the buffer;
+  tool output capture appends in place with a single-pass index; chat
+  persistence appends rows instead of rewriting the session; Windows
+  sandbox uses a dedicated TEMP with remembered tagging and terminates
+  child process trees on timeout/cancel; memory injection and other
+  blocking IO moved to `spawn_blocking`.
+- **Dependencies**: rusqlite 0.41.1 (RUSTSEC-2026-0459 bundled SQLite
+  CVE-2026-119375); duplicate dependency convergence with `toml_edit`
+  0.22 unified in desktop; `desktop/src-tauri/Cargo.lock` re-synced.
+- **Persistence fix**: the process-global session batcher drain was
+  spawned on the first tokio runtime that enqueued a write, so it died
+  with that runtime and later writes were silently dropped (flaky
+  `serve_routes` persistence). The drain loop now runs on a dedicated
+  process-lifetime runtime, and route tests flush the barrier before
+  counting rows.
+- **CI & release**: one toolchain source and gate entry across
+  workflows, a weekly full check, a corrected `cargo-deny` chrono
+  advisory ignore, an LSP e2e guard that probes real rust-analyzer
+  availability, and self-update manifest URLs moved to
+  `releases/download` (raw/domain links are not anonymously readable);
+  `target-windows/` cross-compile output ignored.
+- **Bundle budgets** updated from measurements as the chat input area
+  and session list grew (chat chunk 48 KiB, entry 275 KiB, total
+  512 KiB), each with the dated rationale recorded in
+  `scripts/check-bundle-budget.mjs`.
+
 ## [0.9.0] - 2026-11-07
 
 ### Headless & ecosystem batch: structured output, plugin market, gateway probing
