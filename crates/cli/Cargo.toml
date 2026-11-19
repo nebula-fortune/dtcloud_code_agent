@@ -44,7 +44,6 @@ axum.workspace = true
 hyper = { workspace = true }
 hyper-util = { workspace = true }
 tower = { workspace = true }
-tower-http = { version = "0.6", features = ["cors"] }
 rust-embed = { workspace = true, features = ["mime-guess"] }
 mime_guess = "2"
 uuid.workspace = true
@@ -55,7 +54,6 @@ unicode-width = { workspace = true }
 glob.workspace = true
 chrono.workspace = true
 async-trait = { workspace = true }
-regex = { workspace = true }
 qrcode = { version = "0.14", default-features = false }
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 # CLI 自身自更新：release 元数据与资产统一从 AtomGit 获取。

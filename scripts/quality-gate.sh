@@ -73,5 +73,10 @@ if [[ "$MODE" == "release" ]]; then
         fi
     done
     cargo machete
-    codespell -S "*.lock,coverage,dist,target,node_modules" -L "ratatui,serde"
+    # 词表忽略：ratatui/serde 为专有名词；unparseable 为项目内既定拼写。其余
+    # 为测试字面量（子序列匹配 "abd"、base64 "fo"、截断 fixture "hel"/"thi"、
+    # 部分词 "alph"、Latin-1 字节 "caf\xe9"），不是文档错别字。playwright-report/
+    # 与 test-results/ 是 e2e 生成产物（本步骤在其后才跑，但本地重跑会残留）。
+    codespell -S "*.lock,coverage,dist,target,node_modules,playwright-report,test-results" \
+        -L "ratatui,serde,unparseable,abd,hel,fo,thi,alph,caf"
 fi
