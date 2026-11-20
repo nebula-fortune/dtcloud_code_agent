@@ -79,9 +79,11 @@ async function upload(tagName, path) {
   // 预签名 PUT 地址（带 OBS 回调头），PUT 成功后平台经回调自动把附件挂到
   // release——不再有 /releases/{id}/attach_files 直传端点（已 404）。
   const name = basename(path);
-  const info = JSON.parse(await request(
+  // request() 已内部 JSON.parse 并返回对象（v0.9.0 后重构引入）；此前此处
+  // 再包一层 JSON.parse 会把对象强转为 "[object Object]" 而崩溃。
+  const info = await request(
     `/releases/${encodeURIComponent(tagName)}/upload_url?file_name=${encodeURIComponent(name)}`,
-  ));
+  );
   if (!info.url) throw new Error(`upload_url response missing url for ${name}`);
   const body = readFileSync(path);
   const response = await fetch(info.url, { method: "PUT", headers: info.headers ?? {}, body });
