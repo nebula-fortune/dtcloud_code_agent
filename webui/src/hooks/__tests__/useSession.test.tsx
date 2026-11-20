@@ -86,16 +86,17 @@ describe("useSession", () => {
     vi.mocked(newSession).mockResolvedValue("fresh-session");
     const { result } = renderHook(() => useSession());
 
-    await flushProbe(); // probe fails with 404 → session dropped
-    expect(localStorage.getItem("dtcode_session_id")).toBeNull();
-
-    await flushProbe(); // effect re-runs and creates a fresh session
+    // 404 → drop → 新建 → 重探成功 是微任务级快速级联，中间的
+    // "localStorage 已清但尚未写入新 id" 是不可稳定观测的瞬态——固定
+    // sleep（coverage 满载下两种方向都能抢跑）与轮询它都会 flake。改用
+    // 终态断言：newSession 恰一次（证明发生了 drop 而非无限重试）+
+    // connected + 新 id 持久化，语义与原三段断言等价且确定。
+    await vi.waitFor(() =>
+      expect(result.current.connectionState).toBe("connected"),
+    );
     expect(newSession).toHaveBeenCalledTimes(1);
     expect(result.current.sessionId).toBe("fresh-session");
     expect(localStorage.getItem("dtcode_session_id")).toBe("fresh-session");
-
-    await flushProbe(); // probe of the fresh session succeeds
-    expect(result.current.connectionState).toBe("connected");
   });
 
   it("keeps the persisted session on a network error and retries instead of creating a new one", async () => {
