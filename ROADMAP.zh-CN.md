@@ -387,10 +387,10 @@ check   := "fmt && clippy && test"
 
 ### 后续候选
 
-- **按工作区条件注册底座工具**：目前 8 个底座工具对所有会话无条件注册，每个请求都带着
-  它们的 schema；改成检测到对应底座才注册能省这部分 token，但要动两处装配点与工具数断言。
-- **WebUI 里内置技能的可见性**：技能列表不进 system prompt，WebUI 技能面板只扫磁盘目录，
-  内置技能在 WebUI 会话里只能靠模型自己发现（DTCloud 时代就如此，非 dt_frame 引入）。
+- ~~**按工作区条件注册底座工具**~~ ✅ 已完成：`all_builtins_scoped`（仅 CLI 装配点；Desktop 的
+  registry 跨项目切换不重建，保持全量）。
+- ~~**WebUI 里内置技能的可见性**~~ ✅ 已完成：`/api/skills` 列出内置技能（含描述与 builtin 标记），
+  WebUI 面板带“内置”徽标。
 - ~~**上游（dt_frame 仓库）待修**~~ ✅ 已在 dt_frame master 修复（`3557fd9`，未发版）：
   `sql/init*.sql` 的 9 张后加表已移入“种子数据”标记之前的 DDL 段，并由
   `crates/dtadmin/tests/init_sql.rs` 守护不变量（全部 DDL 在标记行之前、标记词全文件唯一）。

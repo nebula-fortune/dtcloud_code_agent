@@ -172,6 +172,44 @@ pub fn all_builtins_with_sandbox(
     ]
 }
 
+/// 底座工具是否应随本次装配注册。
+///
+/// 8 个底座工具在对应底座缺席时只能在 execute() 时报“未安装”，却让每个请求都
+/// 背着它们的 schema。这里按各自底座的检测裁剪，判定与 system prompt 上下文注入
+/// 同源（`dtcloud::detect_dtcloud` / `dtframe::current_workspace`），保证“注入了
+/// 上下文的会话一定有对应工具，反之亦然”。含同步文件 IO（向上找工作区根），
+/// 与本文件其余装配调用同层级，调用方如需严格异步可自行 spawn_blocking。
+fn base_tool_active(name: &str) -> bool {
+    match name {
+        "dtcloud_modules" | "dtcloud_scaffold" | "dtcloud_validate" | "dtcloud_server" => {
+            dtcloud_code_core::dtcloud::detect_dtcloud()
+        }
+        "dtframe_modules" | "dtframe_scaffold" | "dtframe_validate" | "dtframe_server" => {
+            dtcloud_code_core::dtframe::current_workspace().is_some()
+        }
+        _ => true,
+    }
+}
+
+/// 生产装配入口：[`all_builtins_with_sandbox`] 的按底座检测裁剪版。
+///
+/// 只应被“registry 与会话同生命周期”的调用方使用（CLI 的 run/chat/tui/serve/
+/// feishu/wecom/webui 都走 provider_setup，启动时装配一次）。**Desktop 不用它**：
+/// 那边 registry 在应用启动时构建一次、跨项目切换不重建，按启动目录裁剪会在
+/// 切到 dt_frame 工作区后丢掉整套工具——Desktop 保持全量注册。
+#[must_use]
+pub fn all_builtins_scoped(
+    remote: Option<Arc<RemoteTarget>>,
+    safe_env: bool,
+    os_sandbox: Option<Arc<dtcloud_code_core::os_sandbox::OsSandboxPolicy>>,
+    trash_rm: bool,
+) -> Vec<Arc<dyn Tool>> {
+    all_builtins_with_sandbox(remote, safe_env, os_sandbox, trash_rm)
+        .into_iter()
+        .filter(|tool| base_tool_active(tool.name()))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,6 +218,39 @@ mod tests {
     fn test_all_builtins_count() {
         let tools = all_builtins(None, true);
         assert_eq!(tools.len(), 32);
+    }
+
+    #[test]
+    fn scoped_builtins_follow_base_detection() {
+        // 断言与检测环境自适应（开发者机器上可能装了 DTCloud 克隆）：
+        // 每个底座要么 4 个工具全在、要么 4 个全无，且总数随之增减。
+        let scoped = all_builtins_scoped(None, true, None, false);
+        let names: Vec<&str> = scoped.iter().map(|t| t.name()).collect();
+        let dtcloud = dtcloud_code_core::dtcloud::detect_dtcloud();
+        let dtframe = dtcloud_code_core::dtframe::current_workspace().is_some();
+        // 基线 24 个与底座无关；检测到哪个底座才保留它那 4 个工具。
+        assert_eq!(
+            scoped.len(),
+            24 + 4 * usize::from(dtcloud) + 4 * usize::from(dtframe)
+        );
+        for base in ["modules", "scaffold", "validate", "server"] {
+            for (detected, prefix) in [(dtcloud, "dtcloud_"), (dtframe, "dtframe_")] {
+                let tool = format!("{prefix}{base}");
+                assert_eq!(
+                    names.contains(&tool.as_str()),
+                    detected,
+                    "{tool} 的注册与否必须跟随底座检测（detected={detected}）"
+                );
+            }
+        }
+        // 核心工具不受裁剪影响。
+        for core in ["Bash", "read_file", "edit_file", "use_skill", "subagent"] {
+            assert!(names.contains(&core), "{core} 不应被裁剪");
+        }
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), names.len(), "裁剪后仍须唯一");
     }
 
     #[test]

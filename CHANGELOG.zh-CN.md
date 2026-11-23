@@ -24,6 +24,12 @@ dt_frame 是 GoFrame 的 Rust 复刻加 `dtadmin` 管理后台，业务代码写
   有参考克隆时用 `--reference-if-able` 借对象）、`dtcode update dtframe`（托管参考源码，不在默认更新目标里）。
 - **Desktop**：`DtFramePanel`（工作区/工具链/参考源码状态、新建模块、模块列表与详情），
   5 个 Tauri 命令与工具共用 core 里的同一份生成器。
+- **底座工具按检测裁剪**：CLI 装配（provider_setup）只在对应底座被检测到时才注册
+  DTCloud/dt_frame 的 8 个工具（`dtcloud::detect_dtcloud` / `dtframe::current_workspace`，
+  与上下文注入同源），两个底座都缺席的会话不再每请求背着这 8 份 schema。Desktop 保持
+  全量注册（registry 启动时构建一次、跨项目切换不重建）。
+- **内置技能在 WebUI 可见**：`/api/skills` 现在列出编译期嵌入的技能（名称 + 描述 +
+  `builtin` 标记）；WebUI 技能面板带“内置”徽标展示，不再只扫磁盘技能目录。
 - **文档与修正**：中英文 README 的技能表与工具表；修正过期的工具计数（27/39 → 32/44）与
   `dtcloud_validate` 的只读标记；受管组件“未安装”提示按组件指向各自的 init 命令。
 
