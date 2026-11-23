@@ -540,8 +540,8 @@ fn test_load_builtin_registers_all_skills() {
     reg.load_builtin();
     let skills = reg.list();
     assert!(
-        skills.len() >= 4,
-        "expected at least 4 builtin skills, got {}",
+        skills.len() >= 7,
+        "expected at least 7 builtin skills, got {}",
         skills.len()
     );
     // Check specific skills exist
@@ -549,6 +549,10 @@ fn test_load_builtin_registers_all_skills() {
     assert!(
         names.iter().any(|n| n.contains("dtcloud-module")),
         "dtcloud-module not found in {names:?}"
+    );
+    assert!(
+        names.iter().any(|n| n.contains("dtframe-module")),
+        "dtframe-module not found in {names:?}"
     );
     assert!(
         names.iter().any(|n| n.contains("security-reviewer")),
@@ -608,6 +612,84 @@ fn test_builtin_skill_has_correct_metadata() {
             s.argument_hint.as_deref(),
             Some("[file-or-diff]"),
             "{name} 的 argument_hint 未被解析（检查 frontmatter 是否用连字符形式）"
+        );
+    }
+}
+
+/// dt_frame 三个技能的元数据与自洽性。
+///
+/// 守两件事：
+/// - 不带 `allowed-tools`。该白名单会在本轮对话里拦截未列出的工具，而技能正文要求调用
+///   `dtframe_*` 工具，带上就自相矛盾；
+/// - 正文里除 `$ARGUMENTS` 外没有别的模板占位符（`$0`、`${CLAUDE_*}`、反引号 shell 注入），
+///   否则用户给的入参或 shell 输出会被意外替换进去。
+#[test]
+fn test_dtframe_skills_metadata_and_body_invariants() {
+    let mut reg = SkillRegistry::new();
+    reg.load_builtin();
+    let expected = [
+        (
+            "dtframe-module",
+            "在 dt_frame 工作区的 dtadmin crate 内开发业务模块（五处改动流程、handler/路由/页面/SQL 三方言规范、测试写法与踩坑清单）",
+            "[模块名] [--label 中文名] [--fields 字段1:类型,字段2:类型]",
+        ),
+        (
+            "dtframe-server",
+            "管理 dt_frame 的 dtadmin 联调服务（start/stop/restart/status/logs），含独立构建目录与必须重启的时机",
+            "[start|stop|restart|status|logs] [--port 18091] [--reset-db]",
+        ),
+        (
+            "dtframe-setup",
+            "从零搭建 dt_frame 开发环境（工具链检查、取得工作区、可选本地真库、首次构建与回归）",
+            "[check|init|new|regression] [--name 项目名]",
+        ),
+    ];
+    let stray = regex::Regex::new(r"\$[0-9]|\$\{CLAUDE|!`").unwrap();
+    for (name, description, hint) in expected {
+        let s = reg.get(name).unwrap_or_else(|| panic!("{name} not found"));
+        assert_eq!(s.name, format!("builtin:{name}"));
+        assert_eq!(s.description, description, "{name} description");
+        assert_eq!(
+            s.argument_hint.as_deref(),
+            Some(hint),
+            "{name} argument-hint"
+        );
+        assert!(
+            s.user_invocable && !s.disable_model_invocation,
+            "{name} 应可由用户和模型调用"
+        );
+        assert!(
+            s.allowed_tools.is_empty(),
+            "{name} 不应带 allowed-tools 白名单"
+        );
+        assert_eq!(
+            s.template.matches("$ARGUMENTS").count(),
+            1,
+            "{name} 应恰有一个入参占位符"
+        );
+        let rest = s.template.replace("$ARGUMENTS", "");
+        assert!(
+            !stray.is_match(&rest),
+            "{name} 正文含意外占位符: {:?}",
+            stray.find(&rest).map(|m| m.as_str())
+        );
+    }
+
+    // 主技能必须把最容易踩的几条约定和工具入口写进去。
+    let module = reg.get("dtframe-module").unwrap().template.clone();
+    for required in [
+        "dtframe_scaffold(",
+        "dtframe_validate(",
+        "dtframe_server(",
+        "dtframe_modules(",
+        "种子数据",
+        "camel_cols",
+        "#[derive(Validate)]",
+        "target-ui",
+    ] {
+        assert!(
+            module.contains(required),
+            "dtframe-module missing {required:?}"
         );
     }
 }

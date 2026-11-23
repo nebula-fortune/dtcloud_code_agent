@@ -375,6 +375,12 @@ async fn run_local_turn(
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&ctx);
     }
+    // dt_frame context is keyed on the current workspace (business code lives
+    // inside a workspace checkout); no-op everywhere else.
+    if let Some(ctx) = dtcloud_code_core::dtframe::build_dtframe_context() {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&ctx);
+    }
     if plan_mode {
         // 评审 C2②：提示词上移 core::plan（回复式变体），与 serve plan
         // preset 共用同一文案。

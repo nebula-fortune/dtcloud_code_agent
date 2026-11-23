@@ -14,6 +14,11 @@ mod dtcloud_modules;
 mod dtcloud_scaffold;
 mod dtcloud_server;
 mod dtcloud_validate;
+mod dtframe_common;
+mod dtframe_modules;
+mod dtframe_scaffold;
+mod dtframe_server;
+mod dtframe_validate;
 mod edit_file;
 mod fs_atomic;
 mod glob_tool;
@@ -52,7 +57,8 @@ use std::sync::Arc;
 /// `code_review` / `use_skill` / `memory_*` / `todowrite` / `apply_patch` /
 /// `subagent`)
 /// intentionally stay local — they're either not FileSystem operations or
-/// too heavy for one-shot SSH (留档C). Tool count: 23 (`plan_exit` added 档B).
+/// too heavy for one-shot SSH (留档C). Tool count: 32（含 DTCloud、dt_frame 各 4 个
+/// 底座工具）；配额启用时在 provider setup 处另挂 `check_quota`.
 /// 兼容入口：无 OS 沙箱 / 不改写 rm（单测与既有调用点保持原行为）。
 /// 生产装配走 [`all_builtins_with_sandbox`]。
 #[must_use]
@@ -159,6 +165,10 @@ pub fn all_builtins_with_sandbox(
         Arc::new(dtcloud_scaffold::DtcloudScaffold::new()),
         Arc::new(dtcloud_validate::DtcloudValidate::new()),
         Arc::new(dtcloud_server::DtcloudServer::new()),
+        Arc::new(dtframe_modules::DtframeModules::new()),
+        Arc::new(dtframe_scaffold::DtframeScaffold::new()),
+        Arc::new(dtframe_validate::DtframeValidate::new()),
+        Arc::new(dtframe_server::DtframeServer::new()),
     ]
 }
 
@@ -169,7 +179,7 @@ mod tests {
     #[test]
     fn test_all_builtins_count() {
         let tools = all_builtins(None, true);
-        assert_eq!(tools.len(), 28);
+        assert_eq!(tools.len(), 32);
     }
 
     #[test]
@@ -196,6 +206,10 @@ mod tests {
         assert!(names.contains(&"open_file"));
         assert!(names.contains(&"ask_user"));
         assert!(names.contains(&"plan_exit"));
+        assert!(names.contains(&"dtframe_modules"));
+        assert!(names.contains(&"dtframe_scaffold"));
+        assert!(names.contains(&"dtframe_validate"));
+        assert!(names.contains(&"dtframe_server"));
     }
 
     #[test]

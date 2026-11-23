@@ -1,13 +1,16 @@
 use super::git;
 use super::git::{current_head, describe_tags, rev_count_head_to_upstream};
 use super::meta::{short_sha, write_meta};
-use super::{company_ai_rules_path, dtcloud_base_path, COMPANY_AI_RULES_REPO, DTCLOUD_REPO};
+use super::{
+    company_ai_rules_path, dtcloud_base_path, init_command, COMPANY_AI_RULES_REPO, DTCLOUD_REPO,
+};
+use crate::dtframe::{dtframe_base_path, DTFRAME_REPO};
 use std::path::Path;
 
 /// 单组件的更新报告，落盘到 `<component_root>/.dtcloud-meta.json`。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct UpdateReport {
-    /// 组件名：`"dtcloud"` 或 `"company-ai-rules"`。
+    /// 组件名：`"dtcloud"`、`"company-ai-rules"` 或 `"dtframe"`。
     pub component: String,
     /// 框架目录绝对路径。
     pub path: std::path::PathBuf,
@@ -113,8 +116,9 @@ fn update_at_impl(
 ) -> Result<UpdateReport, UpdateError> {
     if !path.exists() {
         return Err(UpdateError::Git(format!(
-            "{component} 未安装（{} 不存在）。请先运行 `dtcode init dtcloud`。",
-            path.display()
+            "{component} 未安装（{} 不存在）。请先运行 `{}`。",
+            path.display(),
+            init_command(component)
         )));
     }
     let mut report = UpdateReport {
@@ -254,6 +258,37 @@ pub fn check_company_ai_rules_at(
     check_at_impl(path, "company-ai-rules", source, strict)
 }
 
+/// 路径参数化的 dt_frame 参考源码更新（用于端到端测试）。
+pub fn update_dtframe_at(
+    path: &Path,
+    source: &str,
+    strict: bool,
+) -> Result<UpdateReport, UpdateError> {
+    update_at_impl(path, "dtframe", source, strict)
+}
+
+/// 拉取 dt_frame 参考源码的最新代码。
+///
+/// 已存在则 `git pull --ff-only`；不存在返回 `Err`（首次安装走
+/// `dtframe::clone_dtframe`）。`strict` 语义同 [`update_dtcloud`]。
+pub fn update_dtframe(strict: bool) -> Result<UpdateReport, UpdateError> {
+    update_dtframe_at(&dtframe_base_path(), DTFRAME_REPO, strict)
+}
+
+/// 检查 dt_frame 参考源码更新（**fetch-only**，语义同 [`check_dtcloud_update`]）。
+pub fn check_dtframe_update(strict: bool) -> Result<UpdateReport, UpdateError> {
+    check_dtframe_at(&dtframe_base_path(), DTFRAME_REPO, strict)
+}
+
+/// 路径参数化的 dt_frame 检查（用于端到端测试）。
+pub fn check_dtframe_at(
+    path: &Path,
+    source: &str,
+    strict: bool,
+) -> Result<UpdateReport, UpdateError> {
+    check_at_impl(path, "dtframe", source, strict)
+}
+
 /// 受管 check 核心逻辑（fetch-only）。
 ///
 /// `git fetch` 更新远端 tracking refs（不动 working tree，不动 meta），
@@ -269,8 +304,9 @@ fn check_at_impl(
 ) -> Result<UpdateReport, UpdateError> {
     if !repo.exists() {
         return Err(UpdateError::Git(format!(
-            "{component} 未安装（{} 不存在）。请先运行 `dtcode init dtcloud`。",
-            repo.display()
+            "{component} 未安装（{} 不存在）。请先运行 `{}`。",
+            repo.display(),
+            init_command(component)
         )));
     }
     let fetch = git::run_git()
