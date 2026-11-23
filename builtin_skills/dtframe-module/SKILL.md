@@ -33,8 +33,9 @@ argument-hint: "[模块名] [--label 中文名] [--fields 字段1:类型,字段2
 
 ## 1. 项目速览
 
-dt_frame 是 GoFrame v2 的 Rust 复刻：35 个 `dt*` 前缀的 crate，外加 RuoYi 风格的管理后台 `dtadmin`。
-crate 名一律 `dt` 前缀；原 gf 包路径在源码里以 `gf: xxx` 注释保留。
+dt_frame 是独立的全栈 Rust 企业级开发框架：35 个 `dt*` 前缀的 crate，外加管理后台
+`dtadmin`（设计思想受 GoFrame 与 RuoYi 启发，0.2.2 起品牌独立化，文案以该仓库 README 为准）。
+crate 名一律 `dt` 前缀；部分 crate 的 `Cargo.toml` 描述仍带 `gf: 原包路径` 标注，正逐步去除。
 
 | 要做的事 | crate | 要点 |
 |---|---|---|
@@ -231,7 +232,11 @@ PAGES['business/customer/index'] = makeCrud({
 因此：
 
 - **新表的 DDL 必须放在标记之前。** 放到后面只会在空库执行，存量库永远没有这张表。
-  （现有文件里标记之后也有几张后加的表，那是历史遗留，别照着放。）
+  （上游 0.2.1 曾把 9 张后加的表放到标记之后，存量库升级缺表——已在 dt_frame 修复，
+  并由 `crates/dtadmin/tests/init_sql.rs` 守护不变量；仍一律放标记之前。）
+- **标记词“种子数据”全文件只能出现一次。** 切分按首次出现定位：标记行之前的注释里
+  出现这四个字会把切分点拉到那里，真正的 DDL 段会被挤进“仅空库执行”段。
+  `dtframe_scaffold` 生成的片段注释已避开这个词；自己写注释时同样注意。
 - 种子必须幂等：SQLite `INSERT OR IGNORE`，MySQL `INSERT IGNORE`，PostgreSQL `ON CONFLICT DO NOTHING`。
   PostgreSQL 文件里有少数历史行写的是 `INSERT IGNORE`，不要照抄，PostgreSQL 不认这个语法。
 - 三套文件改同一处内容，列类型对照：
@@ -310,8 +315,8 @@ assert_eq!(r.json_value()["code"], 200);
 
 ## 10. 改框架本身（`dt*` crate）时
 
-- 新 crate 一律 `dt` 前缀；对应 gf 包的注释保留 `gf: xxx` 形式。
-- `Cargo.toml` 的 `description` 写成 `gf: <原包路径> — <用途>`，README 的模块对照表同步更新。
+- 新 crate 一律 `dt` 前缀；0.2.2 起品牌独立化，描述与文案以该仓库 README 的现行口径为准。
+- `Cargo.toml` 的 `description` 写清用途，README 的模块对照表同步更新。
 - 每个 crate 的公开 API 都有测试；保持零警告。
 - 版本号集中在根 `Cargo.toml`：`[workspace.package].version` 加上 `[workspace.dependencies]` 里每一行内部依赖的 `version`，升级时全部一起改（30 多处）。
 - 提交与推送按该仓库 `AGENTS.md` 的约定：全量 `cargo test --workspace` 连跑两遍都通过后再提交。

@@ -732,8 +732,9 @@ pub(crate) fn sql(p: &Plan, d: Dialect) -> String {
     }
     let file = d.file();
     let mut out = format!(
-        "-- ===== 建表段：贴到 {file} 里“种子数据”标记【之前】 =====\n\
-         -- 启动时按该标记把文件切成两段：标记之前的每次启动都执行，之后的只在空库执行。\n\
+        "-- ===== 建表段：贴到 {file} 的 DDL 段末尾（切分标记行之前）=====\n\
+         -- 切分按标记行首词首次出现定位（见 src/app.rs 的 split_ddl_seeds）：标记行之前每次启动执行，之后只在空库执行。\n\
+         -- 注意：本注释刻意不含切分标记词本身——标记行之前的文本里出现它会把切分点拉到此处。\n\
          CREATE TABLE IF NOT EXISTS {} (\n{}\n);\n\n\
          -- ===== 种子段：贴到 {file} 的种子区末尾 =====\n",
         p.module,

@@ -391,5 +391,7 @@ check   := "fmt && clippy && test"
   它们的 schema；改成检测到对应底座才注册能省这部分 token，但要动两处装配点与工具数断言。
 - **WebUI 里内置技能的可见性**：技能列表不进 system prompt，WebUI 技能面板只扫磁盘目录，
   内置技能在 WebUI 会话里只能靠模型自己发现（DTCloud 时代就如此，非 dt_frame 引入）。
-- **上游（dt_frame 仓库）待修**：`sql/init*.sql` 的“种子数据”标记之后还有 9 张后加的表——
-  它们只会在空库时建表，存量库升级时会缺表。属 dt_frame 仓库的问题，不在本仓修。
+- ~~**上游（dt_frame 仓库）待修**~~ ✅ 已在 dt_frame master 修复（`3557fd9`，未发版）：
+  `sql/init*.sql` 的 9 张后加表已移入“种子数据”标记之前的 DDL 段，并由
+  `crates/dtadmin/tests/init_sql.rs` 守护不变量（全部 DDL 在标记行之前、标记词全文件唯一）。
+  本仓脚手架片段注释已同步避开标记词。

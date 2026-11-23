@@ -33,6 +33,10 @@ global managed clone everything here keys on the **current workspace**.
 - **Docs/fixes**: README (both languages) skill and tool tables; stale tool counts corrected
   (27/39 → 32/44) and `dtcloud_validate`'s read-only marker fixed; "not installed" hints of
   managed components now point at each component's own init command.
+- **Follow-ups**: dt_frame upstream fixed the misplaced post-marker tables (its `3557fd9`),
+  and the scaffold snippet comments now avoid the marker word — dt_frame splits its init SQL
+  at the marker's first occurrence, so text before the marker containing it would shift the
+  split point (caught by dt_frame's new invariant test).
 
 ## [0.10.0] - 2026-11-19
 

@@ -580,6 +580,8 @@ DTCloud's global managed clone.
   unconditionally for every session today, costing their schema tokens on every request.
 - **Built-in skill visibility in the WebUI**: the skill list never enters the system prompt
   and the WebUI skills panel only scans on-disk dirs — a pre-existing gap, not dt_frame's.
-- **Upstream (dt_frame repo) fix needed**: 9 tables added after the "种子数据" (seed data)
-  marker in `sql/init*.sql` are only created on an empty database, so existing databases
-  miss them on upgrade. Belongs to the dt_frame repo, not this one.
+- ~~**Upstream (dt_frame repo) fix needed**~~ ✅ Fixed on dt_frame master (`3557fd9`, unreleased):
+  the 9 tables added after the "seed data" marker in `sql/init*.sql` moved into the DDL
+  section before the marker, guarded by `crates/dtadmin/tests/init_sql.rs` invariants
+  (all DDL before the marker, marker word unique per file). This repo's scaffold snippet
+  comments now avoid the marker word accordingly.

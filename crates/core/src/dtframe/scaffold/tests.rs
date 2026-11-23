@@ -243,7 +243,10 @@ fn sql_matches_each_dialect() {
             "sqlite missing {expected:?} in\n{sqlite}"
         );
     }
-    assert!(sqlite.contains("种子数据") && sqlite.contains("之前"));
+    // 片段贴在切分标记行之前，注释里不得含标记词本身——切分按首次出现定位，
+    // 出现会把切分点拉到片段注释处，真实的 DDL 段会被挤进“仅空库执行”段。
+    assert!(!sqlite.contains("种子数据"));
+    assert!(sqlite.contains("之前") && sqlite.contains("split_ddl_seeds"));
 
     let mysql = templates::sql(&plan, Dialect::MySql);
     for expected in [
