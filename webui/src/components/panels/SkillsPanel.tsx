@@ -47,7 +47,15 @@ export function SkillsPanel() {
         ) : (
           skills.map((s) => (
             <div key={s.name} className="mb-1 p-2 rounded bg-surface-2">
-              <div className="text-sm text-content font-mono">{s.name}</div>
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-content font-mono">{s.name}</span>
+                {s.builtin && (
+                  <span className="rounded bg-surface-3 px-1.5 py-0.5 text-[10px] text-muted">
+                    {t("sidebarPanel.builtin")}
+                  </span>
+                )}
+              </div>
+              {s.description && <div className="mt-0.5 text-xs text-muted">{s.description}</div>}
             </div>
           ))
         )}

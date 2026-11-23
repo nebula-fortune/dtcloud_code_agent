@@ -576,10 +576,10 @@ DTCloud's global managed clone.
 
 ### Follow-up candidates
 
-- **Register base tools conditionally per workspace**: the 8 base tools register
-  unconditionally for every session today, costing their schema tokens on every request.
-- **Built-in skill visibility in the WebUI**: the skill list never enters the system prompt
-  and the WebUI skills panel only scans on-disk dirs — a pre-existing gap, not dt_frame's.
+- ~~**Register base tools conditionally per workspace**~~ ✅ Done: `all_builtins_scoped`
+  (CLI assembly only; the Desktop registry survives project switches and stays full).
+- ~~**Built-in skill visibility in the WebUI**~~ ✅ Done: `/api/skills` lists embedded skills
+  (description + `builtin` marker); the WebUI panel shows them with a Built-in badge.
 - ~~**Upstream (dt_frame repo) fix needed**~~ ✅ Fixed on dt_frame master (`3557fd9`, unreleased):
   the 9 tables added after the "seed data" marker in `sql/init*.sql` moved into the DDL
   section before the marker, guarded by `crates/dtadmin/tests/init_sql.rs` invariants

@@ -6,6 +6,10 @@ export interface FileEntry {
 
 export interface SkillEntry {
   name: string;
+  /** 内置技能（编译期嵌入）带描述；磁盘技能为空。 */
+  description?: string;
+  /** true = 编译期嵌入的内置技能，用户目录同名技能可覆盖。 */
+  builtin?: boolean;
 }
 
 export interface PluginEntry {

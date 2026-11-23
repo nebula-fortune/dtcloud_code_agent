@@ -33,6 +33,16 @@ global managed clone everything here keys on the **current workspace**.
 - **Docs/fixes**: README (both languages) skill and tool tables; stale tool counts corrected
   (27/39 → 32/44) and `dtcloud_validate`'s read-only marker fixed; "not installed" hints of
   managed components now point at each component's own init command.
+- **Scoped base tools**: the CLI assembly (`provider_setup`) now registers the 8
+  DTCloud/dt_frame tools only when their base is detected (`dtcloud::detect_dtcloud` /
+  `dtframe::current_workspace` — same source as the prompt injection), so sessions
+  outside both bases no longer carry their schemas on every request. The Desktop app
+  keeps full registration (its registry is built once at startup and survives project
+  switches).
+- **Built-in skills visible in the WebUI**: `/api/skills` now lists the compile-time
+  embedded skills (name + description + `builtin` marker); the WebUI skills panel shows
+  them with a Built-in badge instead of only scanning on-disk skill dirs.
+
 - **Follow-ups**: dt_frame upstream fixed the misplaced post-marker tables (its `3557fd9`),
   and the scaffold snippet comments now avoid the marker word — dt_frame splits its init SQL
   at the marker's first occurrence, so text before the marker containing it would shift the

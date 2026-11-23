@@ -200,6 +200,33 @@ mod tests {
         assert!(json["version"].is_string());
     }
 
+    /// `/api/skills` 必须列出编译期嵌入的内置技能（带 builtin 标记与描述）。
+    /// 此前只扫磁盘技能目录，内置技能在 WebUI 会话里完全不可见。
+    #[tokio::test]
+    async fn skills_lists_builtin_skills_with_marker() {
+        let app = build_app(make_state());
+        let resp = app
+            .oneshot(authed("GET", "/api/skills", Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let json = body_json(resp.into_body()).await;
+        let skills = json["skills"]
+            .as_array()
+            .unwrap_or_else(|| panic!("skills 应为数组: {json}"));
+        let find = |name: &str| {
+            skills
+                .iter()
+                .find(|s| s["name"] == name)
+                .unwrap_or_else(|| panic!("内置技能 {name} 未出现在 /api/skills: {skills:?}"))
+        };
+        for name in ["dtcloud-module", "dtframe-module", "security-reviewer"] {
+            let entry = find(name);
+            assert_eq!(entry["builtin"], true, "{name} 应带 builtin 标记");
+            assert!(entry["description"].is_string(), "{name} 应带描述: {entry}");
+        }
+    }
+
     /// Round-16 fix #1 regression: an unauthenticated GET on `/api/health`
     /// must be rejected with 401. Previous design returned 200 here,
     /// meaning once the bootstrap was exchanged an attacker could poll

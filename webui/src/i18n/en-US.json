@@ -91,6 +91,7 @@
     "addFile": "Add {{path}} to chat",
     "skillsLoaded": "Loaded skills",
     "noSkills": "No skills are available",
+    "builtin": "Built-in",
     "mcpTitle": "MCP Plugins",
     "mcpHelp": "Shows MCP services enabled in the current configuration.",
     "noPlugins": "No plugins are configured",
