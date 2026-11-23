@@ -278,6 +278,22 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         eprintln!("⚠ 检测到 DTCloud 项目需求，但框架未安装。");
         eprintln!("  请先运行: dtcode init dtcloud");
     }
+    // Inject dt_frame workspace context (conventions, tool entry points).
+    // Keyed on the current workspace rather than a global install: dt_frame
+    // business code lives inside a workspace checkout, so this is a no-op
+    // everywhere else.
+    if let Some(ctx) =
+        tokio::task::spawn_blocking(dtcloud_code_core::dtframe::build_dtframe_context)
+            .await
+            .ok()
+            .flatten()
+    {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&ctx);
+    } else if dtcloud_code_core::dtframe::is_dtframe_intent(prompt) {
+        eprintln!("⚠ 检测到 dt_frame 相关需求，但当前目录不是 dt_frame 工作区。");
+        eprintln!("  请在 dt_frame 检出目录内运行，或用 `dtcode new dtframe <name>` 新建。");
+    }
     let agent_config = dtcloud_code_core::agent::AgentConfig {
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
@@ -784,22 +800,113 @@ async fn finish_coordinator_headless(
 
 // ---------------------------------------------------------------------------
 
-/// Create a new DTCloud project.
+/// Create a new project of the given type.
 ///
-/// 1. Clones the DTCloud framework to `~/.dtcloud-code/dtcloud/`
-/// 2. Clones the company-ai-rules to `~/.dtcloud-code/company-ai-rules/`
-/// 3. Sets up Python virtual environment and installs dependencies
-/// 4. Generates AGENTS.md with DTCloud conventions
-/// 5. Creates the project directory and module skeleton
+/// - `dtcloud` / `odoo`: clone the DTCloud framework to `~/.dtcloud-code/dtcloud/`,
+///   clone the company-ai-rules, set up the Python environment, generate AGENTS.md
+///   and create the project directory with a module skeleton.
+/// - `dtframe`: clone the dt_frame workspace into a new directory (see
+///   [`new_dtframe_project`]).
 pub async fn new_project(project_type: &str, name: Option<&str>) -> anyhow::Result<()> {
     match project_type.to_lowercase().as_str() {
         "dtcloud" | "odoo" => {
             new_dtcloud_project(name).await?;
         }
+        "dtframe" => {
+            new_dtframe_project(name).await?;
+        }
         other => {
-            anyhow::bail!("不支持的项目类型: {other}。目前仅支持 'dtcloud'。");
+            anyhow::bail!("不支持的项目类型: {other}。目前支持 'dtcloud' 与 'dtframe'。");
         }
     }
+    Ok(())
+}
+
+/// Create a new dt_frame project: a fresh checkout of the dt_frame workspace.
+///
+/// dtadmin has no extension mechanism, so a product built on dt_frame *is* a
+/// checkout of the workspace — business code lives in `crates/dtadmin`. There is
+/// nothing to install beyond the Rust toolchain; the upstream reference clone
+/// (when present) is borrowed with `--reference-if-able` to save the download.
+async fn new_dtframe_project(name: Option<&str>) -> anyhow::Result<()> {
+    use dtcloud_code_core::dtframe;
+
+    let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) else {
+        anyhow::bail!("用法: dtcode new dtframe <项目目录名>");
+    };
+    if name.contains('/') || name.contains('\\') || name.contains("..") || name.starts_with('-') {
+        anyhow::bail!("项目目录名 '{name}' 不合法：只填目录名，不含路径分隔符");
+    }
+    let cwd = std::env::current_dir().map_err(|e| anyhow::anyhow!("无法获取当前目录: {e}"))?;
+    let project_dir = cwd.join(name);
+    if project_dir.exists() {
+        anyhow::bail!(
+            "目录已存在: {}（新项目需要一个尚不存在的目录名）",
+            project_dir.display()
+        );
+    }
+
+    eprintln!("\x1b[1m╔══════════════════════════════════════╗\x1b[0m");
+    eprintln!("\x1b[1m║   dt_frame 项目初始化向导             ║\x1b[0m");
+    eprintln!("\x1b[1m╚══════════════════════════════════════╝\x1b[0m\n");
+
+    eprintln!("📦 [1/3] 克隆 dt_frame 工作区...");
+    eprintln!("   来源: {}", dtframe::DTFRAME_REPO);
+    eprintln!("   目标: {}", project_dir.display());
+    let reference = dtframe::detect_dtframe().then(dtframe::dtframe_base_path);
+    let clone_dir = project_dir.clone();
+    let cloned = tokio::task::spawn_blocking(move || {
+        let mut command = std::process::Command::new("git");
+        command.arg("clone");
+        if let Some(reference) = &reference {
+            command.arg("--reference-if-able").arg(reference);
+        }
+        command.arg(dtframe::DTFRAME_REPO).arg(&clone_dir);
+        command.status().map(|s| s.success())
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("git clone 任务失败: {e}"))?
+    .map_err(|e| anyhow::anyhow!("git clone 启动失败: {e}"))?;
+    if !cloned {
+        // 目录在调用前不存在，失败时清掉半截克隆，重试不会被“目录已存在”挡住。
+        let _ = std::fs::remove_dir_all(&project_dir);
+        anyhow::bail!(
+            "克隆 dt_frame 失败。请检查网络连接与仓库访问权限后重试：{}",
+            dtframe::DTFRAME_REPO
+        );
+    }
+
+    eprintln!("\n🔍 [2/3] 工具链...");
+    let toolchain = dtframe::toolchain_status();
+    match (&toolchain.cargo, &toolchain.rustc) {
+        (Some(cargo), Some(rustc)) => eprintln!("   ✅ {cargo} / {rustc}"),
+        _ => {
+            if let Some(hint) = toolchain.missing_hint() {
+                eprintln!("   ⚠ {hint}");
+            }
+        }
+    }
+
+    eprintln!("\n🏗️  [3/3] 是否创建第一个业务模块骨架？");
+    let module = init::prompt_line("   模块名（snake_case，如 purchase_order；回车跳过）: ");
+    if !module.is_empty() {
+        if let Some(workspace) = dtframe::detect_workspace(&project_dir) {
+            if let Err(e) = init::scaffold_first_module(&workspace, &module) {
+                eprintln!("   ⚠ 未创建模块骨架：{e}");
+            }
+        }
+    }
+
+    eprintln!("\n\x1b[1m✅ dt_frame 项目初始化完成！\x1b[0m\n");
+    eprintln!("   项目目录:  {}", project_dir.display());
+    eprintln!();
+    eprintln!("   下一步: cd {} && dtcode", project_dir.display());
+    eprintln!("   提示: origin 仍指向上游 dt_frame。开始业务开发前换成你自己的仓库地址：");
+    eprintln!(
+        "   git -C \"{}\" remote set-url origin <你的仓库地址>",
+        project_dir.display()
+    );
+
     Ok(())
 }
 

@@ -1,10 +1,11 @@
-//! `dtcode update` subcommand: managed DTCloud / company-ai-rules version lifecycle.
+//! `dtcode update` subcommand: managed DTCloud / company-ai-rules / dtframe version lifecycle.
 
 use std::path::Path;
 
 use dtcloud_code_core::dtcloud::{
-    check_company_ai_rules_update, check_dtcloud_update, pin_company_ai_rules, pin_dtcloud,
-    update_company_ai_rules, update_dtcloud, UpdateError, UpdateReport,
+    check_company_ai_rules_update, check_dtcloud_update, check_dtframe_update,
+    pin_company_ai_rules, pin_dtcloud, pin_dtframe, update_company_ai_rules, update_dtcloud,
+    update_dtframe, UpdateError, UpdateReport,
 };
 
 pub async fn run(
@@ -45,8 +46,16 @@ pub async fn run(
             ("company-ai-rules", false, None) => {
                 run_blocking(move || update_company_ai_rules(strict)).await
             }
+            // dtframe 的参考源码不随默认目标更新：没装 dt_frame 的机器不该看到报错。
+            ("dtframe", _, Some(sha)) => {
+                let sha = sha.to_string();
+                let root = project_root.map(Path::to_path_buf);
+                run_blocking(move || pin_dtframe(&sha, root.as_deref())).await
+            }
+            ("dtframe", true, None) => run_blocking(move || check_dtframe_update(strict)).await,
+            ("dtframe", false, None) => run_blocking(move || update_dtframe(strict)).await,
             (other, _, _) => {
-                eprintln!("⚠ 未知组件: {other}（仅支持 dtcloud / company-ai-rules）");
+                eprintln!("⚠ 未知组件: {other}（仅支持 dtcloud / company-ai-rules / dtframe）");
                 all_ok = false;
                 continue;
             }

@@ -353,18 +353,18 @@ enum Commands {
         issuer: String,
     },
     /// Analyze project and generate AGENTS.md with conventions.
-    /// Use `dtcloud` to initialize a DTCloud project.
+    /// Use `dtcloud` to initialize a DTCloud project, or `dtframe` for a dt_frame workspace.
     Init {
-        /// Optional mode: "dtcloud" for DTCloud project initialization.
+        /// Optional mode: "dtcloud" (DTCloud project) or "dtframe" (dt_frame workspace).
         mode: Option<String>,
         /// Overwrite existing AGENTS.md instead of skipping when it already exists.
         #[arg(long)]
         force: bool,
     },
-    /// Update managed DTCloud / company-ai-rules to latest (or check / pin).
+    /// Update managed DTCloud / company-ai-rules / dtframe to latest (or check / pin).
     Update {
-        /// Optional: only update a specific component ("dtcloud" or
-        /// "company-ai-rules"). Default updates both.
+        /// Optional: only update a specific component ("dtcloud",
+        /// "company-ai-rules" or "dtframe"). Default updates the first two.
         component: Option<String>,
         /// Report current vs latest; performs a refresh pull to compute the diff.
         #[arg(long)]
@@ -382,9 +382,9 @@ enum Commands {
         #[arg(long)]
         project_root: Option<std::path::PathBuf>,
     },
-    /// Create a new DTCloud project and set up the development environment.
+    /// Create a new DTCloud or dt_frame project and set up the development environment.
     New {
-        /// Project type: "dtcloud" or "odoo" (default: dtcloud).
+        /// Project type: "dtcloud", "odoo" or "dtframe" (default: dtcloud).
         #[arg(default_value = "dtcloud")]
         project_type: String,
         /// Project name / directory name.

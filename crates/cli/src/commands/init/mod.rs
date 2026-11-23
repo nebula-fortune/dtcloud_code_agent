@@ -31,7 +31,8 @@ const LEGACY: &str = ".dtcloud-code.md";
 /// Run the init subcommand.
 ///
 /// When `mode` is `Some("dtcloud")`, runs the DTCloud project initialization
-/// wizard (clone framework, set up Python env, generate AGENTS.md).
+/// wizard (clone framework, set up Python env, generate AGENTS.md); with
+/// `Some("dtframe")`, checks a dt_frame workspace and wires up dtcode for it.
 /// Otherwise, analyzes the current project and generates AGENTS.md.
 ///
 /// `force` overwrites an existing `AGENTS.md`; without it, a pre-existing
@@ -39,8 +40,9 @@ const LEGACY: &str = ".dtcloud-code.md";
 pub fn init(mode: Option<&str>, force: bool) -> anyhow::Result<()> {
     match mode {
         Some("dtcloud") | Some("odoo") => init_dtcloud(force),
+        Some("dtframe") => init_dtframe(force),
         Some(other) => {
-            anyhow::bail!("init 不支持的模式: {other}。支持: dtcloud");
+            anyhow::bail!("init 不支持的模式: {other}。支持: dtcloud, dtframe");
         }
         None => {
             // Original behavior: analyze project and generate AGENTS.md.
@@ -150,6 +152,159 @@ fn init_dtcloud(force: bool) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// Prepare dtcode for a dt_frame workspace: detect the workspace and toolchain,
+/// make sure `AGENTS.md` exists, optionally clone the upstream reference and
+/// scaffold a first business module.
+///
+/// Unlike DTCloud there is nothing to install — dt_frame is a Cargo workspace
+/// the user already has a checkout of — so this is a check-and-wire-up rather
+/// than a bootstrap.
+fn init_dtframe(force: bool) -> anyhow::Result<()> {
+    use dtcloud_code_core::dtframe;
+
+    let cwd = std::env::current_dir()?;
+    eprintln!("\x1b[1m╔══════════════════════════════════════╗\x1b[0m");
+    eprintln!("\x1b[1m║   dt_frame 项目初始化                 ║\x1b[0m");
+    eprintln!("\x1b[1m╚══════════════════════════════════════╝\x1b[0m\n");
+
+    eprintln!("🔍 [1/4] 检测工作区与工具链...");
+    let workspace = dtframe::detect_workspace(&cwd);
+    let checkout = workspace.as_ref().filter(|ws| ws.is_checkout());
+    match &workspace {
+        Some(ws) => {
+            eprintln!("   ✅ dt_frame 工作区: {}", ws.root.display());
+            if let Some(version) = &ws.version {
+                eprintln!("   版本: {version}");
+            }
+            if checkout.is_none() {
+                eprintln!("   ⚠ 当前项目只是依赖 dt_frame，没有 crates/dtadmin 源码检出，不能在这里新增业务模块。");
+            }
+        }
+        None => {
+            eprintln!(
+                "   ⚠ 当前目录不是 dt_frame 工作区（未检测到 crates/dtadmin 或 dtframe-* 依赖）。"
+            );
+            eprintln!("   已有检出请到它的根目录运行；新建项目: dtcode new dtframe <name>");
+        }
+    }
+    let toolchain = dtframe::toolchain_status();
+    match (&toolchain.cargo, &toolchain.rustc) {
+        (Some(cargo), Some(rustc)) => eprintln!("   ✅ 工具链: {cargo} / {rustc}"),
+        _ => {
+            if let Some(hint) = toolchain.missing_hint() {
+                eprintln!("   ⚠ {hint}");
+            }
+        }
+    }
+
+    // AGENTS.md 只对工作区检出有意义；dt_frame 自带的那份是手写的权威版本。
+    eprintln!("\n📝 [2/4] 项目约定文件...");
+    match checkout {
+        Some(ws) => ensure_dtframe_agents_md(&ws.root, force)?,
+        None => eprintln!("   跳过：不在 dt_frame 工作区检出内。"),
+    }
+
+    eprintln!("\n📦 [3/4] 上游参考源码...");
+    if dtframe::detect_dtframe() {
+        eprintln!("   ✅ 已克隆: {}", dtframe::dtframe_base_path().display());
+    } else if prompt_yes_no(
+        "   是否克隆 dt_frame 参考源码到 ~/.dtcloud-code/dtframe/？（供查阅，并给 dtcode new dtframe 加速）[y/N]: ",
+        false,
+    ) {
+        dtframe::clone_dtframe().map_err(|e| anyhow::anyhow!("{e}"))?;
+    } else {
+        eprintln!("   已跳过。以后重新运行 `dtcode init dtframe` 可补克隆。");
+    }
+
+    if let Some(ws) = checkout {
+        eprintln!("\n🏗️  [4/4] 是否创建第一个业务模块骨架？");
+        let name = prompt_line("   模块名（snake_case，如 purchase_order；回车跳过）: ");
+        if !name.is_empty() {
+            scaffold_first_module(ws, &name)?;
+        }
+    }
+
+    eprintln!("\n\x1b[1m✅ dt_frame 项目初始化完成！\x1b[0m\n");
+    eprintln!("   下一步: dtcode");
+    eprintln!("   提示: 业务模块开发加载内置技能 dtframe-module；联调服务用 dtframe_server 工具。");
+    Ok(())
+}
+
+/// 工作区根的 `AGENTS.md` 不存在才生成；`--force` 覆盖前先备份成 `AGENTS.md.bak`。
+fn ensure_dtframe_agents_md(root: &Path, force: bool) -> anyhow::Result<()> {
+    use dtcloud_code_core::dtframe::generate_dtframe_agents_md;
+
+    let path = root.join(TARGET);
+    if path.exists() && !force {
+        eprintln!("   {TARGET} 已存在，保留（dt_frame 自带的那份是权威版本；加 --force 才覆盖）。");
+        return Ok(());
+    }
+    if path.exists() {
+        let backup = root.join(format!("{TARGET}.bak"));
+        std::fs::copy(&path, &backup)
+            .map_err(|e| anyhow::anyhow!("备份 {} 失败: {e}", backup.display()))?;
+        eprintln!("   原有文件已备份到 {}", backup.display());
+    }
+    std::fs::write(&path, generate_dtframe_agents_md())
+        .map_err(|e| anyhow::anyhow!("写入 {TARGET} 失败: {e}"))?;
+    eprintln!("   ✅ 已生成: {}", path.display());
+    Ok(())
+}
+
+/// 生成一个没有业务字段的模块骨架；字段之后用 `dtframe_scaffold` 或手工补。
+///
+/// `dtcode new dtframe` 创建新检出后也走这里。
+pub(super) fn scaffold_first_module(
+    ws: &dtcloud_code_core::dtframe::DtFrameWorkspace,
+    name: &str,
+) -> anyhow::Result<()> {
+    use dtcloud_code_core::dtframe::{generate, ScaffoldSpec};
+
+    let spec = ScaffoldSpec {
+        name: name.to_string(),
+        ..ScaffoldSpec::default()
+    };
+    let output = generate(ws, &spec).map_err(|e| anyhow::anyhow!("{e}"))?;
+    eprintln!(
+        "   ✅ 已生成业务模块 {}: {}",
+        output.module, output.handler_path
+    );
+    eprintln!(
+        "   其余四处的待应用片段在 {}（先读其中的 STEPS.md）",
+        output.snippet_dir
+    );
+    Ok(())
+}
+
+/// 读一行输入；读不到（非交互环境）当作空串。
+pub(super) fn prompt_line(prompt: &str) -> String {
+    use std::io::{self, BufRead, Write};
+
+    eprint!("{prompt}");
+    let _ = io::stderr().flush();
+    let mut input = String::new();
+    if io::stdin().lock().read_line(&mut input).is_err() {
+        return String::new();
+    }
+    input.trim().to_string()
+}
+
+fn prompt_yes_no(prompt: &str, default_yes: bool) -> bool {
+    use std::io::{self, BufRead, Write};
+
+    eprint!("{prompt}");
+    let _ = io::stderr().flush();
+    let mut input = String::new();
+    if io::stdin().lock().read_line(&mut input).is_err() {
+        return default_yes;
+    }
+    let answer = input.trim().to_ascii_lowercase();
+    if answer.is_empty() {
+        return default_yes;
+    }
+    answer == "y" || answer == "yes"
 }
 
 /// Create a DTCloud module skeleton with all required directories and files.
