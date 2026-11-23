@@ -959,12 +959,30 @@ fn list_skill_names() -> Vec<serde_json::Value> {
                         if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                             skills.push(serde_json::json!({
                                 "name": name,
+                                "builtin": false,
                             }));
                         }
                     }
                 }
             }
         }
+    }
+    // 编译期嵌入的内置技能：此前只扫磁盘目录，内置技能在 WebUI 会话里不可见，
+    // 模型只能靠 use_skill 的报错列表发现它们。裸名 = builtin: 前缀之后的部分
+    // （/skill 与模型解析都接受裸名）。
+    let mut registry = dtcloud_code_core::skills::SkillRegistry::new();
+    registry.load_builtin();
+    for skill in registry.list() {
+        let name = skill
+            .name
+            .strip_prefix("builtin:")
+            .unwrap_or(&skill.name)
+            .to_string();
+        skills.push(serde_json::json!({
+            "name": name,
+            "description": skill.description,
+            "builtin": true,
+        }));
     }
     skills
 }

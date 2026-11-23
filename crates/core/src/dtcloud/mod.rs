@@ -32,7 +32,10 @@ pub use init::{clone_dtcloud, ensure_dtcloud_environment};
 pub use modules::{
     list_available_modules, parse_manifest_full, scan_module_models, ModelInfo, ModuleInfo,
 };
-pub use pin::{pin_company_ai_rules, pin_company_ai_rules_at, pin_dtcloud, pin_dtcloud_at};
+pub use pin::{
+    pin_company_ai_rules, pin_company_ai_rules_at, pin_dtcloud, pin_dtcloud_at, pin_dtframe,
+    pin_dtframe_at,
+};
 pub use plus::{
     build_dtcloud_plus_context, clone_dtcloud_plus, detect_dtcloud_plus, dtcloud_plus_path,
     is_dtcloud_plus_intent,
@@ -40,8 +43,9 @@ pub use plus::{
 pub use prompt::ask_dtcloud_project;
 pub use update::{
     check_company_ai_rules_at, check_company_ai_rules_update, check_dtcloud_at,
-    check_dtcloud_update, update_company_ai_rules, update_company_ai_rules_at, update_dtcloud,
-    update_dtcloud_at, UpdateError, UpdateReport, UpdateStatus,
+    check_dtcloud_update, check_dtframe_at, check_dtframe_update, update_company_ai_rules,
+    update_company_ai_rules_at, update_dtcloud, update_dtcloud_at, update_dtframe,
+    update_dtframe_at, UpdateError, UpdateReport, UpdateStatus,
 };
 
 // 供同族子模块以 `super::ask_confirm` 复用的内部交互 helper（不对外暴露）。
@@ -106,6 +110,16 @@ pub fn dtcloud_code_dir_required() -> PathBuf {
              Set the HOME environment variable to a writable directory and retry."
         )
     })
+}
+
+/// “未安装”提示里指向的 init 命令。
+///
+/// DTCloud 与企业规范都由 `dtcode init dtcloud` 带起；其余受管组件（dtframe）用自己的名字。
+pub(super) fn init_command(component: &str) -> String {
+    match component {
+        "dtcloud" | "company-ai-rules" => "dtcode init dtcloud".to_string(),
+        other => format!("dtcode init {other}"),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -509,6 +523,39 @@ mod tests {
         let report = check_dtcloud_at(&local, "test-remote", false).unwrap();
         assert_eq!(report.status, UpdateStatus::UpToDate);
         assert_eq!(report.remote_ahead, 0);
+    }
+
+    /// dt_frame 参考源码复用同一套受管组件逻辑：组件名与“未安装”提示指向 dtframe 自己。
+    #[test]
+    fn test_dtframe_managed_component_reports_its_own_init_command() {
+        let tmp = TempDir::new().unwrap();
+        let missing = tmp.path().join("dtframe");
+        for err in [
+            update_dtframe_at(&missing, "test-remote", true).unwrap_err(),
+            check_dtframe_at(&missing, "test-remote", true).unwrap_err(),
+            pin_dtframe_at(&missing, "test-remote", "HEAD").unwrap_err(),
+        ] {
+            let msg = err.to_string();
+            assert!(msg.contains("dtframe 未安装"), "{msg}");
+            assert!(msg.contains("dtcode init dtframe"), "{msg}");
+            assert!(!msg.contains("init dtcloud"), "{msg}");
+        }
+    }
+
+    #[test]
+    fn test_update_dtframe_at_pulls_and_reports_component_name() {
+        let tmp = TempDir::new().unwrap();
+        let remote = make_fake_remote(tmp.path(), "dtf");
+        let local = tmp.path().join("dtframe");
+        clone_at(&local, &remote);
+        add_commit(&remote, "v2");
+
+        let report = update_dtframe_at(&local, "test-remote", false).unwrap();
+        assert_eq!(report.component, "dtframe");
+        assert_eq!(report.status, UpdateStatus::Updated);
+        let check = check_dtframe_at(&local, "test-remote", false).unwrap();
+        assert_eq!(check.component, "dtframe");
+        assert_eq!(check.status, UpdateStatus::UpToDate);
     }
 
     #[test]

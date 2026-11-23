@@ -342,6 +342,51 @@ export const tauriDtcloudListModules = () =>
 export const tauriDtcloudParseManifest = (modulePath: string) =>
   invoke<Record<string, unknown>>("dtcloud_parse_manifest", { modulePath });
 
+// ── dt_frame ──
+// 字段与 Rust 侧 `commands::dtframe::DtframeEnvironment` / core 的
+// `dtframe::{BusinessModule, ScaffoldOutput}` 一一对应；缺失值显式为 null，不缺键。
+export interface DtframeEnvironment {
+  in_workspace: boolean;
+  is_checkout: boolean;
+  workspace: string | null;
+  version: string | null;
+  cargo: string | null;
+  rustc: string | null;
+  reference_installed: boolean;
+}
+
+export interface DtframeModule {
+  name: string;
+  path: string;
+  doc: string | null;
+  routes: string[];
+  perms: string[];
+  tables: string[];
+  generated: boolean;
+}
+
+export interface DtframeScaffoldOutput {
+  module: string;
+  handler_path: string;
+  snippet_dir: string;
+  snippets: { file: string; target: string; anchor: string }[];
+}
+
+export const tauriDtframeDetectWorkspace = () =>
+  invoke<DtframeEnvironment>("dtframe_detect_workspace");
+
+export const tauriDtframeListModules = () =>
+  invoke<DtframeModule[]>("dtframe_list_modules");
+
+export const tauriDtframeCreateModule = (moduleName: string, label?: string) =>
+  invoke<DtframeScaffoldOutput>("dtframe_create_module", { moduleName, label: label ?? null });
+
+export const tauriDtframeDeleteModule = (moduleName: string) =>
+  invoke<void>("dtframe_delete_module", { moduleName });
+
+export const tauriDtframeSetupReference = () =>
+  invoke<string>("dtframe_setup_reference");
+
 // ── Additional Event Listeners ──
 // 面板流式事件统一契约：后端 emit JSON 对象 {"event_type": "...", "data": "..."}。
 // Review/Figma：event_type 为 "chunk"（追加文本）/ "done" / "error"。

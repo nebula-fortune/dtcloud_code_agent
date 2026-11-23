@@ -20,6 +20,7 @@ export const SIDEBAR_NAV_ITEMS: DesktopNavItem[] = [
   { id: "rules", icon: "rules", labelKey: "sidebar.rules", placement: "primary", group: "ai" },
   { id: "memories", icon: "memories", labelKey: "sidebar.memories", placement: "primary", group: "ai" },
   { id: "dtcloud", icon: "dtcloud", labelKey: "sidebar.dtcloud", placement: "primary", group: "ai" },
+  { id: "dtframe", icon: "tools", labelKey: "sidebar.dtframe", placement: "primary", group: "ai" },
   { id: "mcp", icon: "mcp", labelKey: "sidebar.mcp", placement: "primary", group: "extensions" },
   { id: "spec", icon: "fileCode", labelKey: "sidebar.spec", placement: "primary", group: "extensions" },
   { id: "remote", icon: "terminal", labelKey: "sidebar.remote", placement: "primary", group: "extensions" },

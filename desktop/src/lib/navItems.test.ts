@@ -4,7 +4,7 @@ import type { SidebarPanel } from "../types";
 
 const ALL_SIDEBAR_PANELS: SidebarPanel[] = [
   "explorer", "search", "git", "skills", "rules", "memories",
-  "dtcloud", "mcp", "spec", "remote", "settings",
+  "dtcloud", "dtframe", "mcp", "spec", "remote", "settings",
 ];
 
 describe("desktop nav registry", () => {

@@ -30,7 +30,13 @@ pub(super) fn analyze_project(root: &Path) -> String {
             .to_string(),
     );
 
-    sections.push(format!("## Tech Stack\n\n- **Language**: {lang}"));
+    let mut tech_stack = format!("## Tech Stack\n\n- **Language**: {lang}");
+    // Framework-level detection so far only knows dt_frame; its conventions are
+    // platform-specific enough that the generic file points at the dedicated flow.
+    if let Some(note) = framework_note(root) {
+        tech_stack.push_str(&note);
+    }
+    sections.push(tech_stack);
 
     // Workspace structure: surface workspace members (so the agent knows the
     // crate/package layout) and entry points (so it knows where main lives).
@@ -98,6 +104,18 @@ pub(super) fn analyze_project(root: &Path) -> String {
 }
 
 // ---- pure detection functions -------------------------------------------
+
+/// “技术栈”一节里的框架说明；不是已知框架的工作区返回 `None`。
+pub(super) fn framework_note(root: &Path) -> Option<String> {
+    use dtcloud_code_core::dtframe;
+
+    let workspace = dtframe::detect_workspace(root)?;
+    let version = workspace.version.as_deref().unwrap_or("版本未知");
+    Some(format!(
+        "\n- **Framework**: dt_frame {version}（GoFrame 的 Rust 复刻 + dtadmin 管理后台）\
+         — 业务代码写在 `crates/dtadmin`；运行 `dtcode init dtframe` 获取针对性约定"
+    ))
+}
 
 pub(super) fn has(files: &[String], name: &str) -> bool {
     files.iter().any(|f| f == name)
@@ -730,6 +748,30 @@ mod tests {
         let tmp = unique_tmp_dir("ep-empty");
         assert!(detect_entry_points(&tmp, "Rust (Cargo workspace)").is_empty());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn framework_note_names_dt_frame_only_for_its_workspaces() {
+        // 普通 Rust 项目：不认框架。
+        let plain = unique_tmp_dir("fw-plain");
+        std::fs::write(plain.join("Cargo.toml"), "[package]\nname = \"app\"\n").unwrap();
+        assert_eq!(framework_note(&plain), None);
+        let _ = std::fs::remove_dir_all(&plain);
+
+        // dt_frame 工作区检出：技术栈一节点名框架与版本，并指向专用 init 流程。
+        let frame = unique_tmp_dir("fw-dtframe");
+        std::fs::create_dir_all(frame.join("crates/dtadmin/src")).unwrap();
+        std::fs::write(
+            frame.join("Cargo.toml"),
+            "[workspace.package]\nversion = \"0.2.1\"\n[workspace.dependencies]\n\
+             dterror = { path = \"crates/dterror\", package = \"dtframe-error\", version = \"0.2.1\" }\n",
+        )
+        .unwrap();
+        std::fs::write(frame.join("crates/dtadmin/src/app.rs"), "").unwrap();
+        let out = analyze_project(&frame);
+        assert!(out.contains("- **Framework**: dt_frame 0.2.1"), "got {out}");
+        assert!(out.contains("`dtcode init dtframe`"), "got {out}");
+        let _ = std::fs::remove_dir_all(&frame);
     }
 
     #[test]

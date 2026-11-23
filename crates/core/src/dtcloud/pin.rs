@@ -2,9 +2,10 @@ use super::git;
 use super::git::{current_head, describe_tags};
 use super::meta::{short_sha, write_meta};
 use super::{
-    company_ai_rules_path, dtcloud_base_path, UpdateError, UpdateReport, UpdateStatus,
-    COMPANY_AI_RULES_REPO, DTCLOUD_REPO,
+    company_ai_rules_path, dtcloud_base_path, init_command, UpdateError, UpdateReport,
+    UpdateStatus, COMPANY_AI_RULES_REPO, DTCLOUD_REPO,
 };
+use crate::dtframe::{dtframe_base_path, DTFRAME_REPO};
 use std::path::{Path, PathBuf};
 
 /// Pin 核心逻辑：checkout → 写项目级 lock + meta 到 `lock_root`。
@@ -23,7 +24,8 @@ pub(super) fn pin_at_impl(
 ) -> Result<UpdateReport, UpdateError> {
     if !path.exists() {
         return Err(UpdateError::Git(format!(
-            "{component} 未安装。请先运行 `dtcode init dtcloud` 或 `dtcode update {component}`。"
+            "{component} 未安装。请先运行 `{}` 或 `dtcode update {component}`。",
+            init_command(component)
         )));
     }
     let before = short_sha(&current_head(path));
@@ -127,6 +129,28 @@ pub fn pin_company_ai_rules(
         &company_ai_rules_path(),
         "company-ai-rules",
         COMPANY_AI_RULES_REPO,
+        sha_or_tag,
+        &lock_root,
+    )
+}
+
+/// 路径参数化的 dt_frame 参考源码 pin（lock 写到 cwd，用于端到端测试）。
+pub fn pin_dtframe_at(
+    path: &Path,
+    source: &str,
+    sha_or_tag: &str,
+) -> Result<UpdateReport, UpdateError> {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    pin_at_impl(path, "dtframe", source, sha_or_tag, &cwd)
+}
+
+/// 将 dt_frame 参考源码钉到指定 commit-ish。`lock_dir` 语义同 `pin_dtcloud`。
+pub fn pin_dtframe(sha_or_tag: &str, lock_dir: Option<&Path>) -> Result<UpdateReport, UpdateError> {
+    let lock_root = resolve_lock_root(lock_dir);
+    pin_at_impl(
+        &dtframe_base_path(),
+        "dtframe",
+        DTFRAME_REPO,
         sha_or_tag,
         &lock_root,
     )

@@ -796,6 +796,10 @@ impl Agent {
                  Do NOT start any long-running process that does not exit on its own.]",
                 first_module = unique_modules.first().map(|m| m.as_str()).unwrap_or(""),
             )
+        } else if let Some(hint) = crate::dtframe::verify_hint(&self.files_edited_this_turn) {
+            // dt_frame 的陷阱不在编译期（static/* 编译期嵌入、SQL 种子只在空库写入），
+            // 通用的“跑一下构建”提示会让模型以为改了没生效。
+            hint
         } else {
             format!(
                 "[SYSTEM: You edited {files}. Before finishing, verify your changes work. \

@@ -558,3 +558,30 @@ Plandex 是七家里**唯一在 plan 层自建版本系统**的，设计最重�
 - **Plandex**：三态 rewind 是否简化、proposal-only 是否成为默认执行模式
 
 > 此约定长期有效，直到本仓功能全面对标或对标产品停更。
+
+## dt_frame base support (✅ 2026-11-23, branch `feat/dtframe-support`)
+
+The second first-class base after DTCloud. dt_frame is a Rust re-implementation of
+GoFrame plus the `dtadmin` admin console; business code lives inside a workspace
+checkout (`crates/dtadmin`), so detection keys on the **current workspace** instead of
+DTCloud's global managed clone.
+
+| Layer | Contents |
+|---|---|
+| Runtime | `crates/core/src/dtframe/`: workspace detection, prompt context, post-edit verify hints, module/crate index, scaffolding generator |
+| Skills | `dtframe-module`, `dtframe-server`, `dtframe-setup` |
+| Tools | `dtframe_modules`, `dtframe_scaffold`, `dtframe_validate`, `dtframe_server` |
+| CLI | `dtcode init dtframe`, `dtcode new dtframe <name>`, `dtcode update dtframe` |
+| Desktop | `DtFramePanel` and five Tauri commands |
+
+### Follow-up candidates
+
+- ~~**Register base tools conditionally per workspace**~~ ✅ Done: `all_builtins_scoped`
+  (CLI assembly only; the Desktop registry survives project switches and stays full).
+- ~~**Built-in skill visibility in the WebUI**~~ ✅ Done: `/api/skills` lists embedded skills
+  (description + `builtin` marker); the WebUI panel shows them with a Built-in badge.
+- ~~**Upstream (dt_frame repo) fix needed**~~ ✅ Fixed on dt_frame master (`3557fd9`, unreleased):
+  the 9 tables added after the "seed data" marker in `sql/init*.sql` moved into the DDL
+  section before the marker, guarded by `crates/dtadmin/tests/init_sql.rs` invariants
+  (all DDL before the marker, marker word unique per file). This repo's scaffold snippet
+  comments now avoid the marker word accordingly.

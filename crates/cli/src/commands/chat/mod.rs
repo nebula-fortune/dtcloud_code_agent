@@ -235,6 +235,16 @@ pub async fn chat(
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&ctx);
     }
+    // dt_frame 上下文按当前工作区判定（业务代码写在工作区检出的 crates/dtadmin 内）。
+    if let Some(ctx) =
+        tokio::task::spawn_blocking(dtcloud_code_core::dtframe::build_dtframe_context)
+            .await
+            .ok()
+            .flatten()
+    {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&ctx);
+    }
 
     let manager = build_session_manager(SessionManagerConfig {
         provider: provider.clone(),
@@ -339,6 +349,16 @@ pub async fn chat_tui(
     // module reuse index). Non-DTCloud projects: no-op.
     if let Some(ctx) =
         tokio::task::spawn_blocking(dtcloud_code_core::dtcloud::build_dtcloud_context)
+            .await
+            .ok()
+            .flatten()
+    {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&ctx);
+    }
+    // dt_frame 上下文按当前工作区判定（业务代码写在工作区检出的 crates/dtadmin 内）。
+    if let Some(ctx) =
+        tokio::task::spawn_blocking(dtcloud_code_core::dtframe::build_dtframe_context)
             .await
             .ok()
             .flatten()

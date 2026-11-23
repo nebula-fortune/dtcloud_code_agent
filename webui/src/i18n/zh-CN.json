@@ -91,6 +91,7 @@
     "addFile": "添加文件 {{path}} 到对话",
     "skillsLoaded": "已加载技能",
     "noSkills": "当前没有可用技能",
+    "builtin": "内置",
     "mcpTitle": "MCP 插件",
     "mcpHelp": "显示当前配置中已启用的 MCP 服务。",
     "noPlugins": "当前没有已配置插件",

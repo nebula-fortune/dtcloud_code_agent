@@ -29,6 +29,7 @@ pub mod coordinator;
 pub mod daemon_client;
 pub mod distill;
 pub mod dtcloud;
+pub mod dtframe;
 pub mod error;
 pub mod file_context;
 pub mod file_locks;

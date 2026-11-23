@@ -95,8 +95,26 @@ cargo test --workspace            # 全量测试
 
 1. 新建 `crates/tool-builtin/src/<name>.rs`
 2. 实现 `Tool` trait（`name`/`schema`/`execute`）
-3. 在 `tool-builtin/src/lib.rs` 的 `all_builtins()` 注册
-4. 写单元测试
+3. 在 `tool-builtin/src/lib.rs` 的 `all_builtins_with_sandbox()` 注册
+4. 写单元测试，并同步 `test_all_builtins_count` 的数量断言与 README 里的工具计数
+
+## 新增技能
+
+1. 在 `builtin_skills/<name>/` 放一份 `SKILL.md`。整目录在编译期嵌入，没有注册表要改
+2. frontmatter 只支持单行 `key: value`（解析器不是真正的 YAML）：
+   `name`、`description`、`user-invocable`、`argument-hint`
+3. 慎用 `allowed-tools`：它是本轮对话的硬白名单，会拦下正文要求调用的工具
+4. 正文是模板，不是纯文本：`$ARGUMENTS`、`$数字`、`${CLAUDE_*}` 会被替换；
+   感叹号紧跟反引号开始 shell 注入，到下一个反引号结束——行内代码里以 `!` 结尾的
+   宏名就会触发
+5. 在 `crates/core/src/skills/tests.rs` 补名称与元数据断言
+
+## 新增底座
+
+DTCloud 与 dt_frame 的运行时集成分别在 `crates/core/src/dtcloud/` 与 `crates/core/src/dtframe/`。
+两者的差别在“认谁”：DTCloud 是全局托管克隆，dt_frame 按当前工作区判定。受管组件的
+update / pin 逻辑在 `dtcloud/` 里，`dtframe` 只是对它的薄封装。新增底座时对照 `dtframe`
+的层次：检测、上下文、技能、工具、CLI 命令、Desktop 面板。
 
 ## 文档
 

@@ -169,7 +169,7 @@ pub async fn setup_provider_and_registry(
     let os_sandbox_policy =
         dtcloud_code_core::os_sandbox::OsSandboxPolicy::from_config(&config.sandbox)
             .map(std::sync::Arc::new);
-    for tool in dtcloud_code_tool_builtin::all_builtins_with_sandbox(
+    for tool in dtcloud_code_tool_builtin::all_builtins_scoped(
         remote,
         config.permissions.bash_safe_env,
         os_sandbox_policy,
