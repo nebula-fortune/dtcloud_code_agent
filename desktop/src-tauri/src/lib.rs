@@ -164,6 +164,12 @@ pub fn run() {
             commands::check_dtcloud_environment,
             commands::setup_dtcloud_database,
             commands::setup_dtcloud_framework,
+            // dt_frame 专属（侧栏面板）
+            commands::dtframe_detect_workspace,
+            commands::dtframe_list_modules,
+            commands::dtframe_create_module,
+            commands::dtframe_delete_module,
+            commands::dtframe_setup_reference,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

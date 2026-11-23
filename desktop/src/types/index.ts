@@ -30,6 +30,7 @@ export type SidebarPanel =
   | "rules"
   | "memories"
   | "dtcloud"
+  | "dtframe"
   | "mcp"
   | "spec"
   | "remote"

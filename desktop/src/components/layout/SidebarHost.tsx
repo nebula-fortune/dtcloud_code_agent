@@ -15,6 +15,7 @@ const McpPanel = lazy(() => import("../panels/McpPanel").then(m => ({ default: m
 const SpecPanel = lazy(() => import("../panels/SpecPanel").then(m => ({ default: m.SpecPanel })));
 const RemotePanel = lazy(() => import("../panels/RemotePanel").then(m => ({ default: m.RemotePanel })));
 const DTCloudPanel = lazy(() => import("../panels/DTCloudPanel").then(m => ({ default: m.DTCloudPanel })));
+const DtFramePanel = lazy(() => import("../panels/DtFramePanel").then(m => ({ default: m.DtFramePanel })));
 
 interface SidebarHostProps {
   panel: SidebarPanel;
@@ -43,6 +44,7 @@ export function SidebarHost({ panel, onFileOpen, onFileIntent, onProjectChange, 
             case "spec": return <SpecPanel />;
             case "remote": return <RemotePanel />;
             case "dtcloud": return <DTCloudPanel />;
+            case "dtframe": return <DtFramePanel />;
             // settings 由 App 层拦截走设置中心模态，不再进侧栏
             default: return null;
           }
