@@ -8,6 +8,11 @@ Rust，WebUI 和 Desktop 前端使用 React + TypeScript，桌面壳使用 Tauri
 开发 DTCloud 业务模块时加载 `builtin_skills/dtcloud-module/SKILL.md`；不要把该
 skill 的 Python、ORM、XML 约定应用到本仓 Rust/React 代码。
 
+开发 dt_frame / dtadmin 业务模块时加载 `builtin_skills/dtframe-module/SKILL.md`。dt_frame 的
+运行时集成在 `crates/core/src/dtframe/`，与 `dtcloud/` 平行。两者的差别在“认谁”：DTCloud 是
+全局托管克隆，装了就对所有会话生效；dt_frame 按当前工作区判定。改其中一方时不要把判定方式
+带给另一方。
+
 ## 技术栈与目录
 
 - `crates/`：Rust workspace，包含 core、CLI、provider、权限、工具和持久化层

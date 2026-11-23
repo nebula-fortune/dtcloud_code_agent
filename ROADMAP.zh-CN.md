@@ -368,5 +368,28 @@ check   := "fmt && clippy && test"
 
 - 桌面应用：React + TypeScript，约 1108+ 测试通过
 - Rust 后端：0 个 clippy 警告，0 个 tsc 错误
-- 内置技能：4 个预装（DTCloud 模块开发、代码审查、安全审查、最佳实践）
+- 内置技能：8 个预装（DTCloud 与 dt_frame 各三个，加代码审查、安全审查）
 - 多 Provider：支持 DeepSeek/GLM/Qwen/Claude/Ollama 等
+
+## dt_frame 底座支持（✅ 2026-11-23，分支 `feat/dtframe-support`）
+
+继 DTCloud 之后的第二个一等支持的底座。dt_frame 是 GoFrame 的 Rust 复刻加 `dtadmin`
+管理后台，业务代码直接写在工作区检出的 `crates/dtadmin` 内，因此与 DTCloud 的“全局托管克隆”
+不同，按**当前工作区**检测。
+
+| 层 | 内容 |
+|----|------|
+| 运行时 | `crates/core/src/dtframe/`：工作区检测、上下文注入、编辑后校验提示、模块与 crate 索引、脚手架生成器 |
+| 技能 | `dtframe-module`、`dtframe-server`、`dtframe-setup` |
+| 工具 | `dtframe_modules`、`dtframe_scaffold`、`dtframe_validate`、`dtframe_server` |
+| CLI | `dtcode init dtframe`、`dtcode new dtframe <name>`、`dtcode update dtframe` |
+| Desktop | `DtFramePanel` 与 5 个 Tauri 命令 |
+
+### 后续候选
+
+- **按工作区条件注册底座工具**：目前 8 个底座工具对所有会话无条件注册，每个请求都带着
+  它们的 schema；改成检测到对应底座才注册能省这部分 token，但要动两处装配点与工具数断言。
+- **WebUI 里内置技能的可见性**：技能列表不进 system prompt，WebUI 技能面板只扫磁盘目录，
+  内置技能在 WebUI 会话里只能靠模型自己发现（DTCloud 时代就如此，非 dt_frame 引入）。
+- **上游（dt_frame 仓库）待修**：`sql/init*.sql` 的“种子数据”标记之后还有 9 张后加的表——
+  它们只会在空库时建表，存量库升级时会缺表。属 dt_frame 仓库的问题，不在本仓修。

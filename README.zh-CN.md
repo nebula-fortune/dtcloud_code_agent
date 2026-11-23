@@ -19,12 +19,13 @@
 - **权限与沙箱。** 每次调用门控：拒绝 > 询问 > 允许 > 回退。文件写入限制、禁止读取、Bash 安全。
 - **桌面 GUI。** Tauri v2 + React + Tailwind CSS，VSCode 风格界面（TitleBar/ActivityBar/面板系统）。
 - **多 Provider 管理。** 同时管理多个模型提供商（DeepSeek/GLM/Qwen/Claude/通义等），per-provider 模型选择与切换。
-- **内置技能。** 5 个预装技能（DTCloud 模块开发、开发服务器管理、环境搭建、代码审查、安全审查），Skills 引擎支持自定义扩展。
+- **内置技能。** 8 个预装技能（DTCloud 与 dt_frame 各三个：模块开发、开发服务器管理、环境搭建；另有代码审查、安全审查），Skills 引擎支持自定义扩展。
 - **空闲缓存预热(Anthropic)。** `[agent] cache_warming = true`(默认关)后,turn 结束的空闲期每 4 分钟以同前缀 `max_tokens=1` 请求触碰缓存——每次约 0.1× 读价(TTL 过期后重建则要 1.25× 写价);新 turn 开始或空闲约 32 分钟后自动停止;extended thinking 开启时跳过。
 - **Code Mode(实验)。** `[codemode].enabled = true` 后模型可写 JavaScript 在 QuickJS 沙箱里编排白名单只读工具(`tools.read_file(args)` 等):批量读、代码内过滤聚合,N 次往返收敛为 1 次;无 fs/网络/timer,嵌套调用逐个过权限闸,内存/超时/输出三重上限。
 - **MCP 集成。** 自动加载 `.dtcloud-code/mcp.json` / `opencode.json` / `mcp.json` 插件（同名服务器项目级覆盖全局），MCP 工具注册到 Agent。
 - **SSH 管理。** 密码/密钥双认证，多连接保存/切换/删除，支持 SSH 远程执行。
 - **DTCloud 面板。** 独立模块管理面板，支持创建/删除/详情查看，chat 命令驱动。
+- **dt_frame 底座支持。** 对 [dt_frame](https://gitee.com/xingyun666666/dt_frame)（GoFrame 的 Rust 复刻 + `dtadmin` 管理后台）的一等支持。dt_frame 的业务代码写在工作区检出的 `crates/dtadmin` 内，所以按**当前工作区**检测并注入约定（不像 DTCloud 那样全局生效）；配套 3 个内置技能（`dtframe-module` / `dtframe-server` / `dtframe-setup`）与 4 个工具（`dtframe_modules` / `dtframe_scaffold` / `dtframe_validate` / `dtframe_server`），命令 `dtcode init dtframe`、`dtcode new dtframe <name>`、`dtcode update dtframe` 与 DTCloud 的对等。
 - **多会话并发。** 每个运行时按 session id 经 `SessionManager` 路由（每会话一把锁）：serve 多标签独立服务（`X-Session-Id` 头 + `POST /api/session/new`）、feishu 按 `chat_id` 路由（多群并发）、REPL 的 `/bg` 跑独立会话。不同会话的 turn 真并行，同会话内串行。`Agent::run` 全程未改——纯锁粒度解耦。
 
 ## 快速开始
@@ -75,7 +76,9 @@ dtcode serve
 | `dtcode serve` | 本地 Web 前端（默认 http://127.0.0.1:8787；真实 agent 已接入） |
 | `dtcode init` | 分析项目并生成 `AGENTS.md` 约定文件 |
 | `dtcode init dtcloud` | 在当前目录初始化 DTCloud 项目（克隆框架、Python 环境、生成 AGENTS.md） |
+| `dtcode init dtframe` | 接入 dt_frame 工作区：检测工作区与 Rust 工具链，按需生成 AGENTS.md，可选克隆上游参考源码 |
 | `dtcode new dtcloud <name>` | 创建完整 DTCloud 项目（含模块骨架） |
+| `dtcode new dtframe <name>` | 把 dt_frame 工作区克隆到新项目目录 |
 | `dtcode plugin list` | 列出已安装插件（含 skills/cmds/mcp 标记） |
 | `dtcode plugin remove <name>` | 移除已安装的插件 |
 | `dtcode login [--issuer atomgit]` | OAuth 授权码登录（浏览器 + 回调 server） |
@@ -136,12 +139,15 @@ CI 要点（对齐开源阵营 headless 惯例）：
 该工具**不会将 DTCloud 代码置入本仓库**——它会在您的机器上通过 `git pull` 更新
 `~/.dtcloud-code/dtcloud/`，并遵循框架自身的 LGPL-3 许可证。本仓库仍采用 MIT 许可证。
 
+dt_frame 的上游参考源码（`~/.dtcloud-code/dtframe/`，供查阅，并给 `dtcode new dtframe` 加速）按同样方式管理，
+但**不在**默认更新目标里，需要显式指定：`dtcode update dtframe`。
+
 ## 桌面应用
 
 Tauri v2 桌面 GUI，提供 VSCode 风格开发体验：
 
 - **TitleBar** — 自定义标题栏，显示当前 Provider/Model，支持切换
-- **ActivityBar** — 左侧活动栏分组面板：Files / Search / Git、Skills / Rules / Memories / DTCloud、MCP / Spec / Remote、Settings
+- **ActivityBar** — 左侧活动栏分组面板：Files / Search / Git、Skills / Rules / Memories / DTCloud / dt_frame、MCP / Spec / Remote、Settings
 - **ChatPanel** — AI 对话面板，支持 11 个斜杠命令（含 `/model`、`/create-module`、`/list-modules`）；内置离线 QA 库命中时本地直接回复
 - **CodeEditor** — Monaco Editor（语法高亮 + Diff 视图）
 - **TerminalPanel** — xterm.js 多终端
@@ -150,6 +156,7 @@ Tauri v2 桌面 GUI，提供 VSCode 风格开发体验：
 - **FileExplorer** — 文件树浏览 + 搜索
 - **SkillsPanel** — 技能管理（内置 + 自定义）
 - **DTCloudPanel** — DTCloud 模块管理（创建/删除/详情）
+- **DtFramePanel** — dt_frame 业务模块（工作区与工具链状态、新建模块、模块列表与详情）
 - **SettingsPanel** — 分 Tab（外观/模型/关于）；多 Provider 配置 + per-provider 模型选择 + 上下文窗口/思考程度档位；支持环境变量 API Key 识别
 
 ```bash
@@ -208,7 +215,7 @@ crates/
 ├── plugin/                 # MCP 客户端（stdio + streamable-http）
 ├── provider-openai/        # OpenAI 兼容流式实现（SSE）
 ├── secrets/               # api_key 统一获取（配置直写 → 环境变量 → OS Keyring）
-├── tool-builtin/          # 27 个内置工具
+├── tool-builtin/          # 32 个内置工具
 └── tool-codegraph/        # 12 个代码智能工具（tree-sitter）
 
 desktop/                    # Tauri v2 桌面应用
@@ -235,7 +242,7 @@ webui/                      # React + Vite Web 前端
 
 ### 内置工具
 
-跨两个 crate 共 39 个内置工具（`tool-builtin` 27 + `tool-codegraph` 12），另有 `check_quota` 在 provider 装配时按配额配置注册（运行时合计 40 个）：
+跨两个 crate 共 44 个内置工具（`tool-builtin` 32 + `tool-codegraph` 12），另有 `check_quota` 在 provider 装配时按配额配置注册（运行时合计 45 个）：
 
 **核心文件/Shell 工具**（`tool-builtin`）：
 
@@ -299,7 +306,7 @@ webui/                      # React + Vite Web 前端
 
 ### 内置技能
 
-5 个预装技能，随应用分发，用户目录同名技能可覆盖：
+8 个预装技能，随应用分发，用户目录同名技能可覆盖：
 
 | 技能 | 描述 |
 |------|------|
@@ -307,6 +314,9 @@ webui/                      # React + Vite Web 前端
 | `dtcloud-module` | 创建/开发 DTCloud 模块（骨架生成、模型/视图/权限/控制器/测试规范与完整速查表） |
 | `dtcloud-server` | 管理 DTCloud 开发服务器（start/stop/restart/status/logs） |
 | `dtcloud-setup` | 从零搭建 DTCloud 开发环境（自动安装 PostgreSQL） |
+| `dtframe-module` | 在 dt_frame 工作区的 dtadmin crate 内开发业务模块（五处改动流程、三方言 SQL、测试写法与踩坑清单） |
+| `dtframe-server` | 管理 dtadmin 联调服务（独立构建目录、必须重启的时机） |
+| `dtframe-setup` | 从零搭建 dt_frame 开发环境（工具链、工作区、可选真库、回归） |
 | `security-reviewer` | 安全审查 — 检查代码中的安全漏洞和风险 |
 
 自定义技能放在 `~/.dtcloud-code/skills/` 目录，格式为 `SKILL.md` + YAML frontmatter。
@@ -358,7 +368,7 @@ startup_timeout_seconds = 10  # 启动连接整体 deadline；超时的 server �
 
 ## DTCloud 模块开发工具链
 
-本智能体专门为 DTCloud 模块开发提供了 4 个专用工具（计入上述 39 个内置工具）：
+本智能体专门为 DTCloud 模块开发提供了 4 个专用工具（计入上述 44 个内置工具）：
 
 | 工具 | 功能 |
 |------|------|
@@ -373,6 +383,24 @@ search → scaffold → start → install → edit → update → test → logs 
 ```
 
 支持三端代码生成：后端 Controller + Vue3 Web 前端 + Flutter 移动端 API，URL 统一为 `/api/<模块>/<模型>/<操作>`。
+
+## dt_frame 业务模块工具链
+
+为 dt_frame 工作区同样提供了 4 个专用工具：
+
+| 工具 | 功能 |
+|------|------|
+| `dtframe_modules` | 查看工作区：业务模块（list/detail/search）与 crate 索引（crates） |
+| `dtframe_scaffold` | 生成业务模块骨架：写入 handler 新文件，另给出 lib.rs / app.rs / static/app.js / 三套 SQL 的待应用片段 |
+| `dtframe_validate` | 对工作区跑 cargo check / clippy / test / fmt（限时，不与联调服务抢构建目录） |
+| `dtframe_server` | 联调服务管理（独立 `target-ui` 构建目录；start/stop/restart/status/logs） |
+
+一个业务模块 = 1 个新文件 + 4 处对现有文件的插入。脚手架只写新文件，其余四处由 agent 按内置技能
+`dtframe-module` 里的步骤应用，再用 `dtframe_validate` 校验：
+
+```
+modules → scaffold → 应用片段 → validate → server → validate(test)
+```
 
 ## 开发
 

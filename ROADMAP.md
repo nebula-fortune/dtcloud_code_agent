@@ -558,3 +558,28 @@ Plandex 是七家里**唯一在 plan 层自建版本系统**的，设计最重�
 - **Plandex**：三态 rewind 是否简化、proposal-only 是否成为默认执行模式
 
 > 此约定长期有效，直到本仓功能全面对标或对标产品停更。
+
+## dt_frame base support (✅ 2026-11-23, branch `feat/dtframe-support`)
+
+The second first-class base after DTCloud. dt_frame is a Rust re-implementation of
+GoFrame plus the `dtadmin` admin console; business code lives inside a workspace
+checkout (`crates/dtadmin`), so detection keys on the **current workspace** instead of
+DTCloud's global managed clone.
+
+| Layer | Contents |
+|---|---|
+| Runtime | `crates/core/src/dtframe/`: workspace detection, prompt context, post-edit verify hints, module/crate index, scaffolding generator |
+| Skills | `dtframe-module`, `dtframe-server`, `dtframe-setup` |
+| Tools | `dtframe_modules`, `dtframe_scaffold`, `dtframe_validate`, `dtframe_server` |
+| CLI | `dtcode init dtframe`, `dtcode new dtframe <name>`, `dtcode update dtframe` |
+| Desktop | `DtFramePanel` and five Tauri commands |
+
+### Follow-up candidates
+
+- **Register base tools conditionally per workspace**: the 8 base tools register
+  unconditionally for every session today, costing their schema tokens on every request.
+- **Built-in skill visibility in the WebUI**: the skill list never enters the system prompt
+  and the WebUI skills panel only scans on-disk dirs — a pre-existing gap, not dt_frame's.
+- **Upstream (dt_frame repo) fix needed**: 9 tables added after the "种子数据" (seed data)
+  marker in `sql/init*.sql` are only created on an empty database, so existing databases
+  miss them on upgrade. Belongs to the dt_frame repo, not this one.

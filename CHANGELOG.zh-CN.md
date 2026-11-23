@@ -2,6 +2,31 @@
 
 本文件记录了本项目所有值得注意的变更。
 
+## [Unreleased]
+
+### dt_frame 底座支持——继 DTCloud 之后的第二个一等支持的底座
+
+dt_frame 是 GoFrame 的 Rust 复刻加 `dtadmin` 管理后台，业务代码写在工作区检出的
+`crates/dtadmin` 内；因此与 DTCloud 的“全局托管克隆”不同，这里的一切都按**当前工作区**判定。
+
+- **运行时**（`crates/core/src/dtframe/`）：工作区检测（根 manifest 的 `package = "dtframe-error"`
+  重映射、`crates/dtadmin/src/app.rs`、或 `Cargo.lock` 里的包名），注入 system prompt 的约定上下文，
+  编辑后校验提示（点名 `static/*` 编译期嵌入、`sql/init*.sql` 的种子只在空库写入这两个启动期陷阱），
+  业务模块与 crate 索引，业务模块脚手架生成器。
+- **技能**：`dtframe-module`（开发手册：1 个新文件 + 4 处插入）、`dtframe-server`（联调服务与重启时机）、
+  `dtframe-setup`（工具链、取得工作区、可选真库）。都不带 `allowed-tools`——该白名单会拦下正文要求调用的工具。
+- **工具**：`dtframe_modules`、`dtframe_scaffold`（只写 handler 新文件，另给四处现有文件生成待应用片段）、
+  `dtframe_validate`（cargo check/clippy/test/fmt，限时且不与联调服务共用 `target-ui` 构建目录）、
+  `dtframe_server`（联调服务，跨平台进程处理——现有 `dtcloud_server` 只支持 POSIX）。
+  与 DTCloud 的 4 个工具一样无条件注册，工具总数 28 → 32。
+- **CLI**：`dtcode init dtframe`（检测工作区与工具链、按需生成 AGENTS.md——`--force` 覆盖前先备份、
+  可选克隆上游参考源码、可选首个业务模块）、`dtcode new dtframe <name>`（把工作区克隆为新项目，
+  有参考克隆时用 `--reference-if-able` 借对象）、`dtcode update dtframe`（托管参考源码，不在默认更新目标里）。
+- **Desktop**：`DtFramePanel`（工作区/工具链/参考源码状态、新建模块、模块列表与详情），
+  5 个 Tauri 命令与工具共用 core 里的同一份生成器。
+- **文档与修正**：中英文 README 的技能表与工具表；修正过期的工具计数（27/39 → 32/44）与
+  `dtcloud_validate` 的只读标记；受管组件“未安装”提示按组件指向各自的 init 命令。
+
 ## [0.9.0] - 2026-11-07
 
 ### Headless 与生态批次：结构化输出、插件市场、网关探测

@@ -52,6 +52,7 @@ A DeepSeek-native AI coding agent for your terminal — rewritten in Rust.
 - **PostgreSQL lifecycle.** Auto-detect, auto-install (apt/yum/brew), create database user + database. Database status injected into system prompt.
 - **DTCloud-Plus frontend integration.** Optional Vue3 + Element Plus frontend framework support — `dtcloud_scaffold(generate_vue=true)` generates pages + API modules.
 - **Flutter mobile API.** Optional Dart API client generation — `dtcloud_scaffold(generate_mobile_api=true)` generates API class + entity model.
+- **dt_frame base support.** First-class support for [dt_frame](https://gitee.com/xingyun666666/dt_frame) (a Rust re-implementation of GoFrame plus the `dtadmin` admin console). Detected per workspace — not globally like DTCloud — because dt_frame business code lives inside a workspace checkout: conventions are injected into the system prompt, 3 built-in skills (`dtframe-module` / `dtframe-server` / `dtframe-setup`) carry the how-to, and 4 tools (`dtframe_modules` / `dtframe_scaffold` / `dtframe_validate` / `dtframe_server`) cover the module lifecycle. `dtcode init dtframe`, `dtcode new dtframe <name>` and `dtcode update dtframe` mirror the DTCloud commands.
 
 ## Quick Start
 
@@ -103,7 +104,9 @@ dtcode serve
 | `dtcode webui` | Local web frontend with one-time token auth + browser auto-open (default: 127.0.0.1:18787) |
 | `dtcode init` | Analyze project and generate `AGENTS.md` conventions file |
 | `dtcode init dtcloud` | Initialize DTCloud project in current directory (clone framework, Python env, generate AGENTS.md) |
+| `dtcode init dtframe` | Wire up a dt_frame workspace: detect it and the Rust toolchain, generate `AGENTS.md` if missing, optionally clone the upstream reference |
 | `dtcode new dtcloud <name>` | Create a complete DTCloud project with module skeleton |
+| `dtcode new dtframe <name>` | Clone the dt_frame workspace into a new project directory |
 | `dtcode plugin install <git-url>` / `list` / `remove <name>` | Manage MCP plugins |
 | `dtcode login [--issuer atomgit]` / `logout` | OAuth Authorization Code login/logout |
 
@@ -170,6 +173,10 @@ Default: always pull the latest. Add `--check` to report current vs latest
 The tool **does not vendor** DTCloud — it `git pull`s into
 `~/.dtcloud-code/dtcloud/` on your machine under the framework's own
 LGPL-3 license. This repo stays MIT.
+
+The dt_frame upstream reference (`~/.dtcloud-code/dtframe/`, used for lookup
+and to speed up `dtcode new dtframe`) is managed the same way, but is **not**
+part of the default update target — pass it explicitly: `dtcode update dtframe`.
 
 ### Common flags (combinable, all global)
 
@@ -241,7 +248,7 @@ crates/
 ├── config/                 # TOML loading & resolution
 ├── provider-openai/        # OpenAI-compatible streaming impl (SSE)
 ├── provider-claude/        # Anthropic Messages API native impl (SSE)
-├── tool-builtin/           # 27 built-in tools (read/write/edit/shell + ask_user/plan_exit/use_skill/todowrite/code_review/memory/...)
+├── tool-builtin/           # 32 built-in tools (read/write/edit/shell + ask_user/plan_exit/use_skill/todowrite/code_review/memory/...)
 ├── tool-codegraph/         # 12 code-intelligence tools (list_symbols/read_symbol/find_references/trace_*/file_deps/blast_radius/web_*/repo_map/lsp_query)
 ├── permission/             # Policy, Gate, Sandbox, Approver, BashSafety, modes (4 presets), identity (5 native agents), identity_file (custom agents)
 ├── plugin/                 # MCP client (stdio + streamable-http), ToolAdapter
@@ -252,7 +259,7 @@ Dependency direction (acyclic): `cli → {core, plugin, config, permission} → 
 
 ### Built-in Tools
 
-39 built-in tools across two crates (27 in `tool-builtin` + 12 in `tool-codegraph`), plus `check_quota` registered at provider setup when quota is configured (40 at runtime):
+44 built-in tools across two crates (32 in `tool-builtin` + 12 in `tool-codegraph`), plus `check_quota` registered at provider setup when quota is configured (45 at runtime):
 
 **Core file/shell tools** (`tool-builtin`):
 
@@ -282,8 +289,12 @@ Dependency direction (acyclic): `cli → {core, plugin, config, permission} → 
 | `check_quota` | Read remaining token quota mid-conversation | ✅ |
 | `dtcloud_modules` | Query DTCloud ERP module list | ✅ |
 | `dtcloud_scaffold` | Generate DTCloud module skeleton (Python+XML+Vue3+Flutter) | ❌ |
-| `dtcloud_validate` | Validate DTCloud module structure + conventions | ✅ |
+| `dtcloud_validate` | Validate DTCloud module structure + conventions (runs `odoo-bin`) | ❌ |
 | `dtcloud_server` | Manage DTCloud dev server (start/stop/restart) | ❌ |
+| `dtframe_modules` | Inspect a dt_frame workspace: business modules and crates | ✅ |
+| `dtframe_scaffold` | Generate a dtadmin business module (handler + snippets for the 4 existing files) | ❌ |
+| `dtframe_validate` | Run cargo check / clippy / test / fmt on a dt_frame workspace | ❌ |
+| `dtframe_server` | Manage the dtadmin dev server (own build dir, start/stop/restart) | ❌ |
 
 **Code-graph + web tools** (`tool-codegraph`):
 

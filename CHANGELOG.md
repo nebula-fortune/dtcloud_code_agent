@@ -2,6 +2,38 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### dt_frame base support — the second first-class base after DTCloud
+
+dt_frame is a Rust re-implementation of GoFrame plus the `dtadmin` admin console; its
+business code lives inside a workspace checkout (`crates/dtadmin`), so unlike DTCloud's
+global managed clone everything here keys on the **current workspace**.
+
+- **Runtime** (`crates/core/src/dtframe/`): workspace detection (root manifest `package
+  = "dtframe-error"` remap, `crates/dtadmin/src/app.rs`, or `Cargo.lock` package names),
+  system-prompt context with the must-know conventions, post-edit verify hints that call
+  out the compile-time-embedded `static/*` and the seed-only-on-empty-db `sql/init*.sql`
+  traps, business-module/crate index, and a business-module scaffolding generator.
+- **Skills**: `dtframe-module` (the how-to: one new file + four insertions), `dtframe-server`
+  (dev server, when to restart), `dtframe-setup` (toolchain, workspace, optional local DBs).
+  None of them set `allowed-tools` — that whitelist would block the very tools they instruct.
+- **Tools**: `dtframe_modules`, `dtframe_scaffold` (writes only the new handler file plus a
+  snippet pack for the four existing files), `dtframe_validate` (cargo check/clippy/test/fmt
+  with a timeout, never sharing the dev server's `target-ui` build dir), `dtframe_server`
+  (dev server with cross-platform process handling — the DTCloud one is POSIX-only).
+  Registered unconditionally like the DTCloud four; tool count 28 → 32.
+- **CLI**: `dtcode init dtframe` (detect workspace + toolchain, generate `AGENTS.md` if
+  missing — backup before `--force` overwrite, optional upstream reference clone, optional
+  first module), `dtcode new dtframe <name>` (clone the workspace as the project, borrowing
+  objects from the reference with `--reference-if-able`), `dtcode update dtframe`
+  (managed reference; not part of the default update target).
+- **Desktop**: `DtFramePanel` (workspace/toolchain/reference status, create module, module
+  list + detail) backed by five new Tauri commands sharing the core generator.
+- **Docs/fixes**: README (both languages) skill and tool tables; stale tool counts corrected
+  (27/39 → 32/44) and `dtcloud_validate`'s read-only marker fixed; "not installed" hints of
+  managed components now point at each component's own init command.
+
 ## [0.10.0] - 2026-11-19
 
 ### Chat interaction, agent extensibility, and quality hardening
