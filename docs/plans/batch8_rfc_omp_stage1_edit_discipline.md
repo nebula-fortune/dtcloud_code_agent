@@ -118,3 +118,20 @@
 
 - omp-toolkit `crates/edit/src/engine.rs`（preview=stage 只读投影、plan 守卫、宿主 EditWriter）、`modes/patch.rs`（十级匹配梯+策略标签）、`modes/replace.rs`（assert_partial_match）、`src/project_state.rs`（checked_metadata 拒 symlink）、`src/git_patch.rs`（C-quoting + 测试内真实 `git apply --check`）、`prompts/patch.md`（critical：失败必重读、绝不重试同一 diff）。
 - 本仓吸收先例：`content_tag.rs:3`（omp hashline 注释）、`diag_feedback.rs`（omp 写后诊断）、`edit_file.rs:289`（omp 风格文案）。
+
+## 9. 实施状态（2026-11-25 阶段一全部完成）
+
+六个切片全部实现在 PR #185（分支 `feat/omp-stage1-s1-tool-errors`，全部基于 origin/master `c65dc9d`）。
+
+| 切片 | commit | 落地内容 | 与 RFC 的偏差 |
+|---|---|---|---|
+| S1 | `d097dff` | `CoreError::ToolErrorTyped{kind,message}` + 9 分类；`tool_errors.rs` 构造器；fixture harness（23 用例，后续切片持续扩充） | 无 |
+| S2 | `e4c0b8b` | apply_patch 渐进匹配梯（exact→trim，删除旧 fuzzy 打分盲改，宁拒勿改）；`expect_tag` 陈旧拒绝；`dry_run`（git diff --no-index + git apply --check 自检） | unicode 归一档未实现（RFC 标注可选）；sandbox violation 站点保持 legacy 文案 |
+| S3 | `d6cc323` | `stale_tag_recovery`：错误回显当前 4-hex tag + old_string closest-match 5 行窗口 + 分岔指引；harness 新增 `error_contains` | 未按 RFC 分支表单开分支，叠加同 PR；remap 仅 config 留位（TOML 层） |
+| S5 | `052a17b` | fs_atomic 写前 symlink/reparse 拒写（Windows 判 FILE_ATTRIBUTE_REPARSE_POINT，SandboxDenied 升格）；check_tool_paths 数组键逐项检查；search_replace walk symlink 跳过回归 | 同上叠加口径；unix 专属测试待 Linux CI 兑底 |
+| S4 | `c768790` | loop_guard 编辑类 payload 分档文案（strict ≥3 与 hard-cap ≥6 双触发点，bash/查询类维持旧文案）；阈值零改动 | 同上叠加口径；hard-cap 也应用编辑分档 |
+| S6 | `78cfdab` | `core::output_budget::truncate_utf8_safe_lines`（12 KiB 默认、整行保留、UTF-8 边界回退、`[Preview clipped]` 尾标）；read_file 三分支/grep_tool/ls 迁移；tag 与截断记号永不丢失 | 同上叠加口径；read_file 的 12 KiB 属新增保护（此前无字节预算） |
+
+文档 commit：`0450f1e`（调研报告 + 本 RFC）与本状态节。验收对照：§6 各条均已由对应切片测试覆盖；门禁记录见各 commit message 验证段（quality:quick 全程仅既有基线失败 cli `webui::tests::session_token_expires_after_ttl_and_slides_on_use`，棘轮 83 持平）。
+
+阶段二未开工，待另行规划。
