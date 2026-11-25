@@ -56,6 +56,7 @@ pub mod os_sandbox;
 pub mod os_sandbox_msys;
 #[cfg(windows)]
 pub mod os_sandbox_win;
+pub mod output_budget;
 pub mod pattern;
 pub mod plan;
 pub mod plugin_install;

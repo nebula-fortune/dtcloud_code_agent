@@ -187,7 +187,9 @@ impl Tool for Grep {
         let mut out = if state.results.is_empty() {
             "No matches found".to_string()
         } else {
-            state.results.join("\n")
+            // S6 出参预算：结果体先过 12 KiB 行预算，[truncated: …] 记号
+            // 在其后追加，永不因截断丢失。
+            dtcloud_code_core::output_budget::truncate_utf8_safe_lines(&state.results.join("\n"))
         };
         if let Some(reason) = state.truncated {
             out.push_str(&format!(
@@ -452,6 +454,28 @@ mod tests {
     #[test]
     fn default_is_local_only() {
         assert!(Grep::default().remote.is_none());
+    }
+
+    #[tokio::test]
+    async fn grep_clips_oversized_output_but_keeps_truncation_note() {
+        // S6 出参预算：命中结果体超 12 KiB → 正文截断 + 尾标；[truncated: …]
+        // 记号在预算之后追加，永不因截断丢失。
+        let dir = unique_tmp_dir("byte-budget");
+        let body: String = (0..1200)
+            .map(|i| format!("needle-{i:04}-{}\n", "y".repeat(40)))
+            .collect();
+        std::fs::write(dir.join("huge.txt"), body).unwrap();
+
+        let out = Grep::new()
+            .execute(serde_json::json!({
+                "pattern": "needle",
+                "path": dir.to_str().unwrap(),
+                "context": 0,
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("[Preview clipped]"), "got: {out}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
