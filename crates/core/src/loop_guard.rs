@@ -54,6 +54,15 @@ const WINDOW: usize = 32;
 /// read-only repeats no longer count toward the threshold.
 const STATE_CHANGING: &[&str] = &["edit_file", "write_file", "create_file", "search_replace"];
 
+/// 编辑类工具：同一 payload 连续被拒时给分档升级文案（RFC batch8 S4）。
+/// 对编辑循环，宽化 payload 只会在错误锚点上越改越错——正确动作是先重读
+/// 文件验证锚点再改 payload。阈值不变，只换 message 模板。
+const EDIT_TOOLS: &[&str] = &["edit_file", "apply_patch", "write_file", "search_replace"];
+
+fn is_edit_tool(name: &str) -> bool {
+    EDIT_TOOLS.contains(&name)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Entry {
     /// `name + "\0" + arguments` — the raw `(name, args)` pair pre-joined so
@@ -101,6 +110,17 @@ impl LoopGuardState {
         // test / lint polling because their output is timing- or
         // cache-dependent.
         if matches.len() >= HARD_THRESHOLD - 1 {
+            if is_edit_tool(name) {
+                return LoopGuardDecision::Block(format!(
+                    "[Loop guard] `{}` with identical arguments has been rejected \
+                     {} time(s) already in this turn (output drifts but the payload \
+                     never changes) — that's a loop. This exact payload will keep \
+                     being rejected until it changes. Do NOT widen the payload; \
+                     re-read the file and verify the anchor first.",
+                    name,
+                    matches.len()
+                ));
+            }
             return LoopGuardDecision::Block(format!(
                 "[Loop guard] `{}` with identical arguments has run {} time(s) \
                  already in this turn. Output varies slightly each run but you \
@@ -125,6 +145,17 @@ impl LoopGuardState {
             .all(|e| e.output_hash == first.output_hash && e.success == first.success);
         if !all_same {
             return LoopGuardDecision::Allow;
+        }
+        if is_edit_tool(name) {
+            return LoopGuardDecision::Block(format!(
+                "[Loop guard] `{}` with identical arguments has been rejected \
+                 {} time(s) already in this turn with the same output and no \
+                 intervening state change. This exact payload will keep being \
+                 rejected until it changes. Do NOT widen the payload; re-read \
+                 the file and verify the anchor first.",
+                name,
+                matches.len()
+            ));
         }
         LoopGuardDecision::Block(format!(
             "[Loop guard] This exact tool call (`{}` with identical arguments) has \
@@ -311,6 +342,61 @@ mod tests {
         g.record("edit_file", edit_args, "ok", true);
         // Third identical edit is still a loop, not progress.
         assert!(block(&g.check("edit_file", edit_args)));
+    }
+
+    #[test]
+    fn edit_payload_loop_gets_upgraded_message() {
+        // S4：编辑类 payload 重复 ≥3 次 → 分档文案（先重读验证锚点，
+        // 不要宽化 payload）。bash 等非编辑类维持原文案。
+        let mut g = LoopGuardState::default();
+        let edit_args = r#"{"path":"a.rs","old_string":"x","new_string":"y"}"#;
+        let edit_out = "old_string not found in a.rs";
+
+        g.record("edit_file", edit_args, edit_out, false);
+        g.record("edit_file", edit_args, edit_out, false);
+        let d = g.check("edit_file", edit_args);
+        if let LoopGuardDecision::Block(msg) = d {
+            assert!(
+                msg.contains(
+                    "This exact payload will keep being rejected until it changes. \
+                     Do NOT widen the payload; re-read the file and verify the anchor first."
+                ),
+                "expected upgraded edit message, got: {msg}"
+            );
+        } else {
+            panic!("expected Block, got {d:?}");
+        }
+
+        // 同参数次数的 bash 循环：文案仍是旧模板（分档不误伤查询/命令类）。
+        let mut b = LoopGuardState::default();
+        let bash_args = r#"{"command":"cargo check"}"#;
+        b.record("bash", bash_args, "error", false);
+        b.record("bash", bash_args, "error", false);
+        if let LoopGuardDecision::Block(msg) = b.check("bash", bash_args) {
+            assert!(msg.contains("Try a different approach"), "{msg}");
+            assert!(!msg.contains("Do NOT widen"), "{msg}");
+        } else {
+            panic!("expected bash Block");
+        }
+    }
+
+    #[test]
+    fn edit_payload_hard_cap_also_gets_upgraded_message() {
+        // S4：编辑类走到硬顶（输出漂移）时同样给分档文案。
+        let mut g = LoopGuardState::default();
+        let edit_args = r#"{"path":"a.rs","old_string":"x","new_string":"y"}"#;
+        for i in 0..(HARD_THRESHOLD - 1) {
+            assert!(allow(&g.check("edit_file", edit_args)));
+            g.record("edit_file", edit_args, &format!("drift {i}"), false);
+        }
+        if let LoopGuardDecision::Block(msg) = g.check("edit_file", edit_args) {
+            assert!(
+                msg.contains("re-read the file and verify the anchor first"),
+                "{msg}"
+            );
+        } else {
+            panic!("expected hard-cap Block for edit payload");
+        }
     }
 
     #[test]
