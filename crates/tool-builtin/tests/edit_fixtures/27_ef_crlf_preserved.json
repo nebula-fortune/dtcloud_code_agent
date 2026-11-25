@@ -1,0 +1,13 @@
+{
+  "name": "ef_crlf_preserved",
+  "kind": "tool",
+  "files": { "crlf.txt": "alpha\r\nbeta\r\n" },
+  "args": { "path": "{{crlf.txt}}", "old_string": "alpha\r\nbeta", "new_string": "alpha\r\nBETA" },
+  "expect": {
+    "error": null,
+    "result": "Replaced 1 occurrence(s)",
+    "files_after": { "crlf.txt": "alpha\r\nBETA\r\n" },
+    "writes": 1,
+    "deleted": []
+  }
+}

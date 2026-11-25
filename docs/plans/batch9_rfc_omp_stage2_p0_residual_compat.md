@@ -42,15 +42,24 @@
 - 无 git 环境自动跳过（与 S2 dry_run 同语义，注明 skip）。
 - **验收**：≥8 组对拍（4 组一致 + 2 组 trim 语义差 + 2 组中文文件名）；
   `cargo test -p dtcloud-code-tool-builtin` 全绿。
+- **实施补充（实证发现，2026-11-26）**：本机 git 2.54.0.windows.1 对
+  「不在文件 EOF 处、以 + 行结尾的 hunk」一律拒绝（`patch does not apply`，
+  GNU patch 2.7.6 与本引擎均可正常应用；配置无关，含全空配置）。对拍用例
+  因此采用真实世界主流形态（hunk 以 context 结尾或延伸到文件 EOF）并记录
+  该异常；引擎在此形态下行为正确。已用 `--unidiff-zero`、全空配置、GNU
+  patch 交叉验证排除环境因素。
 
-### T2 跨语言场景 fixture（纯测试 + 少量文案）
+### T2 跨语言场景 fixture（纯测试）
 
-- `edit_fixtures/` 新增跨语言用例：BOM 文件（首行编辑需含 BOM 的现状锁定 +
-  失败文案是否足以指引）、CRLF 文件（edit_file 匹配/写回保持 CRLF）、emoji
-  内容行、中文文件名、无尾换行追加。
-- 若 BOM 现状造成「错误文案无法指引」（not_found 的 closest match 因 BOM
-  差异全部低相似）→ 给 `not_found` 增补一句 BOM 提示（S1 文案纪律：改动进
-  fixture）。
+- `edit_fixtures/` 新增跨语言用例：BOM 文件、CRLF 文件（edit_file 匹配/写回
+  保持 CRLF）、emoji 内容行、中文文件名、无尾换行追加。
+- **实施修正（实证发现，2026-11-26，推翻本节原前提）**：edit_file 是
+  **子串匹配**，`"alpha"` 命中 `\uFEFFalpha` 内部且 BOM 原样保留——BOM
+  不阻塞 edit_file，原「not_found 增补 BOM 提示」不实现（前提证伪，
+  not_found 回原样）。真正受影响的是 apply_patch 的**行级精确匹配**：
+  BOM 文件首行 hunk 被宁拒勿改拒绝（fixture `32_ap_bom_first_line_rejected`
+  锁定）；BOM 的「属于正文」语义由 fixture 25/26 双向锁定（不带 BOM 的
+  old_string 穿透替换且 BOM 保留；带 BOM 的 old_string 显式替换）。
 - **验收**：≥6 个新 fixture 全过；BOM 行为有明确锁定（含「这是现状而非设计
   终态」的注释）。
 

@@ -1,0 +1,14 @@
+{
+  "name": "ap_bom_first_line_rejected",
+  "kind": "tool",
+  "tool": "apply_patch",
+  "files": { "bom3.txt": "\uFEFFalpha\nbeta\n" },
+  "args": { "path": "{{bom3.txt}}", "patch": "--- a/bom3.txt\n+++ b/bom3.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+BETA\n" },
+  "expect": {
+    "error": "[invalid_patch] Patch failed: Hunk #1 failed: Cannot find matching context",
+    "result": null,
+    "files_after": { "bom3.txt": null },
+    "writes": 0,
+    "deleted": []
+  }
+}

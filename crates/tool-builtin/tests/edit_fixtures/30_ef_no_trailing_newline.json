@@ -1,0 +1,13 @@
+{
+  "name": "ef_no_trailing_newline_append",
+  "kind": "tool",
+  "files": { "nonl.txt": "one\ntwo" },
+  "args": { "path": "{{nonl.txt}}", "old_string": "two", "new_string": "two\nthree" },
+  "expect": {
+    "error": null,
+    "result": "Replaced 1 occurrence(s)",
+    "files_after": { "nonl.txt": "one\ntwo\nthree" },
+    "writes": 1,
+    "deleted": []
+  }
+}
