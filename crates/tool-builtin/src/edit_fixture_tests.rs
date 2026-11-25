@@ -53,6 +53,10 @@ struct Expectation {
     /// 错误文案正则：`^…$` 整串匹配，否则子串匹配。None = 必须成功。
     #[serde(default)]
     error: Option<String>,
+    /// 追加错误子串断言（全部必须命中）。用于包含路径相关 hex tag 等
+    /// 非确定片段的长文案：主 pattern 锁前缀，这里分段锁关键句。
+    #[serde(default)]
+    error_contains: Vec<String>,
     /// 结果文本正则（同匹配规则）。None = 不校验。
     #[serde(default)]
     result: Option<String>,
@@ -235,6 +239,14 @@ fn verify_expectations(
                     panic!("{}: expected success but got error: {err}", case.name)
                 });
             assert_matches(pattern, &err.to_string(), "error", &case.name);
+            for frag in &case.expect.error_contains {
+                assert!(
+                    err.to_string().contains(frag),
+                    "{}: error missing fragment\nfragment: {frag}\nactual: {}",
+                    case.name,
+                    err
+                );
+            }
         }
         Ok(text) => {
             assert!(

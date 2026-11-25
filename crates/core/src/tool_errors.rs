@@ -87,10 +87,73 @@ pub fn file_not_found(path: &str) -> CoreError {
 pub fn stale_tag(path: &str, expect: &str, current: u32) -> CoreError {
     typed(
         ToolErrorKind::StaleTag,
-        format!(
-            "stale read detected: content-tag mismatch for {path} (expected {expect}, file now {current}). Recovery: re-read the file (read_file path={path}) and retry the edit with the new [content-tag:...] from its tail. The file changed since you last read it; editing on a stale view could corrupt concurrent changes."
-        ),
+        stale_tag_base(path, expect, current),
     )
+}
+
+/// 陈旧读拦截 + 失配恢复升级（RFC batch8 S3）：基础文案不变，追加——
+/// (1) 当前真实 tag（4-hex，模型可直接回传 expect_tag 重发同一编辑）；
+/// (2) `old_string` 在当前文件中的定位尝试：closest-match + 以命中行为
+///     中心的 5 行窗口回显。模型据此判断「目标文本是否仍在」：仍在 →
+///     免重读直接换 tag 重发同一编辑；已漂移 → 先重读再改。
+/// omp 第二级恢复（旧快照 remap）暂不做，config 开关已留位
+/// （`[agent].expect_tag_remap`，默认关）。无 old_string 的通道
+/// （如 apply_patch）传 `None`，只追加 tag 行。
+pub fn stale_tag_recovery(
+    path: &str,
+    expect: &str,
+    current: u32,
+    old_string: Option<&str>,
+    content: Option<&str>,
+) -> CoreError {
+    let mut message = stale_tag_base(path, expect, current);
+    message.push_str(&format!(
+        "\nCurrent file tag: [content-tag:{current:04X}] — pass this as expect_tag to retry the same edit."
+    ));
+    if let (Some(old_string), Some(content)) = (old_string, content) {
+        match closest_match(content, old_string) {
+            Some(cm) => {
+                let pct = (cm.similarity * 100.0).round() as u32;
+                message.push_str(&format!(
+                    "\nClosest match for your old_string: line {} (similarity {pct}%); 5-line window:",
+                    cm.line
+                ));
+                message.push_str(&render_window(content, cm.line));
+                message.push_str(
+                    "\nIf the window still shows your target text, re-send the same edit with the tag above; otherwise re-read the file first.",
+                );
+            }
+            None => {
+                message.push_str(
+                    "\nClosest match for your old_string: none within line-level similarity — re-read the file to locate it.",
+                );
+            }
+        }
+    }
+    typed(ToolErrorKind::StaleTag, message)
+}
+
+/// 基础文案（`stale_tag` / `stale_tag_recovery` 共享；单测逐字锁定）。
+fn stale_tag_base(path: &str, expect: &str, current: u32) -> String {
+    format!(
+        "stale read detected: content-tag mismatch for {path} (expected {expect}, file now {current}). Recovery: re-read the file (read_file path={path}) and retry the edit with the new [content-tag:...] from its tail. The file changed since you last read it; editing on a stale view could corrupt concurrent changes."
+    )
+}
+
+/// 以 closest-match 命中行为中心的 ≤5 行窗口（1-based 行号，命中行加
+/// `>` 标记）。行文本按 [`MAX_COMPARE_CHARS`] 截断，文件首尾越界自动收缩。
+fn render_window(content: &str, center: usize) -> String {
+    let lines: Vec<&str> = content.lines().collect();
+    let start = center.saturating_sub(3);
+    let end = (center + 2).min(lines.len());
+    let mut out = String::new();
+    for (idx, line) in lines[start..end].iter().enumerate() {
+        let n = start + idx + 1;
+        let clipped: String = line.chars().take(MAX_COMPARE_CHARS).collect();
+        let marker = if n == center { ">" } else { " " };
+        out.push_str(&format!("\n  {marker} {n}: {clipped}"));
+    }
+    out
 }
 
 /// not-found：教学式文案（omp 风格）+ closest match 定位。
@@ -287,6 +350,62 @@ mod tests {
             msg.starts_with("[stale_tag] stale read detected: content-tag mismatch for v.txt (expected 0001, file now 255)."),
             "{msg}"
         );
+    }
+
+    #[test]
+    fn stale_tag_recovery_appends_fresh_tag_and_window() {
+        // S3 恢复升级：基础文案不动，追加 4-hex 当前 tag + closest-match 窗口。
+        let content = "alpha\nbeta\ntarget line\nafter1\nafter2\nafter3\n";
+        let err = stale_tag_recovery("v.txt", "0001", 0x00ff, Some("target line"), Some(content));
+        let msg = err.to_string();
+        assert!(
+            msg.starts_with("[stale_tag] stale read detected: content-tag mismatch for v.txt (expected 0001, file now 255)."),
+            "{msg}"
+        );
+        assert!(
+            msg.contains("Current file tag: [content-tag:00FF]"),
+            "{msg}"
+        );
+        assert!(
+            msg.contains("Closest match for your old_string: line 3"),
+            "{msg}"
+        );
+        assert!(msg.contains("> 3: target line"), "{msg}");
+        // 窗口以命中行为中心，首尾越界自动收缩：7 行文件中心在第 3 行 → 1..=5。
+        assert!(msg.contains("1: alpha"), "{msg}");
+        assert!(msg.contains("5: after2"), "{msg}");
+        assert!(!msg.contains("after3"), "{msg}");
+        assert!(
+            msg.contains("re-send the same edit with the tag above"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn stale_tag_recovery_without_locate_only_appends_tag() {
+        // apply_patch 通道（无 old_string）：只追加 tag 行，不出窗口段。
+        let err = stale_tag_recovery("p.txt", "ABCD", 0x1234, None, None);
+        let msg = err.to_string();
+        assert!(
+            msg.contains("Current file tag: [content-tag:1234]"),
+            "{msg}"
+        );
+        assert!(!msg.contains("Closest match"), "{msg}");
+    }
+
+    #[test]
+    fn stale_tag_recovery_reports_no_close_match() {
+        // old_string 与文件各行完全不像：给「无近似命中」指引而不是空窗口。
+        let content = "11111\n22222\n33333\n";
+        let err = stale_tag_recovery(
+            "n.txt",
+            "0001",
+            0x0001,
+            Some("Zzzz qqqq wwww"),
+            Some(content),
+        );
+        let msg = err.to_string();
+        assert!(msg.contains("none within line-level similarity"), "{msg}");
     }
 
     #[test]

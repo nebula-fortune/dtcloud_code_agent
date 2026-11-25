@@ -234,6 +234,15 @@ fn agent_cache_warming_disabled_by_default() {
 }
 
 #[test]
+fn agent_expect_tag_remap_reserved_off_by_default() {
+    // batch8 RFC S3 留位开关：默认关，TOML 可解析（实现落地前开启无效果）。
+    let a: super::super::AgentConfig = toml::from_str("").unwrap();
+    assert!(!a.expect_tag_remap);
+    let a: super::super::AgentConfig = toml::from_str("expect_tag_remap = true").unwrap();
+    assert!(a.expect_tag_remap);
+}
+
+#[test]
 fn codemode_disabled_by_default_and_parses() {
     let cfg: CodemodeConfig = toml::from_str("").unwrap();
     assert!(!cfg.enabled);

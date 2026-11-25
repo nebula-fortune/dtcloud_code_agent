@@ -149,7 +149,9 @@ impl Tool for ApplyPatch {
             let expected =
                 u32::from_str_radix(expect.trim_start_matches("0x").trim(), 16).unwrap_or(u32::MAX);
             if current != expected {
-                return Err(tool_errors::stale_tag(&args.path, expect, current));
+                return Err(tool_errors::stale_tag_recovery(
+                    &args.path, expect, current, None, None,
+                ));
             }
         }
 

@@ -1,0 +1,20 @@
+{
+  "name": "ef_stale_tag_recovery",
+  "kind": "tool",
+  "files": { "v.txt": "alpha\nbeta\ntarget line\nafter1\nafter2\n" },
+  "args": { "path": "{{v.txt}}", "old_string": "target line", "new_string": "replaced", "expect_tag": "{{stale_tag:v.txt}}" },
+  "expect": {
+    "error": "[stale_tag] stale read detected: content-tag mismatch for",
+    "error_contains": [
+      "Current file tag: [content-tag:",
+      "Closest match for your old_string: line 3",
+      "5-line window",
+      "> 3: target line",
+      "re-send the same edit with the tag above"
+    ],
+    "result": null,
+    "files_after": { "v.txt": null },
+    "writes": 0,
+    "deleted": []
+  }
+}

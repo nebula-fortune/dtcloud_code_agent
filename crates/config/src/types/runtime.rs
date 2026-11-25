@@ -184,6 +184,11 @@ pub struct AgentConfig {
     /// 同前缀、max_tokens=1 的保活请求续命缓存。有真实成本,详见 README。
     #[serde(default)]
     pub cache_warming: bool,
+    /// 预留开关(默认关):expect_tag 失配时的旧快照 remap(omp 第二级恢复)。
+    /// 需要会话级 read 快照存储,当前无实现方——batch8 RFC S3 仅留位,
+    /// 实现落地前开启无效果。
+    #[serde(default)]
+    pub expect_tag_remap: bool,
 }
 
 fn default_reasoning_language() -> String {
@@ -209,6 +214,7 @@ impl Default for AgentConfig {
             context_window: 0,
             auto_mode: false,
             cache_warming: false,
+            expect_tag_remap: false,
         }
     }
 }

@@ -137,12 +137,20 @@ impl Tool for EditFile {
 
         // hashline-lite 陈旧校验：expect_tag 来自模型最近一次 read_file 的输出尾部，
         // 与磁盘现状不符说明文件已变（并发编辑/后台格式化/lint），拒绝落地。
+        // S3 恢复升级：错误回显当前 tag + old_string 在现文件中的 closest-match
+        // 窗口，让模型能判断「目标文本是否仍在」并决定免重读重发还是先重读。
         if let Some(expect) = &args.expect_tag {
             let current = dtcloud_code_core::content_tag::file_tag(&args.path, &content);
             let expected =
                 u32::from_str_radix(expect.trim_start_matches("0x").trim(), 16).unwrap_or(u32::MAX);
             if current != expected {
-                return Err(tool_errors::stale_tag(&args.path, expect, current));
+                return Err(tool_errors::stale_tag_recovery(
+                    &args.path,
+                    expect,
+                    current,
+                    Some(&args.old_string),
+                    Some(&content),
+                ));
             }
         }
 
