@@ -1,0 +1,13 @@
+{
+  "name": "edit_ambiguous_caps_at_five",
+  "kind": "tool",
+  "files": { "x.txt": "x\nx\nx\nx\nx\nx\n" },
+  "args": { "path": "{{x.txt}}", "old_string": "x", "new_string": "y" },
+  "expect": {
+    "error": "^\\[ambiguous_match\\] old_string found 6 times in .+\\. Occurrence line\\(s\\): line 1, line 2, line 3, line 4, line 5 \\(\\+1 more\\)\\.$",
+    "result": null,
+    "files_after": { "x.txt": null },
+    "writes": 0,
+    "deleted": []
+  }
+}

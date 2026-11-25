@@ -1,0 +1,13 @@
+{
+  "name": "edit_not_found_closest_match",
+  "kind": "tool",
+  "files": { "code.rs": "fn main() {}\nlet x = 1;\n" },
+  "args": { "path": "{{code.rs}}", "old_string": "fn main() { ", "new_string": "fn main() { //" },
+  "expect": {
+    "error": "Closest match: line 1",
+    "result": null,
+    "files_after": { "code.rs": null },
+    "writes": 0,
+    "deleted": []
+  }
+}

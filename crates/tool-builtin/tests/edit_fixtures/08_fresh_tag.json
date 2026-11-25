@@ -1,0 +1,13 @@
+{
+  "name": "edit_fresh_tag_allows",
+  "kind": "tool",
+  "files": { "greet.txt": "alpha\nbeta\n" },
+  "args": { "path": "{{greet.txt}}", "old_string": "beta", "new_string": "gamma", "expect_tag": "{{tag:greet.txt}}" },
+  "expect": {
+    "error": null,
+    "result": "Replaced 1 occurrence",
+    "files_after": { "greet.txt": "alpha\ngamma\n" },
+    "writes": 1,
+    "deleted": []
+  }
+}

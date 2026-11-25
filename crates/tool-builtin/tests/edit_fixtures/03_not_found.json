@@ -1,0 +1,13 @@
+{
+  "name": "edit_not_found",
+  "kind": "tool",
+  "files": { "hello.txt": "hello\n" },
+  "args": { "path": "{{hello.txt}}", "old_string": "absent", "new_string": "x" },
+  "expect": {
+    "error": "[not_found] old_string not found in",
+    "result": null,
+    "files_after": { "hello.txt": null },
+    "writes": 0,
+    "deleted": []
+  }
+}

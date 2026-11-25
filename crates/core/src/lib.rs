@@ -86,6 +86,7 @@ pub mod task_registry;
 pub mod telemetry;
 pub mod text_search;
 pub mod tool;
+pub mod tool_errors;
 pub mod truncate;
 pub mod util;
 pub mod vision;

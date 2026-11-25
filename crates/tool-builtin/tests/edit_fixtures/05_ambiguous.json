@@ -1,0 +1,13 @@
+{
+  "name": "edit_ambiguous_lists_lines",
+  "kind": "tool",
+  "files": { "foo.txt": "foo foo foo\n" },
+  "args": { "path": "{{foo.txt}}", "old_string": "foo", "new_string": "bar" },
+  "expect": {
+    "error": "^\\[ambiguous_match\\] old_string found 3 times in .+; set replace_all=true or make old_string unique\\. Occurrence line\\(s\\): line 1, line 1, line 1\\.$",
+    "result": null,
+    "files_after": { "foo.txt": null },
+    "writes": 0,
+    "deleted": []
+  }
+}

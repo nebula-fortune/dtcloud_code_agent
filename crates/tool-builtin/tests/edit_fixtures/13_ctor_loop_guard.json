@@ -1,0 +1,9 @@
+{
+  "name": "ctor_loop_guard_block",
+  "kind": "ctor",
+  "ctor": "loop_guard_block",
+  "ctor_args": { "tool": "edit_file", "guidance": "re-read the file and verify the anchor first" },
+  "expect": {
+    "error": "^\\[loop_guard\\] identical payload rejected for `edit_file`; re-read the file and verify the anchor first$"
+  }
+}
