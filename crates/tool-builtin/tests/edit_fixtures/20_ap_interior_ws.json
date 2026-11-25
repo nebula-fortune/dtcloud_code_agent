@@ -1,0 +1,14 @@
+{
+  "name": "ap_interior_whitespace_rejects",
+  "kind": "tool",
+  "tool": "apply_patch",
+  "files": { "s.txt": "alpha beta\ngamma\n" },
+  "args": { "path": "{{s.txt}}", "patch": "--- a/s.txt\n+++ b/s.txt\n@@ -1,1 +1,1 @@\n-alpha  beta\n+fixed\n" },
+  "expect": {
+    "error": "[invalid_patch] Patch failed: Hunk #1 failed: Cannot find matching context",
+    "result": null,
+    "files_after": { "s.txt": null },
+    "writes": 0,
+    "deleted": []
+  }
+}

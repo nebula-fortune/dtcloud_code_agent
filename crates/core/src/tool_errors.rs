@@ -61,12 +61,10 @@ pub fn sandbox_denied(path: &str, reason: impl std::fmt::Display) -> CoreError {
     )
 }
 
-/// 补丁体不合法（S2 起由 `apply_patch` 使用）。
+/// 补丁体不合法（S2 起由 `apply_patch` 使用）。reason 原文透传——
+/// Display 已有 `[invalid_patch]` 分类前缀，不再叠加 "invalid patch:"。
 pub fn invalid_patch(reason: impl std::fmt::Display) -> CoreError {
-    typed(
-        ToolErrorKind::InvalidPatch,
-        format!("invalid patch: {reason}"),
-    )
+    typed(ToolErrorKind::InvalidPatch, reason.to_string())
 }
 
 /// loop_guard 判定的 identical-payload 循环（S4 接入 `loop_guard.rs` 后由
@@ -76,6 +74,12 @@ pub fn loop_guard_block(tool: &str, guidance: &str) -> CoreError {
         ToolErrorKind::LoopGuard,
         format!("identical payload rejected for `{tool}`; {guidance}"),
     )
+}
+
+/// 目标文件不存在（文件级缺失，区别于 old_string 未命中）。文案与
+/// 既有 apply_patch 行为逐字一致（"File not found: {path}"）。
+pub fn file_not_found(path: &str) -> CoreError {
+    typed(ToolErrorKind::NotFound, format!("File not found: {path}"))
 }
 
 /// 陈旧读拦截。文案与既有 `edit_file` 行为逐字一致（`tag_tests` 锁定
@@ -283,6 +287,12 @@ mod tests {
             msg.starts_with("[stale_tag] stale read detected: content-tag mismatch for v.txt (expected 0001, file now 255)."),
             "{msg}"
         );
+    }
+
+    #[test]
+    fn file_not_found_text_is_locked() {
+        let err = file_not_found("gone.txt");
+        assert_eq!(err.to_string(), "[not_found] File not found: gone.txt");
     }
 
     #[test]

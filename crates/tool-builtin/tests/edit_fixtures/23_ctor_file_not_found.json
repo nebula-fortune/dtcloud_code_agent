@@ -1,0 +1,9 @@
+{
+  "name": "ctor_file_not_found",
+  "kind": "ctor",
+  "ctor": "file_not_found",
+  "ctor_args": { "path": "gone.txt" },
+  "expect": {
+    "error": "^\\[not_found\\] File not found: gone\\.txt$"
+  }
+}

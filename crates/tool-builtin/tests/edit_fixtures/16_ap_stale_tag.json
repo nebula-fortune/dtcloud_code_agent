@@ -1,0 +1,14 @@
+{
+  "name": "ap_stale_tag_rejects",
+  "kind": "tool",
+  "tool": "apply_patch",
+  "files": { "v.txt": "v1 content\n" },
+  "args": { "path": "{{v.txt}}", "patch": "--- a/v.txt\n+++ b/v.txt\n@@ -1 +1 @@\n-v1 content\n+v2\n", "expect_tag": "{{stale_tag:v.txt}}" },
+  "expect": {
+    "error": "[stale_tag] stale read detected: content-tag mismatch for",
+    "result": null,
+    "files_after": { "v.txt": null },
+    "writes": 0,
+    "deleted": []
+  }
+}

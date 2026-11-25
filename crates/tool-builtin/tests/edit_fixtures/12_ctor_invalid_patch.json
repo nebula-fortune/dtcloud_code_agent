@@ -4,6 +4,6 @@
   "ctor": "invalid_patch",
   "ctor_args": { "reason": "bad hunk header" },
   "expect": {
-    "error": "^\\[invalid_patch\\] invalid patch: bad hunk header$"
+    "error": "^\\[invalid_patch\\] bad hunk header$"
   }
 }

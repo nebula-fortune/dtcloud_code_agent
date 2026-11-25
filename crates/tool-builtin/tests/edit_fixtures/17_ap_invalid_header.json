@@ -1,0 +1,14 @@
+{
+  "name": "ap_invalid_header_rejects",
+  "kind": "tool",
+  "tool": "apply_patch",
+  "files": { "f.txt": "one\ntwo\n" },
+  "args": { "path": "{{f.txt}}", "patch": "--- a/f.txt\n+++ b/f.txt\n one\n-two\n+TWO\n" },
+  "expect": {
+    "error": "[invalid_patch] Patch failed: No valid hunk headers",
+    "result": null,
+    "files_after": { "f.txt": null },
+    "writes": 0,
+    "deleted": []
+  }
+}

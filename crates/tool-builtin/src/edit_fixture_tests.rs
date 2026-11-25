@@ -14,6 +14,7 @@
 //! → 翻转末位的 tag（必然失配）。`kind: "ctor"` 的用例直接调
 //! `tool_errors` 构造器，覆盖不经工具暴露的 kind（sandbox_denied 等）。
 
+use crate::apply_patch::ApplyPatch;
 use crate::edit_file::EditFile;
 use dtcloud_code_core::content_tag::file_tag;
 use dtcloud_code_core::error::CoreError;
@@ -29,6 +30,9 @@ struct FixtureCase {
     name: String,
     /// "tool"（执行工具）或 "ctor"（直调构造器）。
     kind: String,
+    /// 工具名（kind=tool）："edit_file"（默认）或 "apply_patch"。
+    #[serde(default)]
+    tool: Option<String>,
     /// 暂存文件（相对名 → 内容）。
     #[serde(default)]
     files: BTreeMap<String, String>,
@@ -174,7 +178,11 @@ async fn run_tool_case(case: &FixtureCase) {
     let mut args = args;
     substitute(&mut args, &staged);
 
-    let outcome: Result<String, CoreError> = EditFile::new().execute(args).await;
+    let outcome: Result<String, CoreError> = match case.tool.as_deref().unwrap_or("edit_file") {
+        "edit_file" => EditFile::new().execute(args).await,
+        "apply_patch" => ApplyPatch.execute(args).await,
+        other => panic!("{}: unsupported tool {other}", case.name),
+    };
 
     verify_expectations(case, &staged, outcome);
     let _ = std::fs::remove_dir_all(&root);
@@ -200,6 +208,7 @@ fn run_ctor_case(case: &FixtureCase) {
     let err: CoreError = match ctor {
         "sandbox_denied" => tool_errors::sandbox_denied(&string_arg("path"), string_arg("reason")),
         "invalid_patch" => tool_errors::invalid_patch(string_arg("reason")),
+        "file_not_found" => tool_errors::file_not_found(&string_arg("path")),
         "loop_guard_block" => {
             tool_errors::loop_guard_block(&string_arg("tool"), &string_arg("guidance"))
         }
