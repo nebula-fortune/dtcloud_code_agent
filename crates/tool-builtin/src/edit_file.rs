@@ -179,7 +179,10 @@ impl Tool for EditFile {
 
         crate::fs_atomic::atomic_write(std::path::Path::new(&args.path), new_content.as_bytes())
             .await
-            .map_err(|e| tool_errors::write_failure(&args.path, &e))?;
+            .map_err(|e| {
+                crate::fs_atomic::symlink_refusal(&args.path, &e)
+                    .unwrap_or_else(|| tool_errors::write_failure(&args.path, &e))
+            })?;
 
         let out = format!("Replaced {} occurrence(s) in {}", count, args.path);
         // LSP-in-write：编辑成功后拉诊断，模型同轮看到编译错误自修复。

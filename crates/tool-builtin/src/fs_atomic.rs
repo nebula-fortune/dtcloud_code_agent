@@ -12,7 +12,44 @@
 use std::io::{self, Write};
 use std::path::Path;
 
+use dtcloud_code_core::error::CoreError;
 use tempfile::NamedTempFile;
+
+/// symlink 拒写错误的标记前缀：io::Error 无法携带类型化信息，用
+/// 稳定前缀让 [`symlink_refusal`] 在调用方可靠识别并升格为沙箱拒绝。
+const SYMLINK_REFUSAL: &str = "dtcloud-symlink-refusal";
+
+/// 目标是否为 symlink/重解析点。Unix 看 lstat 文件类型；Windows 看
+/// FILE_ATTRIBUTE_REPARSE_POINT（覆盖符号链接、junction、OneDrive 占位
+/// 等一切重解析点，比仅判 is_symlink 更严）。
+#[cfg(unix)]
+fn is_reparse_point(md: &std::fs::Metadata) -> bool {
+    md.file_type().is_symlink()
+}
+
+#[cfg(windows)]
+fn is_reparse_point(md: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    md.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+/// 将 atomic_write 的 io 错误映射为工具错误：symlink/reparse 拒写升格为
+/// 沙箱拒绝（S1 SandboxDenied 文案），否则返回 None、由调用方走自己
+/// 既有的失败映射（不改变各工具既有错误文案）。
+pub(crate) fn symlink_refusal(path: &str, e: &io::Error) -> Option<CoreError> {
+    if e.to_string().contains(SYMLINK_REFUSAL) {
+        return Some(tool_errors_for_refusal(path));
+    }
+    None
+}
+
+fn tool_errors_for_refusal(path: &str) -> CoreError {
+    dtcloud_code_core::tool_errors::sandbox_denied(
+        path,
+        "destination is a symlink or reparse point; refusing to write through or replace it",
+    )
+}
 
 /// 原子写入 `content` 到 `path`（异步版本，供 tokio::fs 路径使用）。
 ///
@@ -35,6 +72,23 @@ pub(crate) async fn atomic_write(path: &Path, content: &[u8]) -> io::Result<()> 
 /// 然后 rename 覆盖 `path`。任一步骤失败时临时文件会被 `Drop` 清理，目标
 /// 文件原封不动。
 pub(crate) fn atomic_write_sync(path: &Path, content: &[u8]) -> io::Result<()> {
+    // 写前复核（TOCTOU 收口，RFC batch8 S5）：沙箱检查与真实写入之间目标
+    // 可能被并发换成 symlink——原子写走 rename，对 symlink 是**整链接替换**
+    // 而非穿透写（用户链接被静默摧毁），in-place 写则写到链接目标（逃逸
+    // 沙箱）。两种语义都拒绝。lstat（不穿透最终组件）判断；目标不存在 →
+    // 正常新建。
+    if let Ok(md) = std::fs::symlink_metadata(path) {
+        if is_reparse_point(&md) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "{SYMLINK_REFUSAL}: {} is a symlink or reparse point; refusing to write through or replace it",
+                    path.display()
+                ),
+            ));
+        }
+    }
+
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let mut tmp = NamedTempFile::new_in(parent)?;
     tmp.write_all(content)?;
@@ -103,5 +157,54 @@ mod tests {
         atomic_write(&path, b"second").await.unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"second");
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// TOCTOU symlink-swap 复现（RFC batch8 S5）：unix 上建 symlink；
+    /// Windows 无特权建不了 symlink，reparse 判定由同分支代码承担
+    /// （FILE_ATTRIBUTE_REPARSE_POINT），不重复建测试。
+    #[cfg(unix)]
+    #[test]
+    fn sync_refuses_symlink_and_leaves_pointee_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside.txt");
+        std::fs::write(&outside, b"precious").unwrap();
+
+        // 直接对 symlink 写：拒绝；穿透目标不动，链接本体未被替换。
+        let link = dir.path().join("link.txt");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let err = atomic_write_sync(&link, b"evil").unwrap_err();
+        assert!(err.to_string().contains("symlink"), "{err}");
+        assert_eq!(std::fs::read(&outside).unwrap(), b"precious");
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+
+        // symlink-swap：同一路径先前是普通文件（写入成功），被换成
+        // symlink 后再写必须被拒——拦截沙箱检查与写入之间的窗口。
+        let real = dir.path().join("real.txt");
+        atomic_write_sync(&real, b"first").unwrap();
+        std::fs::remove_file(&real).unwrap();
+        std::os::unix::fs::symlink(&outside, &real).unwrap();
+        assert!(atomic_write_sync(&real, b"evil").is_err());
+        assert_eq!(std::fs::read(&outside).unwrap(), b"precious");
+    }
+
+    #[test]
+    fn symlink_refusal_maps_to_sandbox_denied_text() {
+        let e = std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("{SYMLINK_REFUSAL}: x is a symlink"),
+        );
+        let err = symlink_refusal("p.txt", &e).expect("must map");
+        assert!(
+            err.to_string().starts_with(
+                "[sandbox_denied] Sandbox denied p.txt: destination is a symlink or reparse point"
+            ),
+            "{err}"
+        );
+        // 普通 io 错误不映射，交回调用方既有分支。
+        let plain = std::io::Error::other("disk full");
+        assert!(symlink_refusal("p.txt", &plain).is_none());
     }
 }

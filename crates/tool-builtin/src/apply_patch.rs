@@ -197,7 +197,10 @@ impl Tool for ApplyPatch {
         if modified != content {
             crate::fs_atomic::atomic_write(file_path, modified.as_bytes())
                 .await
-                .map_err(|e| tool_errors::write_failure(&args.path, &e))?;
+                .map_err(|e| {
+                    crate::fs_atomic::symlink_refusal(&args.path, &e)
+                        .unwrap_or_else(|| tool_errors::write_failure(&args.path, &e))
+                })?;
         }
         let mut out = format!(
             "✅ Patch applied to {}. {} lines → {} lines.",
