@@ -68,6 +68,7 @@ pub mod provider_fallback;
 pub mod provider_presets;
 pub mod provider_retry;
 pub mod quota_log;
+pub mod read_tag_registry;
 pub mod remote;
 pub mod rules;
 pub mod runaway;

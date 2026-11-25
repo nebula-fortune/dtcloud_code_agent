@@ -96,6 +96,8 @@ pub fn stale_tag(path: &str, expect: &str, current: u32) -> CoreError {
 /// (2) `old_string` 在当前文件中的定位尝试：closest-match + 以命中行为
 ///     中心的 5 行窗口回显。模型据此判断「目标文本是否仍在」：仍在 →
 ///     免重读直接换 tag 重发同一编辑；已漂移 → 先重读再改。
+/// (3) other-file 归属检测（RFC batch9 T3）：expect 命中登记表中另一个
+///     路径时直接指认「拿错文件的 tag」，与「同文件过期读」区分开。
 /// omp 第二级恢复（旧快照 remap）暂不做，config 开关已留位
 /// （`[agent].expect_tag_remap`，默认关）。无 old_string 的通道
 /// （如 apply_patch）传 `None`，只追加 tag 行。
@@ -110,6 +112,18 @@ pub fn stale_tag_recovery(
     message.push_str(&format!(
         "\nCurrent file tag: [content-tag:{current:04X}] — pass this as expect_tag to retry the same edit."
     ));
+    // T3 other-file 归属检测：expect 解析成功且命中登记表中另一个路径
+    // 时追加指认行。同路径命中不追加（那就是普通的同文件过期读）；
+    // 解析失败或未命中也不追加（保持既有恢复指引不变）。
+    if let Ok(want) = u32::from_str_radix(expect.trim_start_matches("0x").trim(), 16) {
+        if let Some(owner) = crate::read_tag_registry::owner_of(want) {
+            if owner != path {
+                message.push_str(&format!(
+                    "\nOwnership hint: tag [content-tag:{expect}] belongs to {owner} — you passed a tag read from a different file. Re-read {path} and use the tag from ITS tail."
+                ));
+            }
+        }
+    }
     if let (Some(old_string), Some(content)) = (old_string, content) {
         match closest_match(content, old_string) {
             Some(cm) => {
@@ -391,6 +405,45 @@ mod tests {
             "{msg}"
         );
         assert!(!msg.contains("Closest match"), "{msg}");
+    }
+
+    #[test]
+    fn stale_tag_recovery_points_to_owner_file_when_tag_from_other_file() {
+        // T3 归属检测：expect 命中另一个路径的登记 → 追加 Ownership hint。
+        // 用独立 tag 值，避免与同进程其他测试/fixture 的登记互扰。
+        let tag = 0x7E5A_0001;
+        crate::read_tag_registry::record("/tmp/owner/other.txt", tag);
+        let expect = format!("{tag:04X}");
+        let err = stale_tag_recovery("p.txt", &expect, 0x1234, None, None);
+        let msg = err.to_string();
+        assert!(
+            msg.contains(&format!(
+                "Ownership hint: tag [content-tag:{expect}] belongs to /tmp/owner/other.txt"
+            )),
+            "{msg}"
+        );
+        assert!(
+            msg.contains("Re-read p.txt and use the tag from ITS tail"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn stale_tag_recovery_omits_hint_for_same_path_or_unknown() {
+        // 同路径命中：就是普通同文件过期读，不追加归属提示。
+        let same = 0x7E5A_0002;
+        crate::read_tag_registry::record("/tmp/owner/same.txt", same);
+        let err = stale_tag_recovery(
+            "/tmp/owner/same.txt",
+            &format!("{same:04X}"),
+            0x9999,
+            None,
+            None,
+        );
+        assert!(!err.to_string().contains("Ownership hint"));
+        // 未登记的 tag：不追加。
+        let err = stale_tag_recovery("p.txt", "DEAD", 0x1234, None, None);
+        assert!(!err.to_string().contains("Ownership hint"));
     }
 
     #[test]

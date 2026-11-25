@@ -74,6 +74,17 @@
   (read it most recently); re-read `<目标文件>` first」。
 - **验收**：单测（登记/命中/驱逐）；fixture：读 A 编辑 B（带 A 的 tag）→
   错误含 A 路径；正常 stale（同文件旧 tag）文案不变（既有 24 号 fixture 不破）。
+- **实施记录（2026-11-26）**：已落地——`crates/core/src/read_tag_registry.rs`
+  （OnceLock+Mutex 惰性初始化，3 单测；`Mutex::new` 虽为 const 但
+  `HashMap::new` 不是，静态构造改 OnceLock）；read_file 在 `tag_builder.finish()`
+  后登记；归属提示作为独立行追加在 stale_tag_recovery 的「Current file tag」
+  之后（文案 `Ownership hint: tag [content-tag:...] belongs to <owner> — ...`），
+  同路径命中/未登记/解析失败均不追加（既有 24 号 fixture 的 contains 断言
+  不受末尾追加影响，实测不破）。端到端集成测试
+  `crates/tool-builtin/tests/read_tag_ownership.rs`（读 A 改 B → 归属提示；
+  同文件新 tag → 正常）。已知事实：read_file 尾标本身已携带 path
+  （`[content-tag:XXXX path:...]`），registry 的价值在**服务端真值**——
+  模型仍会拿错 tag，归属提示在引擎侧给出权威指认。
 
 ### T4 决策记录（纯文档）
 
@@ -81,6 +92,8 @@
   理由：引擎含 trim 档，git 拒 ≠ 引擎错；dry_run 已提供「预览 + --check 自检」
   出口，由模型按需调用；强制前置会拖慢每次落盘并引入 git 可用性依赖。
 - **验收**：注释成文；无代码行为变化。
+- **实施记录（2026-11-26）**：决策注释已落在 apply_patch.rs 落盘点
+  （`atomic_write` 调用处），含 T1 对拍矩阵的交叉引用；无代码行为变化。
 
 ## 4. 非目标
 
