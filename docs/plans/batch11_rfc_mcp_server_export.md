@@ -114,3 +114,27 @@
   （env、cwd、日志走 stderr 的约定）。
 - `dtcode` 二进制的启动时间（宿主拉起是冷启动；`mcp serve` 需做最小装配——不
   装配 MCP 客户端连接、不做 gateway probe，避免拖慢宿主启动）。
+
+## 8. 实施记录
+
+### S1 协议骨架 + tools/list（2026-11-26）
+
+- 新增 `crates/cli/src/commands/mcp_serve.rs`：stdin 逐行 JSON-RPC 2.0 分派
+  （`initialize` / `notifications/initialized` / `ping` / `tools/list`；
+  未知方法 `-32601`、解析错误 `-32700`、通知一律无响应）。`tools/list` 从
+  registry 过滤 `read_only()` 直搬 schema；`initialize` 响应带
+  `capabilities.tools.listChanged=false` + `serverInfo` + `instructions`
+  （工作流约束：只读、path 限项目根、大结果落盘读文件）。
+- 挂载：`dtcode mcp serve`（`McpAction::Serve`，与 `mcp login/status/logout`
+  同组）。
+- 最小装配：`all_builtins_scoped(None, false, None, false)` +
+  `all_codegraph_tools()`——不连 MCP 客户端、不建 provider。**实测只读工具
+  28 个**。
+- 版本协商：支持 `2025-06-18` / `2025-03-26` / `2024-11-05`，未知回落
+  `2024-11-05`（§7 待证项，宿主实测后再收紧）。
+- 依赖：root tokio 加 `io-std` feature（异步 stdin/stdout）；无 lock 变更。
+- 单测 6 个（版本回显/回落、只读过滤、`-32601`、通知无响应、ping）；冒烟
+  实测：`initialize`/`notifications`/`ping`/`tools/list`/未知方法 五种
+  输入响应全部正确，日志走 stderr。
+- 遗留（S2）：`tools/call`、写工具 `allow_write` opt-in 配置、12KB 内联预算、
+  50s 硬超时、plan 缺省权限 posture。

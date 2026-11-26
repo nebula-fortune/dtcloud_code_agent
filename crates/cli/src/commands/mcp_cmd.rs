@@ -28,6 +28,8 @@ pub enum McpAction {
         /// 要登出的 server 名（与 `mcp login` 的参数一致）。
         server: String,
     },
+    /// 作为 MCP server 运行（stdio）：只读工具面暴露给上游宿主（batch11）。
+    Serve,
 }
 
 /// Run an `mcp` subcommand.
@@ -36,6 +38,7 @@ pub async fn run(action: McpAction) -> anyhow::Result<()> {
         McpAction::Login { server } => login(&server).await,
         McpAction::Status => status(),
         McpAction::Logout { server } => logout(&server),
+        McpAction::Serve => super::mcp_serve::serve().await,
     }
 }
 

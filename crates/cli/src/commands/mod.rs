@@ -16,6 +16,7 @@ pub mod fs_cache;
 pub mod init;
 pub mod login;
 pub mod mcp_cmd;
+pub mod mcp_serve;
 pub mod mcp_token_source;
 pub mod memory_cmd;
 pub mod model_api;
