@@ -238,6 +238,29 @@ GET  /daemon/automation/:id/runs
 - **盘点**：desktop 共 85 个 Tauri command（26 文件）。只有依赖进程内 agent 运行时的命令需要 daemon 分支：`tasks.rs`（task_create/subagent_run 进程内 `Agent::new`）与 `chat.rs`（M4 已切）。其余为本地资源类（fs/git/ssh/terminal）或静态/文件类（agents 的 md 读写、rules/skills/memory/mcp）——本质本地，不属切换范围。daemon 侧 `/daemon/bg`（GET/POST/cancel/DELETE）能力完整覆盖 tasks，**无需新端点**。
 - **切片 1（tasks）**：三命令双 transport——shared 模式 task_create → `POST /daemon/bg`（任务进 daemon 会话池，与 chat/automation 同池，stop 排空可感知）；list_tasks 合并内存表 + `GET /daemon/bg`；delete_task 对 `bg-{n}` 走 `DELETE /daemon/bg/{n}`。bg 契约无 title 字段：create 以 `{title}\n{prompt}` 首行前缀承载、list 侧首行还原——daemon 的 agent 收到含标题的 prompt（对任务理解反而更完整）。daemon 未运行时返回 `[daemon_off]` 前缀（与 chat.rs 约定一致，绝不隐式拉起）。TasksPanel 补「有 running 任务才轮询（5s）」——shared 无 task-event 推送的兜底，in_process 下也无害。
 - **剩余切片**：subagent_run（需 daemon 侧支持指定 agent——bg spawn 现仅收 prompt）；solo.rs（3 命令，待逐个判定是否运行时常驻）。
+- **切片 2 实施方案（subagent，待实施）**：
+  - *缺口*：`SessionManager::create_new()`（session_manager.rs:176）无定制参数；
+    `Agent::with_sandbox` 是 builder（消费 self），池里的 `Arc<Mutex<Agent>>`
+    需要后置 setter——因此 desktop 的 subagent preset（按 agent 类型的
+    system_prompt + 只读沙箱 `Sandbox::from_config(cwd, &[], &[], &[])`，
+    agents.rs）无法经 `/daemon/bg` 传达；直接切 = 子代理获得全量写权限，
+    **不可接受**。
+  - *方案*：
+    - **S2a（daemon 能力）**：`Agent` 加 `set_sandbox`（与 `set_system_prompt`
+      同型 setter）；`BgHub::spawn` 增 options `{ system_prompt: Option<String>,
+      read_only: bool, workspace_root: Option<String>, max_steps: Option<u32> }`
+      （read_only 时 daemon 侧构只读 Sandbox）；bg_api 透传。单测覆盖 options 生效。
+    - **S2b（desktop 接线）**：agents.rs 的 `subagent_run` shared 分支 →
+      `POST /daemon/bg` 携 options；in_process 不变。agent 类型→system_prompt
+      映射表**留在 desktop**（daemon 不做 preset 知识）。
+    - **S2c（UI 兜底）**：shared 模式无 `subagent-event` 推送（daemon bg 只有列表
+      查询）——SubagentPanel 需照 TasksPanel 的「running 才轮询」范式补兑底，
+      否则子代理面板在 shared 下不实时。
+  - *风险*：① **沙箱根错位**——desktop 与 daemon 的 cwd 可能不同（daemon 长驻），
+    只读沙箱必须以显式传入的 workspace_root 为根，不得用 daemon 进程 cwd；
+    ② max_steps/context 等 AgentConfig 字段同样需透传，否则用会话池默认值；
+    ③ agent preset 的 system_prompt 表若上移 daemon 会扩散知识面（本方案不迁移）。
+  - *工作量*：daemon 侧 ~80 行 + desktop ~40 行 + UI 轮询 ~15 行 + 测试/文档，0.5–1 天。
 - 单测：tasks.rs 纯函数 4 个（bg 行→TaskInfo、状态词表一致、缺 id 跳过、bg-id 解析）；门禁：src-tauri check/clippy/fmt、npm lint/test(216)/build、ratchet 83。
 
 ---
