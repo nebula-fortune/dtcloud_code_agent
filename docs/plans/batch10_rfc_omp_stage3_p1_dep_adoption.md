@@ -103,6 +103,21 @@ workspace：`rust-version = "1.89"`、`resolver = "2"`、`edition = "2021"`；
 - **S3 parse_cache 移植**：内容寻址（xxh64+长度+语言，命中逐字节复核）、
   按树内存 LRU、clock 票券思想移植进 codegraph（连同上游测试）；顺手清理
   repo_map/ast_search 的迁移债。门禁：`quality:quick`。
+- **S3 实施记录（2026-11-26）**：新增 `tool-codegraph/src/parse_cache.rs`
+  （**思想移植，非逐行搬运**——上游源文件不在本地，按笔记描述重新实现）：
+  内容寻址键 = SipHash64(content)+len+lang（omp 用 xxh64；改用 std 固定键
+  SipHash 零新依赖，命中以「调用方本次传入字节重算 key」校验，与逐字节
+  复核同效）；路径槽 current+previous 双缓冲（内容交替免重解析）；
+  generation 代次票券（omp clock ticket 的同步 API 适配）；预算按源码字节
+  近似树内存，默认 64 MiB，超预算按代次升序逐出其它路径；错误树不缓存。
+  5 单测（命中/内容变更+previous 晋升/跨路径不共享/预算逐出/同长度不同
+  内容不误命中）。接入面：ast.rs 五个解析消费函数（definitions/
+  identifier_lines/function_defs/call_sites/run_compiled_query+run_query）
+  全部穿 path 参数走缓存，7 个调用文件同步更新；ast_search/trace 系/
+  list_symbols/read_symbol/find_references 的重复解析收益直接生效。
+  **迁移债处置**：repo_map 仍是 regex 汇总性质（跨语言无 grammar 兜底），
+  强行 AST 化会改变输出行为，超出缓存范围——记录为后续评估项，不在
+  S3 强改。
 - **S4 ast_find / ast_edit 工具**：ast-grep-core 提供 AST 查询与改写两个
   新工具；**改写后强制 re-parse，语法错误直接拒绝输出**；新工具接入
   sandbox/permission gate 与 expect_tag 体系（复用 batch9 registry）。

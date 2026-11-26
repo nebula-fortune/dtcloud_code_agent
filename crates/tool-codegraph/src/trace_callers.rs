@@ -144,8 +144,8 @@ async fn scan_file_for_calls(path: &Path, graph: &mut HashMap<String, Vec<String
     // AST 主路径：函数范围 + 调用点都来自 tree-sitter（注释/字符串中的
     // 伪调用、缩进误判不再出现）；无 grammar 语言回落行扫描。
     if let Some(lang) = crate::ast::lang_for_path(path) {
-        let fns = crate::ast::function_defs(&content, lang);
-        for (callee, line) in crate::ast::call_sites(&content, lang) {
+        let fns = crate::ast::function_defs(&path.to_string_lossy(), &content, lang);
+        for (callee, line) in crate::ast::call_sites(&path.to_string_lossy(), &content, lang) {
             // 调用点所属函数：起始行 <= line 且 line <= 结束行的最内层
             // （起始行最大者）。函数体外的调用（顶层/测试宏内）归不到人，
             // 与 regex 时代"current_fn 为空时跳过"语义一致。

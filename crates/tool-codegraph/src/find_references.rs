@@ -156,7 +156,9 @@ async fn search_file(
     // 命中行集合：AST 语言用标识符级匹配（注释/字符串不误报），
     // 其余走 regex 行匹配。统一以 1-based 行号收集。
     let matched_lines: Vec<usize> = match symbol.and_then(|_| crate::ast::lang_for_path(path)) {
-        Some(lang) => crate::ast::identifier_lines(&content, symbol.unwrap(), lang),
+        Some(lang) => {
+            crate::ast::identifier_lines(&path.to_string_lossy(), &content, symbol.unwrap(), lang)
+        }
         None => lines
             .iter()
             .enumerate()

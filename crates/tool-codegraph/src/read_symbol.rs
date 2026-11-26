@@ -201,7 +201,7 @@ impl Tool for ReadSymbol {
         // （regex 关键字启发会漏 Rust `impl` 方法、误命中注释/字符串）。
         let start_line = crate::ast::lang_for_path(std::path::Path::new(&args.file_path))
             .and_then(|lang| {
-                crate::ast::definitions(&content, lang)
+                crate::ast::definitions(&args.file_path, &content, lang)
                     .into_iter()
                     .find(|d| d.name == args.symbol_name)
                     .map(|d| d.line - 1)

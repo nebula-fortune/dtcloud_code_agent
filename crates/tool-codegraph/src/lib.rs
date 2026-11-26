@@ -14,6 +14,7 @@ pub mod file_deps;
 pub mod find_references;
 pub mod list_symbols;
 pub mod lsp_query;
+pub mod parse_cache;
 pub mod read_symbol;
 pub mod repo_map;
 pub mod trace_callees;
