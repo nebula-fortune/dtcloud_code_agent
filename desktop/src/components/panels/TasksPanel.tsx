@@ -59,6 +59,17 @@ export function TasksPanel() {
     return () => { cancelled = true; unlisten?.(); };
   }, []);
 
+  // shared 模式（daemon 的 /daemon/bg）没有 task-event 推送：存在 running 任务
+  // 时轻量轮询列表补齐终态刷新（in_process 下事件已覆盖，轮询仅作兜底兜—
+  // 无 running 任务时不建定时器，空闲零开销）。
+  useEffect(() => {
+    if (!tasks.some((task) => task.status === "running")) return;
+    const timer = window.setInterval(() => { void load(); }, 5_000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load 每次渲染重建，
+    // 依赖 tasks 即可让轮询随 running 集合变化重建
+  }, [tasks]);
+
   const handleCreate = async () => {
     if (!newTitle.trim() || creating) return;
     setCreating(true);

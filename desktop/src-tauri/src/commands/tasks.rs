@@ -1,7 +1,19 @@
 //! 多任务并行命令。
+//!
+//! 双 transport（M4 工单①切片，RFC batch7 §D3 Desktop 行）：`[daemon].mode =
+//! "shared"` 时任务走 daemon 的 `/daemon/bg` 族（与 chat/automation 同会话池，
+//! 跨端可见、stop 排空可感知）；`in_process`（缺省）维持进程内直跑现状。
+//! daemon 未运行时返回 `[daemon_off]` 机器可读前缀（与 chat.rs 约定一致，
+//! 绝不隐式拉起 daemon）。
+//!
+//! 语义映射（daemon bg 契约无 title 字段）：create 把 `title` 作为 prompt
+//! 首段前缀存储（`{title}` 换行 `{prompt}`），list 侧首行还原 title——daemon
+//! 的 agent 收到含标题的 prompt，对任务理解反而更完整；id 统一 `bg-{n}` 前缀
+//! 避免与旧 `task-{n}` 混淆。
 
 use crate::commands::agent_components::build_agent_components;
 use crate::commands::state::AppState;
+use dtcloud_code_core::daemon_client::AttachClient;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -14,16 +26,75 @@ pub struct TaskInfo {
     pub created_at: u64,
 }
 
-/// 全局任务列表（进程内存中）。
+/// 全局任务列表（进程内存中；shared 模式下仅缓存 in_process 任务）。
 static TASKS: once_cell::sync::Lazy<
     tokio::sync::RwLock<std::collections::HashMap<String, TaskInfo>>,
 > = once_cell::sync::Lazy::new(|| tokio::sync::RwLock::new(std::collections::HashMap::new()));
 
 static TASK_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// daemon bg 行 → TaskInfo（纯函数，可测）：title 取 prompt 首行，余下为
+/// 真正的任务描述；状态词表与 in_process 完全一致（running/done/error）。
+fn task_info_from_bg_row(row: &serde_json::Value) -> Option<TaskInfo> {
+    let id = row.get("id")?.as_u64()?;
+    let prompt = row.get("prompt").and_then(|v| v.as_str()).unwrap_or("");
+    let status = row
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("running");
+    let first_line = prompt.lines().next().unwrap_or("").trim();
+    let title = if first_line.is_empty() {
+        format!("任务 {id}")
+    } else {
+        first_line.to_string()
+    };
+    let progress = match status {
+        "running" => 0.3,
+        "done" => 1.0,
+        _ => 0.0,
+    };
+    Some(TaskInfo {
+        id: format!("bg-{id}"),
+        title,
+        status: status.to_string(),
+        progress,
+        // daemon bg 无时间戳：前端只做展示排序，全 0 时保持 bg 的 id 升序。
+        created_at: 0,
+    })
+}
+
+/// `bg-{n}` → daemon 侧 usize id；非 bg 前缀返回 None（旧 in_process 任务）。
+fn bg_id_from_task_id(task_id: &str) -> Option<usize> {
+    task_id.strip_prefix("bg-")?.parse().ok()
+}
+
+/// daemon 未运行/请求失败 → 带 `[daemon_off]` 前缀的错误（与 chat.rs 约定）。
+fn daemon_err(e: impl std::fmt::Display) -> String {
+    format!("[daemon_off] {e}")
+}
+
 /// 创建并行任务。
 #[tauri::command]
 pub async fn task_create(app: AppHandle, title: String, prompt: String) -> Result<String, String> {
+    // shared：任务进 daemon BgManager（同会话池）；title 以首行前缀承载。
+    if super::daemon::is_shared_mode().await {
+        let merged = format!("{title}\n{prompt}");
+        let body = serde_json::json!({ "prompt": merged }).to_string();
+        let (code, value) = AttachClient
+            .request_json("POST", "/daemon/bg", Some(&body))
+            .await
+            .map_err(daemon_err)?;
+        if !(200..300).contains(&code) {
+            let msg = value
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown daemon error");
+            return Err(format!("daemon 拒绝创建任务（{code}）：{msg}"));
+        }
+        let id = value.get("id").and_then(|v| v.as_u64()).unwrap_or_default();
+        return Ok(format!("bg-{id}"));
+    }
+
     let id = format!(
         "task-{}",
         TASK_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
@@ -163,18 +234,90 @@ async fn update_task_status(id: &str, status: &str, progress: f32) {
     }
 }
 
-/// 列出所有任务。
+/// 列出所有任务。shared 模式下以 daemon 的 bg 列表为准（与 in_process 的
+/// 内存表合并——切换模式时旧任务仍可见）。
 #[tauri::command]
 pub async fn list_tasks() -> Result<Vec<TaskInfo>, String> {
-    let tasks = TASKS.read().await;
-    let mut list: Vec<TaskInfo> = tasks.values().cloned().collect();
+    let mut list: Vec<TaskInfo> = {
+        let tasks = TASKS.read().await;
+        tasks.values().cloned().collect()
+    };
+    if super::daemon::is_shared_mode().await {
+        let (code, value) = AttachClient
+            .request_json("GET", "/daemon/bg", None)
+            .await
+            .map_err(daemon_err)?;
+        if !(200..300).contains(&code) {
+            return Err(format!("daemon 任务列表失败（{code}）"));
+        }
+        let rows = value
+            .get("backgrounds")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        list.extend(rows.iter().filter_map(task_info_from_bg_row));
+    }
     list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     Ok(list)
 }
 
-/// 删除任务。
+/// 删除任务。`bg-{n}` 走 daemon 的 DELETE /daemon/bg/{n}（丢弃会话），
+/// 其余仍删进程内表项。
 #[tauri::command]
 pub async fn delete_task(id: String) -> Result<(), String> {
+    if let Some(bg_id) = bg_id_from_task_id(&id) {
+        let (code, _value) = AttachClient
+            .request_json("DELETE", &format!("/daemon/bg/{bg_id}"), None)
+            .await
+            .map_err(daemon_err)?;
+        if !(200..300).contains(&code) {
+            return Err(format!("daemon 拒绝删除任务（{code}）"));
+        }
+        return Ok(());
+    }
     TASKS.write().await.remove(&id);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bg_row_maps_to_task_info_with_first_line_title() {
+        let row = serde_json::json!({
+            "id": 3,
+            "prompt": "修复登录 bug\n详细描述：点击后无响应",
+            "status": "running",
+            "error": null
+        });
+        let info = task_info_from_bg_row(&row).expect("合法的 bg 行必须可映射");
+        assert_eq!(info.id, "bg-3");
+        assert_eq!(info.title, "修复登录 bug");
+        assert_eq!(info.status, "running");
+        assert!((info.progress - 0.3).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn bg_row_status_vocab_matches_in_process() {
+        for (status, progress) in [("done", 1.0), ("error", 0.0), ("running", 0.3)] {
+            let row = serde_json::json!({ "id": 1, "prompt": "x", "status": status });
+            let info = task_info_from_bg_row(&row).expect("合法行");
+            assert_eq!(info.status, status);
+            assert!((info.progress - progress).abs() < f32::EPSILON);
+        }
+    }
+
+    #[test]
+    fn bg_row_without_id_is_skipped() {
+        let row = serde_json::json!({ "prompt": "x", "status": "done" });
+        assert!(task_info_from_bg_row(&row).is_none());
+    }
+
+    #[test]
+    fn bg_id_parsing_only_accepts_bg_prefix() {
+        assert_eq!(bg_id_from_task_id("bg-7"), Some(7));
+        assert_eq!(bg_id_from_task_id("task-7"), None);
+        assert_eq!(bg_id_from_task_id("bg-x"), None);
+    }
 }

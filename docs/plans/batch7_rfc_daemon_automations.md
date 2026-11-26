@@ -233,6 +233,13 @@ GET  /daemon/automation/:id/runs
 - **门禁**：全套 playwright 23 passed（旧 21 + 新 2，35s）；workspace lib 测试失败项=环境基线（bash 28 + config device 2）零新增；clippy 根+tauri、fmt、ratchet 83、npm test/lint/build 全绿。
 - **安全补齐（同轮顺带）**：e2e 落地过程中证实 `/daemon/whoami|status|stop` 在 TCP 面无鉴权（automation 路由有，daemon_routes 没有）——stop 是有副作用的危险路由（同机任意进程可 DoS daemon）。修复：`daemon_routes(tcp_face)` 拆层，TCP 面 stop 叠 `require_session`（与 automation 同范式），IPC 面不变（OS DACL 保护）；whoami/status 是只读低危保持公开（无凭据就绪探测依赖；会话数据本体在 /api/* 下仍受 cookie 保护）。daemon.rs +2 单测（TCP 面 401/cookie 放行、IPC 面直通），e2e 补 stop 401 回归断言。
 
+### 工单①（Desktop 完整切换）盘点与切片 1（2026-11-26）
+
+- **盘点**：desktop 共 85 个 Tauri command（26 文件）。只有依赖进程内 agent 运行时的命令需要 daemon 分支：`tasks.rs`（task_create/subagent_run 进程内 `Agent::new`）与 `chat.rs`（M4 已切）。其余为本地资源类（fs/git/ssh/terminal）或静态/文件类（agents 的 md 读写、rules/skills/memory/mcp）——本质本地，不属切换范围。daemon 侧 `/daemon/bg`（GET/POST/cancel/DELETE）能力完整覆盖 tasks，**无需新端点**。
+- **切片 1（tasks）**：三命令双 transport——shared 模式 task_create → `POST /daemon/bg`（任务进 daemon 会话池，与 chat/automation 同池，stop 排空可感知）；list_tasks 合并内存表 + `GET /daemon/bg`；delete_task 对 `bg-{n}` 走 `DELETE /daemon/bg/{n}`。bg 契约无 title 字段：create 以 `{title}\n{prompt}` 首行前缀承载、list 侧首行还原——daemon 的 agent 收到含标题的 prompt（对任务理解反而更完整）。daemon 未运行时返回 `[daemon_off]` 前缀（与 chat.rs 约定一致，绝不隐式拉起）。TasksPanel 补「有 running 任务才轮询（5s）」——shared 无 task-event 推送的兜底，in_process 下也无害。
+- **剩余切片**：subagent_run（需 daemon 侧支持指定 agent——bg spawn 现仅收 prompt）；solo.rs（3 命令，待逐个判定是否运行时常驻）。
+- 单测：tasks.rs 纯函数 4 个（bg 行→TaskInfo、状态词表一致、缺 id 跳过、bg-id 解析）；门禁：src-tauri check/clippy/fmt、npm lint/test(216)/build、ratchet 83。
+
 ---
 
 ## 5. 分期与工时（对应任务 ⑧；合计 40h，对齐计划文档 Batch 7.2）
