@@ -29,6 +29,7 @@ mod memory_tools;
 mod move_file;
 mod open_file;
 pub mod output_clean;
+mod pattern_matcher;
 mod ranked_find;
 mod service_ready;
 mod walk;

@@ -15,10 +15,10 @@
 //! 全条件未满足则等到 `timeout_ms`，返回各条件的诊断（扫描行数/连接次数/
 //! PID 状态），模型据此判断下一步（加日志、换端口、查崩溃）。
 
+use crate::pattern_matcher::PatternMatcher;
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
-use grep_matcher::Matcher;
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -163,15 +163,12 @@ impl Tool for ServiceReady {
             )));
         }
 
-        // 就绪正则走降级链（S2）：坏 pattern 不阻塞等待。
-        let matcher = args.ready_pattern.as_ref().map(|p| {
-            let compiled = dtcloud_code_core::pattern::compile_search_pattern(p);
-            grep_regex::RegexMatcherBuilder::new()
-                .build(&compiled.pattern)
-                .map_err(|e| {
-                    dtcloud_code_core::error::CoreError::ToolError(format!("invalid pattern: {e}"))
-                })
-        });
+        // 就绪正则走降级链（S2 + S6 第三级 PCRE2）：坏 pattern 不阻塞等待，
+        // 档位决定引擎（regex 各级 / PCRE2）。
+        let matcher = args
+            .ready_pattern
+            .as_ref()
+            .map(|p| PatternMatcher::compile(p));
         let matcher = match matcher {
             Some(m) => Some(m?),
             None => None,
@@ -226,7 +223,7 @@ impl Tool for ServiceReady {
                                     seg
                                 };
                                 log_lines_scanned += 1;
-                                if m.is_match(line).unwrap_or(false) {
+                                if m.is_match(line) {
                                     let text = String::from_utf8_lossy(line);
                                     return Ok(format!(
                                         "Service ready (log match in {path}): {text}"

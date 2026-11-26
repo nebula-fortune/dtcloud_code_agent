@@ -65,7 +65,7 @@ workspace：`rust-version = "1.89"`、`resolver = "2"`、`edition = "2021"`；
 - **D3 pcre2 是否首期引入**：推荐 **首期不引入**（降级链第三级 PCRE2 可以
   后补；先省 CI C 工具链风险与 10 crates）。S2 降级链先实现到
   `regex::escape` 字面量兜底（五级链缺第三级），pcre2 作为独立小切片随 D4
-  验证后补。
+  验证后补。——已于 2026-11-26 由 S6 切片后补（见 §5 记录）。
 - **D4 CI 工具链待证**：pcre2-sys 的 cc 编译在本机通过；**CI runner 是否有
   MSVC Build Tools 未验证**——引入 pcre2 前必须在 CI 实测一次。
 
@@ -137,6 +137,16 @@ workspace：`rust-version = "1.89"`、`resolver = "2"`、`edition = "2021"`；
   （多节点列表 pattern），真正 PatternError 极罕见；Rust 语句级 pattern（let 非 item）
   靠 ERROR 单子节点下降命中；Go 顶层裸表达式 ERROR 形状不稳定（可能不下降→0 命中）
   且多顶层项报 MultipleNodes——文档与描述注明 statement 级 pattern 需包在合法程序节点内。
+- **S6 pcre2 第三级（D3 后补切片，2026-11-26）**：`core::pattern` 第 3 级接线——
+  regex 不认但 PCRE2 认的语法（lookaround/反向引用等）用**原始** pattern 过 PCRE2
+  （第 2 级产物只服务 regex 引擎；PCRE2 自把不成量词的 `{` 按字面量处理），
+  degraded="pcre2"，永不报错语义不变；`tool-builtin` 新增 `pattern_matcher.rs`
+  （枚举 PatternMatcher：Regex/Pcre2 分支——grep_matcher::Matcher 泛型默认方法
+  非 dyn 安全，两个消费方只用 is_match，枚举最小化接线面）。pcre2 "=0.2.11"/
+  pcre2-sys 0.2.10 仅声明 edition 2024、无 rust-version 字段，与 MSRV 1.89 兼容
+  （grep-* 1.96 的问题不适用）；C 工具链本机 MSVC 已实测（§2），Linux runner
+  gcc 由本切片 PR CI 实证（D4 闭环载体）。ranked_find 的字面量交替 pattern
+  不走降级链，不接引擎分支。
 - **S5 service_ready + ranked_find**（纯自研）：日志 offset 起始正则 +
   回环 TCP + PID 探测三合一工具；ranked_find 关键词→文件排序（IDF clamp +
   路径加成 + coverage + 5 秒预算）。门禁：`quality:quick`。
@@ -154,6 +164,7 @@ workspace：`rust-version = "1.89"`、`resolver = "2"`、`edition = "2021"`；
 
 ## 7. 待证项残留
 
-- CI 是否具备 pcre2 C 编译工具链（D4）。
+- **CI 是否具备 pcre2 C 编译工具链（D4）——由 S6 PR CI 实证**（ubuntu runner
+  自带 gcc；Windows 发布构建的 MSVC 已在 §2 本机实测）。
 - release/lto profile 下 pin 全集的体积增量（ qualitatively：pcre2 C 库
   ~1–2MB、tree-sitter 已在基线；精确数字引入 pcre2 时再测）。
