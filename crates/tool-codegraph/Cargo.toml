@@ -18,6 +18,8 @@ reqwest = { workspace = true }
 html2text = "0.12"
 # tree-sitter 及语法声明已上收根 [workspace.dependencies]（batch10 S1）
 tree-sitter.workspace = true
+# batch10 S4：ast-grep pattern DSL 检索与结构化改写（版本对齐拍板 D2）
+ast-grep-core.workspace = true
 tree-sitter-rust.workspace = true
 tree-sitter-python.workspace = true
 tree-sitter-javascript.workspace = true
