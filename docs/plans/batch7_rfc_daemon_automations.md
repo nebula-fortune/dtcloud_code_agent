@@ -265,7 +265,12 @@ GET  /daemon/automation/:id/runs
     既有于 config.rs，直接复用）+ BgHub::spawn(prompt, BgSpawnOptions{system_prompt,
     read_only_root, max_steps}) + /daemon/bg handler 透传；单测 2 个（core setter、
     handler 携 options 入池）。严格零行为变更：缺省 Default 等价旧路径。
-    S2b（desktop 接线）/S2c（UI 轮询兜底）待做。
+    **S2b 已落地（2026-11-26）**：`subagent_run` shared 分支——preset 映射提为
+    `subagent_system_prompt`（表留 desktop），经 `/daemon/bg` 传 system_prompt +
+    只读沙箱根（显式 current_dir）+ max_steps=5；in_process 路径不变。**S2c 经核实
+    不需要**：`subagentRun`/`onSubagentEvent` 在 tauri.ts 只有导出、全前端无调用方，
+    不存在「shared 模式下 UI 失去实时性」的面；未来若做进度面板，按 TasksPanel
+    的「running 才轮询 /daemon/bg」范式即可。至此工单① 切片 2（subagent）完成。
 - 单测：tasks.rs 纯函数 4 个（bg 行→TaskInfo、状态词表一致、缺 id 跳过、bg-id 解析）；门禁：src-tauri check/clippy/fmt、npm lint/test(216)/build、ratchet 83。
 
 ---
