@@ -23,8 +23,8 @@ async-trait = { workspace = true }
 glob.workspace = true
 regex.workspace = true
 # P1 依赖收编（RFC batch10 S2）：ripgrep 系检索引擎 + ignore 目录遍历；
-# 版本 pin 与 MSRV 纪律见根 Cargo.toml。grep-searcher 未用（omp 自身也自研
-# 扫描器；searcher 的上下文窗口回调无法逐字节复现既有输出格式，RFC 实施记录）。
+# 版本 pin 与 MSRV 纪律见根 Cargo.toml。grep-searcher 未用（omp 自身也自研扫描器；
+# searcher 的上下文窗口回调无法逐字节复现既有输出格式，RFC 实施记录）。
 grep-matcher.workspace = true
 grep-regex.workspace = true
 ignore.workspace = true
@@ -32,3 +32,10 @@ base64 = { workspace = true }
 tempfile.workspace = true
 memchr.workspace = true
 trash = { workspace = true }
+# service_ready PID 存活探测（RFC batch10 S5）：unix kill(pid,0) / Windows
+# OpenProcess 纯 FFI。workspace 的 windows-sys 声明已含所需 features。
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
