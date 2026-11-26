@@ -136,6 +136,8 @@ pub async fn setup_provider_and_registry(
     // Register the "openai" + "claude" provider factories (idempotent).
     dtcloud_code_provider_openai::register();
     dtcloud_code_provider_claude::register();
+    // echo：e2e / 本地联调用（配置显式 kind="echo" 才选中，正常配置不经过）。
+    dtcloud_code_provider_echo::register();
 
     // ── FallbackProvider 注入（阶段 9：全链路单点覆盖）──
     //
