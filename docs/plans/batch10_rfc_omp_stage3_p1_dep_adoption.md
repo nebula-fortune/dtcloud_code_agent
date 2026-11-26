@@ -115,9 +115,19 @@ workspace：`rust-version = "1.89"`、`resolver = "2"`、`edition = "2021"`；
   identifier_lines/function_defs/call_sites/run_compiled_query+run_query）
   全部穿 path 参数走缓存，7 个调用文件同步更新；ast_search/trace 系/
   list_symbols/read_symbol/find_references 的重复解析收益直接生效。
-  **迁移债处置**：repo_map 仍是 regex 汇总性质（跨语言无 grammar 兜底），
+  **迁移债处置**：~~repo_map 仍是 regex 汇总性质（跨语言无 grammar 兜底）~~
   强行 AST 化会改变输出行为，超出缓存范围——记录为后续评估项，不在
   S3 强改。
+  **评估结论（2026-11-26，评估项关闭——原文描述与代码事实不符）**：repo_map
+  自引入提交 `0f1cbdb1`（「Aider 路线，tree-sitter + PageRank 补 ast_grep
+  待办」）起即为完整 AST 实现——6 语言（Rust/Python/JS/TS/TSX/Go）各用
+  grammar 自带 `TAGS_QUERY` 提取符号（`QueryCursor` + capture 分类），
+  file-level 引用聚合 + PageRank + 进程级 path+mtime 缓存（1024 文件上限，
+  `71245f58` 限界）；**不存在 regex 汇总版本**，无需 AST 化。真实可选增强
+  （非缺陷，均不立项）：① 语言覆盖仅 6 种，Java/Ruby/C#/Kotlin 等被
+  `collect_sources` 跳过无 grammar 兑底——按用户仓型再议是否加 grammar
+  依赖；② repo_map 的 Tag 级 path+mtime 缓存与 S3 parse_cache（语法树级、
+  内容寻址）并存——缓存对象不同（Tag vs Tree），不强行统一。
 - **S4 ast_find / ast_edit 工具**：ast-grep-core 提供 AST 查询与改写两个
   新工具；**改写后强制 re-parse，语法错误直接拒绝输出**；新工具接入
   sandbox/permission gate 与 expect_tag 体系（复用 batch9 registry）。
