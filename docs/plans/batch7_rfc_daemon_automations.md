@@ -231,6 +231,7 @@ GET  /daemon/automation/:id/runs
 - **spec 两个用例**：① 两个 browser context attach 同一 daemon——A 发消息等 echo 回复、B（storageState 复用）会话面板搜索可见同池、B 新建会话发 beta、`/api/sessions` 断言同池 ≥2；② automation 面板——清残留→侧栏「更多功能」→「定时任务」→ 新建（cron `*/3 * * * * *` 秒级 6 字段）→ API 轮询 runs 到 status=done → UI 执行历史可见 → 停用+删除。
 - **踩坑**：① daemon 的「新建」在侧栏 complementary 里，main 区同名按钮是对话的新会话；② `/daemon/automation` TCP 面有 require_session（D7 鉴权已落地），无 cookie 401；③ daemon 重启后旧 storageState cookie 全失效（session 在进程内存），必须与 token 一起清。
 - **门禁**：全套 playwright 23 passed（旧 21 + 新 2，35s）；workspace lib 测试失败项=环境基线（bash 28 + config device 2）零新增；clippy 根+tauri、fmt、ratchet 83、npm test/lint/build 全绿。
+- **安全补齐（同轮顺带）**：e2e 落地过程中证实 `/daemon/whoami|status|stop` 在 TCP 面无鉴权（automation 路由有，daemon_routes 没有）——stop 是有副作用的危险路由（同机任意进程可 DoS daemon）。修复：`daemon_routes(tcp_face)` 拆层，TCP 面 stop 叠 `require_session`（与 automation 同范式），IPC 面不变（OS DACL 保护）；whoami/status 是只读低危保持公开（无凭据就绪探测依赖；会话数据本体在 /api/* 下仍受 cookie 保护）。daemon.rs +2 单测（TCP 面 401/cookie 放行、IPC 面直通），e2e 补 stop 401 回归断言。
 
 ---
 

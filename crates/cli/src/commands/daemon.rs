@@ -196,11 +196,23 @@ pub(crate) async fn reject_new_turns_when_draining(
     next.run(request).await
 }
 
-fn daemon_routes() -> axum::Router {
+/// daemon 管理路由。`tcp_face=true`（--http loopback 面）时，有副作用的
+/// stop 叠 session 鉴权——D7 权限模型：IPC 面由 OS DACL 保护（仅当前用户），
+/// TCP 面本地任意进程可连，管理权不能裸露（同 automation_routes 的
+/// require_session 范式同构）。whoami/status 是只读低危（pid/version/
+/// uptime/busy 会话 id 快照），保持公开——无凭据就绪探测依赖这一点；
+/// 会话数据本体在 /api/* 下，仍受 cookie 保护。
+fn daemon_routes(tcp_face: bool) -> axum::Router {
+    let stop = axum::Router::new().route(STOP_PATH, axum::routing::post(stop_handler));
+    let stop = if tcp_face {
+        stop.layer(axum::middleware::from_fn(crate::webui::require_session))
+    } else {
+        stop
+    };
     axum::Router::new()
         .route(WHOAMI_PATH, axum::routing::get(whoami_handler))
         .route(STATUS_PATH, axum::routing::get(status_handler))
-        .route(STOP_PATH, axum::routing::post(stop_handler))
+        .merge(stop)
 }
 
 // ── IPC 连接服务（hyper-util auto Builder）────────────────────
@@ -350,7 +362,7 @@ pub async fn start(http: Option<String>) -> anyhow::Result<()> {
     // stop 排空经 agent 锁判 busy 等待在途 bg run，--force 取消全部。
     let bg_hub = super::bg_api::BgHub::new(Arc::clone(&state.manager));
 
-    let mut router = super::serve::build_app_ipc(state.clone()).merge(daemon_routes());
+    let mut router = super::serve::build_app_ipc(state.clone()).merge(daemon_routes(false));
     if let Some(st) = &automation {
         router = router.merge(super::automation_api::automation_routes(
             Arc::clone(st),
@@ -371,7 +383,7 @@ pub async fn start(http: Option<String>) -> anyhow::Result<()> {
         let tcp_listener = tokio::net::TcpListener::bind(addr).await?;
         println!("WebUI (daemon --http): {url}");
         let graceful = runtime.exit.clone().cancelled_owned();
-        let mut tcp_router = super::serve::build_app(state).merge(daemon_routes());
+        let mut tcp_router = super::serve::build_app(state).merge(daemon_routes(true));
         if let Some(st) = &automation {
             tcp_router = tcp_router.merge(super::automation_api::automation_routes(
                 Arc::clone(st),
@@ -835,7 +847,7 @@ mod tests {
     async fn daemon_router_serves_control_endpoints() {
         use tower::ServiceExt;
         let (runtime, _rx) = test_runtime();
-        let app = daemon_routes().layer(axum::Extension(runtime));
+        let app = daemon_routes(false).layer(axum::Extension(runtime));
 
         let res = app
             .clone()
@@ -883,7 +895,7 @@ mod tests {
     async fn stop_endpoint_enqueues_request() {
         use tower::ServiceExt;
         let (runtime, mut rx) = test_runtime();
-        let app = daemon_routes().layer(axum::Extension(runtime));
+        let app = daemon_routes(false).layer(axum::Extension(runtime));
 
         let res = app
             .oneshot(
@@ -907,6 +919,69 @@ mod tests {
         let req = rx.recv().await.expect("stop request must be enqueued");
         assert!(req.force);
         assert_eq!(req.timeout_secs, 7);
+    }
+
+    /// D7 权限模型（安全补齐）：TCP 面（--http loopback）的 stop 必须持有
+    /// session cookie——同机任意进程可连 loopback，无鉴权的 stop 就是裸露的
+    /// DoS 开关。IPC 面（tcp_face=false）不受影响（OS DACL 保护）。
+    #[tokio::test]
+    async fn tcp_face_stop_requires_session_cookie() {
+        use tower::ServiceExt;
+        let (runtime, mut rx) = test_runtime();
+        let app = daemon_routes(true).layer(axum::Extension(runtime));
+
+        // 无 cookie ⇒ 401（中间件在 handler 前拦截，StopRequest 不得入队）。
+        let res = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri(STOP_PATH)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), axum::http::StatusCode::UNAUTHORIZED);
+        assert!(rx.try_recv().is_err(), "未鉴权的 stop 不得入队");
+
+        // 带有效 session cookie ⇒ accepted（与 IPC 面同语义）。
+        let session = crate::webui::mint_session_token();
+        let res = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri(STOP_PATH)
+                    .header("cookie", format!("dtcode_webui={session}"))
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+        assert!(rx.try_recv().is_ok(), "鉴权的 stop 应入队");
+    }
+
+    /// IPC 面无 cookie 直通（对照：face=false 不叠鉴权，CLI 薄客户端无凭据
+    /// 依赖 OS DACL）。
+    #[tokio::test]
+    async fn ipc_face_stop_needs_no_cookie() {
+        use tower::ServiceExt;
+        let (runtime, mut rx) = test_runtime();
+        let app = daemon_routes(false).layer(axum::Extension(runtime));
+
+        let res = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri(STOP_PATH)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+        assert!(rx.try_recv().is_ok());
     }
 
     /// drain gate（D6-2②）：draining 时拒绝新 turn；非 turn 端点不受影响；
@@ -1053,7 +1128,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn ipc_face_serves_router_over_socket() {
         let (runtime, _rx) = test_runtime();
-        let app = daemon_routes().layer(axum::Extension(runtime));
+        let app = daemon_routes(false).layer(axum::Extension(runtime));
 
         #[cfg(windows)]
         let endpoint = format!(r"\\.\pipe\dtcloud-code-daemon-test-{}", std::process::id());
