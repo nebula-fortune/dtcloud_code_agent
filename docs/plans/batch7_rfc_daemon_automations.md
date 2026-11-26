@@ -271,6 +271,16 @@ GET  /daemon/automation/:id/runs
     不需要**：`subagentRun`/`onSubagentEvent` 在 tauri.ts 只有导出、全前端无调用方，
     不存在「shared 模式下 UI 失去实时性」的面；未来若做进度面板，按 TasksPanel
     的「running 才轮询 /daemon/bg」范式即可。至此工单① 切片 2（subagent）完成。
+  - *切片 3（solo）判定：**不切 daemon**（2026-11-26）*。solo 是两阶段交互式命令
+    （`solo_start` 规划：只读沙箱 + max_steps=10 + `plan` 事件流；`solo_confirm`
+    人工确认后执行；`solo_cancel` 取消）——与 daemon bg 的一次性后台任务模型
+    本质不匹配：① bg 无确认通道（automation 用 restricted posture 自动拒绝，
+    不是「等人点头」）；② 规划阶段的 `plan` 文本流是 desktop UI 的核心交互，
+    bg 只有列表轮询无法承载；③ 强行切需新增 daemon 端点族（plan/confirm/
+    execute + 事件流）与桌面确认握手协议，复杂度过高而收益低——solo 的会话是
+    一次性任务，不需要跨端可见的共享会话池。**结论：solo 保持 in_process，
+    不作为共享模式的切换目标**（与 fs/git/terminal 等本地资源类同类处置）。
+    工单① 主线至此完成（tasks ✅ / subagent ✅ / solo 判定非目标）。
 - 单测：tasks.rs 纯函数 4 个（bg 行→TaskInfo、状态词表一致、缺 id 跳过、bg-id 解析）；门禁：src-tauri check/clippy/fmt、npm lint/test(216)/build、ratchet 83。
 
 ---
