@@ -305,6 +305,7 @@ fn mcp_on_demand_mode_falls_back_to_auto_on_bogus_value() {
         on_demand: "yes-please".to_string(),
         disclosure_threshold: 3,
         startup_timeout_seconds: 10,
+        server_allow_write: false,
     };
     assert_eq!(m.on_demand_mode(), "auto");
     assert_eq!(McpConfig::default().on_demand_mode(), "auto");
@@ -312,7 +313,8 @@ fn mcp_on_demand_mode_falls_back_to_auto_on_bogus_value() {
         McpConfig {
             on_demand: "always".to_string(),
             disclosure_threshold: 0,
-            startup_timeout_seconds: 10
+            startup_timeout_seconds: 10,
+            server_allow_write: false,
         }
         .on_demand_mode(),
         "always"
@@ -321,7 +323,8 @@ fn mcp_on_demand_mode_falls_back_to_auto_on_bogus_value() {
         McpConfig {
             on_demand: "off".to_string(),
             disclosure_threshold: 0,
-            startup_timeout_seconds: 10
+            startup_timeout_seconds: 10,
+            server_allow_write: false,
         }
         .on_demand_mode(),
         "off"

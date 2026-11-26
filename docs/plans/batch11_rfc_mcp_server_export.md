@@ -138,3 +138,21 @@
   输入响应全部正确，日志走 stderr。
 - 遗留（S2）：`tools/call`、写工具 `allow_write` opt-in 配置、12KB 内联预算、
   50s 硬超时、plan 缺省权限 posture。
+
+### S2 tools/call + 权限 + 预算（2026-11-26）
+
+- `tools/call`：`registry.get(name)` → 未知工具 `-32602`；写工具（`read_only()==false`）在
+  `server_allow_write=false` 时直接 `isError`（文案指明开启方式），**不暴露也不执行**；
+  执行走 `Tool::execute` + 50s 硬超时（`tokio::time::timeout`），失败/超时按 MCP 语义回
+  `result.isError=true`（非 JSON-RPC error）。
+- **12KB 内联预算**：结果超 `INLINE_BYTES` 落盘到临时目录（`dtcode-mcp/<tool>-<ts>.txt`，
+  `spawn_blocking` 写盘），响应回 `Full output: <path>` + 60 行预览；
+  落盘失败退化为截断内联，绝不丢结果。
+- **配置字段名调整**：RFC 原文写 `[mcp_server].allow_write`，实施改为
+  `[mcp].server_allow_write`——避免新造顶层段，与 `on_demand` 等同段管理；
+  缺省 `false`（`serde(default)` 向后兼容，旧配置零影响）。
+- 单测 13 个（新增：写工具默认拒/opt-in 放行、`tools/list` 写工具可见性随开关、
+  大输出落盘内容完整、超时错误文案、未知工具 `-32602`）。
+- 冒烟实测：`read_file` 成功（含 content-tag 标注）、`write_file` 被拒、29KB
+  输出落盘回路径 + 预览。
+- 遗留（S3）：README（宿主配置示例）、`dtcode mcp serve --help` 文案、冒烟脚本。
