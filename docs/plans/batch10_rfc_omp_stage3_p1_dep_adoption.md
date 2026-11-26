@@ -122,6 +122,21 @@ workspace：`rust-version = "1.89"`、`resolver = "2"`、`edition = "2021"`；
   新工具；**改写后强制 re-parse，语法错误直接拒绝输出**；新工具接入
   sandbox/permission gate 与 expect_tag 体系（复用 batch9 registry）。
   门禁：`quality:quick` + 新工具 fixture。
+- **S4 实施记录（2026-11-26）**：新增 `tool-codegraph/src/ast_grep_lang.rs`
+  （core 0.39.9 只带引擎不带语言——`Language`/`LanguageExt` 按 `ast::Lang` 实装，
+  grammar 与 ast.rs 同源同代 tree-sitter 0.25，无第二份解析栈；Rust/Python/Go 的
+  `pre_process_pattern` 把元变量 `$` 换成 expando `_`，JS/TS 家族 `$` 本身合法）+
+  `ast_find.rs`（omp discovery.rs 语义：1-based 行/列 + 字节偏移、captures、
+  next_offset 跨文件分页、5s 预算+截断标注）+ `ast_edit.rs`（omp structural.rs
+  语义：改写前 pre-parse 校验 + 改写后强制 re-parse，任一有语法错误整体拒绝；
+  单趟 replace_all + 逆序 splice；max_edits 超限整体拒绝不给部分应用；
+  纯 CRLF 保持；expect_tag 陈旧校验复用 batch9 content_tag；预览优先，apply=true 才写盘）。
+  工具接入既有 registry（all_codegraph_tools 13→15）；读类 read_only=true /
+  写类 read_only=false 走既有权限门禁分类。22 新单测。
+  **关键实测**：ast-grep pattern 高度容错——语法非法片段经 ERROR 恢复仍能编译
+  （多节点列表 pattern），真正 PatternError 极罕见；Rust 语句级 pattern（let 非 item）
+  靠 ERROR 单子节点下降命中；Go 顶层裸表达式 ERROR 形状不稳定（可能不下降→0 命中）
+  且多顶层项报 MultipleNodes——文档与描述注明 statement 级 pattern 需包在合法程序节点内。
 - **S5 service_ready + ranked_find**（纯自研）：日志 offset 起始正则 +
   回环 TCP + PID 探测三合一工具；ranked_find 关键词→文件排序（IDF clamp +
   路径加成 + coverage + 5 秒预算）。门禁：`quality:quick`。

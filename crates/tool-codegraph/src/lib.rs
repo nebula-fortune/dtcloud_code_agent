@@ -1,13 +1,17 @@
 //! Code graph tools: `list_symbols`, `read_symbol`, `find_references`, `trace_callers`,
 //! `trace_callees`, `trace_chain`, `file_deps`, `blast_radius`, `web_search`, `web_fetch`,
-//! `lsp_query`, `repo_map`.
+//! `lsp_query`, `repo_map`, `ast_search`, `ast_find`, `ast_edit`.
 //!
-//! Note on the AST split: `repo_map` is the **only** tool here built on real
-//! tree-sitter grammars (using each grammar's bundled `TAGS_QUERY`). The other
-//! symbol/call-graph tools (`list_symbols`, `trace_callers`, `trace_callees`,
-//! `blast_radius`) remain regex-based — `repo_map` does not migrate them.
+//! Note on the AST split: `repo_map`/`ast_search`/`ast_find`/`ast_edit` are built on
+//! real tree-sitter grammars (repo_map/ast_search via each grammar's bundled `TAGS_QUERY` /
+//! S-expression queries; ast_find/ast_edit via the ast-grep-core bridge in `ast_grep_lang`).
+//! The symbol/call-graph tools (`list_symbols`, `trace_callers`, `trace_callees`,
+//! `blast_radius`) remain regex-based — they are not migrated (see batch10 S3 实施记录).
 
 pub mod ast;
+pub mod ast_edit;
+pub mod ast_find;
+pub mod ast_grep_lang;
 pub mod ast_search;
 pub mod blast_radius;
 pub mod file_deps;
@@ -44,6 +48,8 @@ pub fn all_codegraph_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(lsp_query::LspQuery),
         Arc::new(repo_map::RepoMap),
         Arc::new(ast_search::AstSearch),
+        Arc::new(ast_find::AstFind),
+        Arc::new(ast_edit::AstEdit),
     ]
 }
 
@@ -54,7 +60,7 @@ mod tests {
     #[test]
     fn test_all_codegraph_tools_count() {
         let tools = all_codegraph_tools();
-        assert_eq!(tools.len(), 13);
+        assert_eq!(tools.len(), 15);
     }
 
     #[test]
