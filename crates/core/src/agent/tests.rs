@@ -1951,3 +1951,12 @@ async fn regenerate_last_turn_errors_without_user_message() {
     assert_eq!(session_store::load_session(&sid).unwrap().len(), 1);
     let _ = session_store::delete_session(&sid);
 }
+
+#[test]
+fn set_max_steps_overrides_pooled_agent_config() {
+    // 工单① 切片 2：/daemon/bg 的 subagent preset 对池内 agent 后置设置
+    // max_steps（helper 初始为 1）。
+    let mut agent = make_agent_with_registry(1, 0, Arc::new(Registry::new()));
+    agent.set_max_steps(5);
+    assert_eq!(agent.config.max_steps, 5);
+}

@@ -34,6 +34,20 @@ pub(crate) struct BgHub {
     manager_pool: Arc<dtcloud_code_core::session_manager::SessionManager>,
 }
 
+/// bg spawn 的可选定制（工单① 切片 2：subagent preset 经 `/daemon/bg` 落地）。
+/// 缺省 `Default` 完全等价于旧行为（会话池默认配置）。
+#[derive(Debug, Default, Clone)]
+pub(crate) struct BgSpawnOptions {
+    /// 覆盖会话池默认 system prompt（subagent 类型预设由调用方决定）。
+    pub system_prompt: Option<String>,
+    /// 只读沙箱根：Some(root) 时构 `Sandbox::from_config(root, &[],&[],&[])`
+    /// （全只读）。**必须是调用方显式传入的工作区根**——daemon 进程的 cwd
+    /// 与调用方 workspace 可能不同（长驻进程），不得隐式用 daemon cwd。
+    pub read_only_root: Option<String>,
+    /// 覆盖单轮最大步数。
+    pub max_steps: Option<u32>,
+}
+
 impl BgHub {
     /// 装配：启动完成回报泵（completion channel → manager.update_status，
     /// 让任务终态落回会话表，范式同 REPL bg_rx 循环）。
@@ -59,7 +73,11 @@ impl BgHub {
     /// （二者语义不同：前者 409，后者 5xx——评审「值得考虑」#2：不把
     /// create_new 失败混报成 slots full）。满槽判定与 spawn 在同一锁
     /// 临界区内，并发 spawn 不会越过 16 上限。
-    pub async fn spawn(&self, prompt: String) -> Result<usize, BgSpawnError> {
+    pub async fn spawn(
+        &self,
+        prompt: String,
+        options: BgSpawnOptions,
+    ) -> Result<usize, BgSpawnError> {
         let mut manager = self.manager.lock().await;
         if manager.is_full() {
             return Err(BgSpawnError::SlotsFull);
@@ -69,6 +87,21 @@ impl BgHub {
             .create_new()
             .await
             .map_err(|e| BgSpawnError::Pool(e.to_string()))?;
+        // 定制池内 agent（subagent preset）：create_new 不接定制参数，
+        // 用后置 setter 注入（Agent::set_system_prompt/set_sandbox/set_max_steps）。
+        {
+            let mut guard = agent.lock().await;
+            if let Some(system_prompt) = options.system_prompt {
+                guard.set_system_prompt(system_prompt);
+            }
+            if let Some(root) = options.read_only_root {
+                let sandbox = dtcloud_code_permission::Sandbox::from_config(&root, &[], &[], &[]);
+                guard.set_sandbox(Some(std::sync::Arc::new(sandbox)));
+            }
+            if let Some(max_steps) = options.max_steps {
+                guard.set_max_steps(max_steps);
+            }
+        }
         Ok(manager.spawn(prompt, agent, self.tx.clone()))
     }
 
@@ -160,7 +193,23 @@ async fn spawn_bg_handler(
             axum::Json(serde_json::json!({ "error": "prompt is required" })),
         ));
     }
-    match hub.spawn(prompt.clone()).await {
+    // 工单① 切片 2：subagent preset 可选字段（缺省完全等价于旧行为）。
+    // read_only_root 由调用方显式传工作区根——不用 daemon cwd（可能不同）。
+    let options = BgSpawnOptions {
+        system_prompt: body
+            .get("system_prompt")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        read_only_root: body
+            .get("read_only_root")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        max_steps: body
+            .get("max_steps")
+            .and_then(|v| v.as_u64())
+            .map(|n| n as u32),
+    };
+    match hub.spawn(prompt.clone(), options).await {
         Ok(id) => Ok(axum::Json(
             serde_json::json!({ "id": id, "prompt": prompt }),
         )),
@@ -383,11 +432,32 @@ mod tests {
         assert_eq!(code, 401);
     }
 
+    /// 工单① 切片 2：subagent preset 字段（system_prompt / read_only_root /
+    /// max_steps）经 `/daemon/bg` 透传不炸、正常入池（IPC 面无 cookie）。
+    #[tokio::test]
+    async fn spawn_with_subagent_options_is_accepted() {
+        let hub = test_hub().await;
+        let app = bg_routes(hub, false);
+        let workspace = std::env::temp_dir().to_string_lossy().to_string();
+        let body = serde_json::json!({
+            "prompt": "review subagent task",
+            "system_prompt": "You are a code review subagent.",
+            "read_only_root": workspace,
+            "max_steps": 5
+        });
+        let (code, v) = send(app, "POST", "/daemon/bg", Some(body)).await;
+        assert_eq!(code, 200);
+        assert!(v["id"].as_u64().is_some(), "携 options 的 spawn 应正常入池");
+    }
+
     /// status 终态经完成回报泵落回 manager（update_status）。
     #[tokio::test]
     async fn completion_pump_lands_terminal_status() {
         let hub = test_hub().await;
-        let id = hub.spawn("slow task".to_string()).await.expect("slot");
+        let id = hub
+            .spawn("slow task".to_string(), BgSpawnOptions::default())
+            .await
+            .expect("slot");
         // SlowProvider 300ms 后 Done；泵将其写回。
         let mut done = false;
         for _ in 0..40 {

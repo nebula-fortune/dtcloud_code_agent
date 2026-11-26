@@ -904,6 +904,11 @@ impl Agent {
         &self.config.system_prompt
     }
 
+    /// 覆盖单轮最大步数（池内 agent 的 subagent preset 用；0 = 不限）。
+    pub fn set_max_steps(&mut self, max_steps: u32) {
+        self.config.max_steps = max_steps;
+    }
+
     /// Get a reference to the session.
     #[must_use]
     pub fn session(&self) -> &Session {
