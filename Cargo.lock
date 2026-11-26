@@ -110,6 +110,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ast-grep-core"
+version = "0.39.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "057ae90e7256ebf85f840b1638268df0142c9d19467d500b790631fd301acc27"
+dependencies = [
+ "bit-set",
+ "regex",
+ "thiserror 2.0.21",
+ "tree-sitter",
+]
+
+[[package]]
 name = "async-broadcast"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1303,6 +1315,7 @@ dependencies = [
 name = "dtcloud-code-tool-codegraph"
 version = "0.10.0"
 dependencies = [
+ "ast-grep-core",
  "async-trait",
  "dtcloud-code-core",
  "dtcloud-code-lsp",
