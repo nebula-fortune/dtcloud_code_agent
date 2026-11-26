@@ -16,10 +16,11 @@ async-trait = { workspace = true }
 regex.workspace = true
 reqwest = { workspace = true }
 html2text = "0.12"
-tree-sitter = "0.25"
-tree-sitter-rust = "0.24"
-tree-sitter-python = "0.23"
-tree-sitter-javascript = "0.23"
-tree-sitter-typescript = "0.23"
-tree-sitter-go = "0.23"
+# tree-sitter 及语法声明已上收根 [workspace.dependencies]（batch10 S1）
+tree-sitter.workspace = true
+tree-sitter-rust.workspace = true
+tree-sitter-python.workspace = true
+tree-sitter-javascript.workspace = true
+tree-sitter-typescript.workspace = true
+tree-sitter-go.workspace = true
 streaming-iterator = "0.1"

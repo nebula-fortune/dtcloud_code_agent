@@ -160,6 +160,30 @@ hyper-util = { version = "0.1", default-features = false, features = [
 ] }
 tower = { version = "0.5", features = ["util"] }
 
+# P1 依赖收编（RFC batch10_rfc_omp_stage3_p1_dep_adoption.md，S1 声明收编；
+# S2/S4 起由成员 crate 引用）。MSRV 纪律：workspace rust-version = 1.89，
+# 而 crates.io 最新 grep-* 已声明 rust-version = 1.96（grep-searcher 0.1.18 /
+# grep-regex 0.1.15 / grep-matcher 0.1.10）——全部精确 pin 到实测无 MSRV
+# 声明的版本，升 workspace MSRV 时方可放宽。版本组合已实测 build 通过
+# （2026-11-26，rustc 1.90.0，复现：临时工程 stage3-depcost）。
+grep-matcher = "=0.1.9"
+grep-regex = "=0.1.14"
+grep-searcher = "=0.1.17"
+ignore = "=0.4.35"
+# ast-grep-core 0.39.9 是依赖 tree-sitter 0.25 的最后一代（0.51.x 起拉
+# 0.27，会与 tool-codegraph 的 0.25 双主版本共存）；omp 同款 0.39 生态，
+# 其 vendor 补丁与 parse_cache 移植均以此为参照。
+ast-grep-core = "=0.39.9"
+# pcre2（PCRE2 降级链第三级）首期不引入：CI C 工具链待证（RFC §4 D3/D4）。
+
+# tree-sitter 收编（S1：tool-codegraph 本地声明上收，版本保持现值）
+tree-sitter = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-python = "0.23"
+tree-sitter-javascript = "0.23"
+tree-sitter-typescript = "0.23"
+tree-sitter-go = "0.23"
+
 # Internal crates (must be in workspace.dependencies for workspace=true to work).
 dtcloud-code-core = { path = "crates/core" }
 dtcloud-code-tool-codemode = { path = "crates/tool-codemode" }
