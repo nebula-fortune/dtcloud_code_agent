@@ -25,6 +25,10 @@ opentelemetry_sdk.workspace = true
 opentelemetry-otlp.workspace = true
 reqwest = { workspace = true }
 regex = { workspace = true }
+# PCRE2 降级链第三级（RFC batch10 D3 后补切片）：链条判定档位需在此实际
+# 编译一次 PCRE2（仅判可编译性；matcher 实例由 tool-builtin 的
+# PatternMatcher 构建）。
+pcre2 = { workspace = true }
 qrcode = { workspace = true }
 rust-embed = { workspace = true, features = ["interpolate-folder-path"] }
 notify = { workspace = true }
