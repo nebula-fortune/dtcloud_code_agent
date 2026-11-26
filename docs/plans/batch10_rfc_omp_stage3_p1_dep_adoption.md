@@ -82,6 +82,24 @@ workspace：`rust-version = "1.89"`、`resolver = "2"`、`edition = "2021"`；
   字面量兜底，「除字面量全败外永不报错」）；行为以既有 fixture/单测锁定；
   评估移植 grep-searcher fast-path 补丁（笔记 §5.1 正确性 bug）。门禁：
   `quality:quick`。
+- **S2 实施记录（2026-11-26）**：
+  - 新增 `core::pattern`（降级链五级，PCRE2 档留位未接）+ 9 单测；
+    `tool-builtin::walk`（ignore 底座收集器：隐藏/.git 跳过、filter_entry
+    深度剪枝并上报截断原因、确定性排序、文件数上限、取消令牌）+ 5 单测。
+  - grep_tool：模式降级链 + ignore walk + **字节级匹配**（非 UTF-8 文件
+    不再被整文件跳过，命中行 lossy 输出）+ 二进制检测（首 64KiB NUL，omp
+    scan.rs 同语义）+ 全部同步操作入 `spawn_blocking`。输出格式
+    （`path:line` + `  >  N\tline` 窗口）与旧实现逐字节一致（既有单测全过）；
+    原 `invalid regex` 报错按拍板移除（降级链语义）。
+  - search_replace：文件发现换 `ignore` 底座（与 grep_tool 共用收集器）；
+    regex 编译保持严格（replace 语义的静默降级比报错更危险，omp 降级链
+    仅用于搜索侧）。逐文件处理保持 async（tokio 写盘）。
+  - **偏差：grep-searcher 未引入**（评估结论）：omp 自身也未用 searcher
+    做扫描器（笔记 §2.2「自研不走 grep-searcher」）；其 Sink 上下文窗口
+    回调无法逐字节复现既有输出格式（合并逻辑在 printer 层）；我们以
+    10MiB 整读为界，searcher 的流式价值场景不存在；fast-path 补丁随
+    searcher 一起不适用。RFC 三件套实际落地 grep-regex + ignore 两件，
+    searcher 若未来需要 >10MiB 流式再评估。
 - **S3 parse_cache 移植**：内容寻址（xxh64+长度+语言，命中逐字节复核）、
   按树内存 LRU、clock 票券思想移植进 codegraph（连同上游测试）；顺手清理
   repo_map/ast_search 的迁移债。门禁：`quality:quick`。

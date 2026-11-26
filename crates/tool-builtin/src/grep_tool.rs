@@ -4,9 +4,10 @@ use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::remote::RemoteTarget;
 use dtcloud_code_core::tool::Tool;
-use regex::Regex;
+use grep_matcher::Matcher;
+use grep_regex::RegexMatcher;
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -21,6 +22,11 @@ const MAX_DEPTH: usize = 24;
 /// Per-file read cap: each file is read whole into memory, so skip anything
 /// beyond this size instead of buffering a huge generated/binary-adjacent file.
 const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
+/// 目录名跳过清单（`ignore` walk 的 filter_entry 用；隐藏目录/.git 由
+/// `ignore` 的 hidden(true) 处理）。
+const SKIP_DIRS: &[&str] = &["target", "node_modules", "__pycache__"];
+/// 二进制检测窗口（omp scan.rs 同语义）：首 64KiB 含 NUL → 整文件跳过。
+const BINARY_PROBE_BYTES: usize = 64 * 1024;
 
 ///档B remote workspace: when `remote` is `Some`, searches over SSH
 /// (`ssh host 'grep -rnE pattern path')`) instead of walking locally. The
@@ -115,9 +121,15 @@ impl Tool for Grep {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
-        let re = Regex::new(&args.pattern).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid regex: {e}"))
-        })?;
+        // 模式降级链（RFC batch10 S2）：除字面量兜底外永不报错。远端路径
+        // 仍发原始 pattern（远端是 POSIX grep -E，Rust regex 降级后的转义
+        // 语义对 ERE 不成立）；本地 matcher 用降级后的 pattern。
+        let compiled = dtcloud_code_core::pattern::compile_search_pattern(&args.pattern);
+        let matcher = grep_regex::RegexMatcherBuilder::new()
+            .build(&compiled.pattern)
+            .map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!("invalid pattern: {e}"))
+            })?;
 
         let base = args.path.unwrap_or_else(|| ".".to_string());
 
@@ -146,10 +158,37 @@ impl Tool for Grep {
             });
         }
 
-        let base_path = Path::new(&base);
+        let base_path = PathBuf::from(&base);
 
-        let mut state = SearchState::default();
-        search_dir(base_path, 0, &re, args.context, &self.cancel, &mut state).await;
+        // walk + 扫描全部是同步阻塞操作（ignore / std::fs / 字节扫描），按
+        // workspace 异步纪律整体放进 spawn_blocking；取消令牌在阻塞侧逐条
+        // 目/逐文件检查。
+        let cancel = self.cancel.clone();
+        let ctx = args.context;
+        let state = tokio::task::spawn_blocking(move || {
+            let mut state = SearchState::default();
+            let walk = crate::walk::collect_files(
+                &base_path,
+                Some(MAX_DEPTH),
+                Some(MAX_FILES),
+                SKIP_DIRS,
+                &cancel,
+            );
+            if let Some(reason) = walk.truncated {
+                state.cut_off(reason);
+            }
+            for path in &walk.files {
+                if state.stopped() {
+                    break;
+                }
+                scan_file(path, &matcher, ctx, &mut state);
+            }
+            state
+        })
+        .await
+        .map_err(|e| {
+            dtcloud_code_core::error::CoreError::ToolError(format!("search task failed: {e}"))
+        })?;
 
         let mut out = if state.results.is_empty() {
             "No matches found".to_string()
@@ -169,7 +208,6 @@ impl Tool for Grep {
 struct SearchState {
     results: Vec<String>,
     matches: usize,
-    files: usize,
     /// Set on the first cut-off (limit hit or cancellation); later cut-offs
     /// keep the original reason so the note stays stable.
     truncated: Option<String>,
@@ -187,96 +225,71 @@ impl SearchState {
     }
 }
 
-async fn search_dir(
-    dir: &Path,
-    depth: usize,
-    re: &Regex,
-    context: usize,
-    cancel: &CancellationToken,
-    state: &mut SearchState,
-) {
-    if cancel.is_cancelled() {
-        state.cut_off("search cancelled".to_string());
+/// 逐文件字节扫描（RFC batch10 S2）：grep-regex 引擎在**字节级**匹配，非
+/// UTF-8 文件不再被整文件跳过；二进制检测沿用 omp scan.rs 语义。输出格式
+/// （`path:line` + `  >  N\tline` 窗口）与旧实现逐字节一致，由既有单测锁定。
+fn scan_file(path: &Path, matcher: &RegexMatcher, context: usize, state: &mut SearchState) {
+    if state.matches >= MAX_RESULTS {
+        state.cut_off(format!("hit {MAX_RESULTS} matches"));
         return;
     }
-    if state.stopped() {
+    let Ok(md) = std::fs::metadata(path) else {
         return;
-    }
-    if depth > MAX_DEPTH {
-        state.cut_off(format!("max depth {MAX_DEPTH} reached"));
-        return;
-    }
-
-    let mut entries = match tokio::fs::read_dir(dir).await {
-        Ok(e) => e,
-        Err(_) => return,
     };
-
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        if cancel.is_cancelled() {
-            state.cut_off("search cancelled".to_string());
-            return;
-        }
-        if state.stopped() {
-            return;
-        }
-        let path = entry.path();
-        let ft = match entry.file_type().await {
-            Ok(ft) => ft,
-            Err(_) => continue,
-        };
-
-        if ft.is_dir() {
-            // Skip hidden and common build dirs.
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.')
-                || matches!(name.as_str(), "target" | "node_modules" | "__pycache__")
-            {
-                continue;
-            }
-            // Box the recursive call to satisfy the compiler.
-            Box::pin(search_dir(&path, depth + 1, re, context, cancel, state)).await;
-        } else if ft.is_file() {
-            state.files += 1;
-            if state.files > MAX_FILES {
-                state.cut_off(format!("scanned {MAX_FILES} files"));
-                return;
-            }
-            search_file(&path, re, context, state).await;
-        }
+    if md.len() > MAX_FILE_BYTES {
+        return;
     }
-}
-
-async fn search_file(path: &Path, re: &Regex, context: usize, state: &mut SearchState) {
-    // Whole-file read is bounded by MAX_FILE_BYTES so a huge generated file
-    // can't blow up memory.
-    match tokio::fs::metadata(path).await {
-        Ok(md) if md.len() > MAX_FILE_BYTES => return,
-        Err(_) => return,
-        _ => {}
-    }
-    let content = match tokio::fs::read_to_string(path).await {
-        Ok(c) => c,
-        Err(_) => return,
+    let Ok(bytes) = std::fs::read(path) else {
+        return;
     };
+    if bytes.iter().take(BINARY_PROBE_BYTES).any(|&b| b == 0) {
+        return;
+    }
 
-    let lines: Vec<&str> = content.lines().collect();
-    for (i, line) in lines.iter().enumerate() {
+    // 行切分，与 `str::lines()` 语义对齐：\n 分行、剥尾部 \r、末行无换行
+    // 也算一行、文件尾单个 \n 不产生额外空行。
+    let total = bytes.len();
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let mut pos = 0usize;
+    while pos < total {
+        let nl = bytes[pos..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map(|p| pos + p);
+        let mut end = nl.unwrap_or(total);
+        if end > pos && bytes[end - 1] == b'\r' {
+            end -= 1;
+        }
+        ranges.push((pos, end));
+        match nl {
+            Some(n) => {
+                pos = n + 1;
+                if pos == total {
+                    break;
+                }
+            }
+            None => break,
+        }
+    }
+
+    for (idx, (start, end)) in ranges.iter().enumerate() {
         if state.matches >= MAX_RESULTS {
             state.cut_off(format!("hit {MAX_RESULTS} matches"));
             return;
         }
-        if re.is_match(line) {
+        if matcher.is_match(&bytes[*start..*end]).unwrap_or(false) {
             state.matches += 1;
-            let start = i.saturating_sub(context);
-            let end = (i + context + 1).min(lines.len());
-            state.results.push(format!("{}:{}", path.display(), i + 1));
-            for (j, line) in lines[start..end].iter().enumerate() {
-                let line_num = start + j;
-                let prefix = if line_num == i { ">" } else { " " };
+            let win_start = idx.saturating_sub(context);
+            let win_end = (idx + context + 1).min(ranges.len());
+            state
+                .results
+                .push(format!("{}:{}", path.display(), idx + 1));
+            for j in win_start..win_end {
+                let prefix = if j == idx { ">" } else { " " };
+                let text = String::from_utf8_lossy(&bytes[ranges[j].0..ranges[j].1]);
                 state
                     .results
-                    .push(format!("  {}{:>4}\t{}", prefix, line_num + 1, line));
+                    .push(format!("  {prefix}{:>4}\t{}", j + 1, text));
             }
         }
     }
@@ -358,17 +371,78 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn grep_invalid_regex_errors() {
-        let dir = unique_tmp_dir("regex");
-        std::fs::write(dir.join("a.txt"), "x").unwrap();
-        let err = Grep::new()
+    async fn grep_degrades_unbalanced_parens_instead_of_erroring() {
+        // RFC batch10 S2 模式降级链：模型写的坏正则不再报错——`fn(` 括号
+        // 不平衡 → 档4 转义裸括号后按字面量匹配。原 "invalid regex" 报错
+        // 行为按拍板移除。
+        let dir = unique_tmp_dir("degrade");
+        // 文件里含字面量 "fn("（括号不平衡的模式 → 转义后字面量匹配）。
+        std::fs::write(dir.join("a.txt"), "call fn(x) here\nother\n").unwrap();
+        let out = Grep::new()
             .execute(serde_json::json!({
-                "pattern": "(unclosed",
+                "pattern": "fn(",
+                "path": dir.to_str().unwrap(),
+                "context": 0,
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("fn("), "{out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn grep_degrades_bare_braces_instead_of_erroring() {
+        // 花括号不构成量词 → 档2 转义后正常搜索不报错。
+        let dir = unique_tmp_dir("braces");
+        std::fs::write(dir.join("a.txt"), "export const x = 1\n").unwrap();
+        let out = Grep::new()
+            .execute(serde_json::json!({
+                "pattern": "const x {",
                 "path": dir.to_str().unwrap(),
             }))
             .await
-            .unwrap_err();
-        assert!(err.to_string().contains("invalid regex"));
+            .unwrap();
+        assert_eq!(out, "No matches found", "降级后正常搜索，不报错");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn grep_skips_binary_files() {
+        // 首 64KiB 含 NUL → 整文件跳过（omp scan.rs 同语义）。
+        let dir = unique_tmp_dir("binary");
+        let mut bytes = vec![0u8; 128];
+        bytes.extend_from_slice(b"needle");
+        std::fs::write(dir.join("blob.bin"), &bytes).unwrap();
+        let out = Grep::new()
+            .execute(serde_json::json!({
+                "pattern": "needle",
+                "path": dir.to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+        assert_eq!(out, "No matches found", "binary file must be skipped");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn grep_finds_matches_in_non_utf8_file() {
+        // grep-regex 字节级匹配：无效 UTF-8 文件不再被整文件跳过（旧实现
+        // read_to_string 失败 → 永远搜不到）。命中行按 lossy 输出。
+        let dir = unique_tmp_dir("nonutf8");
+        let mut bytes = b"valid line\n".to_vec();
+        bytes.extend_from_slice(b"needle \xFF\xFE tail\n");
+        bytes.extend_from_slice(b"after\n");
+        std::fs::write(dir.join("mixed.txt"), &bytes).unwrap();
+        let out = Grep::new()
+            .execute(serde_json::json!({
+                "pattern": "needle",
+                "path": dir.to_str().unwrap(),
+                "context": 1,
+            }))
+            .await
+            .unwrap();
+        assert!(out.contains("needle"), "{out}");
+        assert!(out.contains("after"), "{out}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

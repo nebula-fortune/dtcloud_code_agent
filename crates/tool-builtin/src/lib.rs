@@ -28,6 +28,7 @@ mod memory_tools;
 mod move_file;
 mod open_file;
 pub mod output_clean;
+mod walk;
 pub use diag_feedback::shutdown_lsp_pool;
 mod plan_exit;
 mod read_file;
