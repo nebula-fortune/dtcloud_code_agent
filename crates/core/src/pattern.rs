@@ -7,7 +7,9 @@
 //! 1. 原样编译；
 //! 2. 转义不构成量词的花括号（`${x}` → 字面量；保留 `\p{..}`/`\x{..}` 与
 //!    `{2,3}` 量词）；
-//! 3. （PCRE2 兜底档留位：RFC batch10 D3——CI C 工具链待证后接入）；
+//! 3. regex 不认但 PCRE2 认的语法（lookaround/反向引用等）交给 PCRE2
+//!    引擎——原始 pattern 直接尝试（PCRE2 自把不成量词的 `{` 按字面量
+//!    处理），degraded = "pcre2"，调用方据此选 PCRE2 matcher；
 //! 4. 括号不平衡时转义裸括号重试；
 //! 5. `regex::escape` 字面量兜底。
 //!
@@ -40,6 +42,18 @@ pub fn compile_search_pattern(pattern: &str) -> CompiledPattern {
         return CompiledPattern {
             pattern: braced,
             degraded: Some("brace-escape"),
+        };
+    }
+
+    // 第 3 级（RFC batch10 D3 后补切片）：regex 引擎不认、但 PCRE2 认的
+    // 语法（lookaround、反向引用、possessive 量词等）。用原始 pattern 试
+    // PCRE2——第 2 级的花括号转义产物只服务 regex 引擎，而 PCRE2 自身把
+    // 不成量词的 `{` 按字面量处理，原样即可编译。判定即真实编译一次，
+    // matcher 侧（tool-builtin PatternMatcher）按 degraded 标注重建实例。
+    if pcre2::bytes::Regex::new(pattern).is_ok() {
+        return CompiledPattern {
+            pattern: pattern.to_string(),
+            degraded: Some("pcre2"),
         };
     }
 
@@ -253,5 +267,33 @@ mod tests {
         let c = compile("use std::fs::{self, File};");
         let re = Regex::new(&c.pattern).unwrap();
         assert!(re.is_match("use std::fs::{self, File};"));
+    }
+
+    #[test]
+    fn pcre2_level_rescues_lookaround_and_backreference() {
+        // regex 引擎不支持 lookaround/反向引用；无花括号可修（第 2 级产物
+        // 原样再失败），第 3 级 PCRE2 原样编译成功。
+        let c = compile("foo(?=bar)");
+        assert_eq!(c.pattern, "foo(?=bar)");
+        assert_eq!(c.degraded, Some("pcre2"));
+
+        let c = compile(r"(a)\1");
+        assert_eq!(c.degraded, Some("pcre2"));
+    }
+
+    #[test]
+    fn pcre2_level_tries_original_pattern() {
+        // 坏花括号 + lookahead：第 2 级产物 regex 仍不认，第 3 级用**原始**
+        // pattern 过 PCRE2（PCRE2 把不成量词的 `{` 当字面量）。
+        let c = compile("${x}(?=y)");
+        assert_eq!(c.pattern, "${x}(?=y)");
+        assert_eq!(c.degraded, Some("pcre2"));
+    }
+
+    #[test]
+    fn pattern_invalid_in_both_engines_keeps_falling() {
+        // 两引擎都不认（裸 `*` 开头）→ 继续走第 4/5 级，S2 行为不变。
+        let c = compile("*foo(?=bar)");
+        assert_eq!(c.degraded, Some("literal"));
     }
 }

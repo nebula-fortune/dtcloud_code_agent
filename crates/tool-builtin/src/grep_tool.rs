@@ -1,11 +1,10 @@
 //! grep tool: search file contents by regex.
 
+use crate::pattern_matcher::PatternMatcher;
 use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::remote::RemoteTarget;
 use dtcloud_code_core::tool::Tool;
-use grep_matcher::Matcher;
-use grep_regex::RegexMatcher;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -121,15 +120,10 @@ impl Tool for Grep {
             dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
         })?;
 
-        // 模式降级链（RFC batch10 S2）：除字面量兜底外永不报错。远端路径
-        // 仍发原始 pattern（远端是 POSIX grep -E，Rust regex 降级后的转义
-        // 语义对 ERE 不成立）；本地 matcher 用降级后的 pattern。
-        let compiled = dtcloud_code_core::pattern::compile_search_pattern(&args.pattern);
-        let matcher = grep_regex::RegexMatcherBuilder::new()
-            .build(&compiled.pattern)
-            .map_err(|e| {
-                dtcloud_code_core::error::CoreError::ToolError(format!("invalid pattern: {e}"))
-            })?;
+        // 模式降级链（RFC batch10 S2 + S6 第三级 PCRE2）：除字面量兜底外永不
+        // 报错。远端路径仍发原始 pattern（远端是 POSIX grep -E，Rust regex
+        // 降级后的转义语义对 ERE 不成立）；本地 matcher 按链条档位选引擎。
+        let matcher = PatternMatcher::compile(&args.pattern)?;
 
         let base = args.path.unwrap_or_else(|| ".".to_string());
 
@@ -228,7 +222,7 @@ impl SearchState {
 /// 逐文件字节扫描（RFC batch10 S2）：grep-regex 引擎在**字节级**匹配，非
 /// UTF-8 文件不再被整文件跳过；二进制检测沿用 omp scan.rs 语义。输出格式
 /// （`path:line` + `  >  N\tline` 窗口）与旧实现逐字节一致，由既有单测锁定。
-fn scan_file(path: &Path, matcher: &RegexMatcher, context: usize, state: &mut SearchState) {
+fn scan_file(path: &Path, matcher: &PatternMatcher, context: usize, state: &mut SearchState) {
     if state.matches >= MAX_RESULTS {
         state.cut_off(format!("hit {MAX_RESULTS} matches"));
         return;
@@ -277,7 +271,7 @@ fn scan_file(path: &Path, matcher: &RegexMatcher, context: usize, state: &mut Se
             state.cut_off(format!("hit {MAX_RESULTS} matches"));
             return;
         }
-        if matcher.is_match(&bytes[*start..*end]).unwrap_or(false) {
+        if matcher.is_match(&bytes[*start..*end]) {
             state.matches += 1;
             let win_start = idx.saturating_sub(context);
             let win_end = (idx + context + 1).min(ranges.len());

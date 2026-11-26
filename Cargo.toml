@@ -174,7 +174,10 @@ ignore = "=0.4.35"
 # 0.27，会与 tool-codegraph 的 0.25 双主版本共存）；omp 同款 0.39 生态，
 # 其 vendor 补丁与 parse_cache 移植均以此为参照。
 ast-grep-core = "=0.39.9"
-# pcre2（PCRE2 降级链第三级）首期不引入：CI C 工具链待证（RFC §4 D3/D4）。
+# pcre2（PCRE2 降级链第三级，D3 后补切片）：仅声明 edition 2024（rustc ≥1.85）、
+# 无 rust-version 字段，与 workspace MSRV 1.89 兼容（grep-* 1.96 的问题不适用）。
+# C 工具链：本机 MSVC 已实测（RFC §2）；Linux runner 自带 gcc，由 S6 PR CI 实证 D4。
+pcre2 = "=0.2.11"
 
 # tree-sitter 收编（S1：tool-codegraph 本地声明上收，版本保持现值）
 tree-sitter = "0.25"
