@@ -68,6 +68,11 @@ pub struct McpConfig {
     /// MCP 连接」语义）。0 视为默认值。
     #[serde(default = "default_mcp_startup_timeout_secs")]
     pub startup_timeout_seconds: u64,
+    /// `dtcode mcp serve` 是否暴露写工具（batch11 S2）。缺省 false：只暴露只读
+    /// 工具，写工具调用直接拒绝（stdio 无交互确认通道，automation 的
+    /// restricted posture 同源）。显式开启后仍受工具自身 permission gate 约束。
+    #[serde(default)]
+    pub server_allow_write: bool,
 }
 
 fn default_mcp_startup_timeout_secs() -> u64 {
@@ -88,6 +93,7 @@ impl Default for McpConfig {
             on_demand: default_mcp_on_demand(),
             disclosure_threshold: default_mcp_disclosure_threshold(),
             startup_timeout_seconds: default_mcp_startup_timeout_secs(),
+            server_allow_write: false,
         }
     }
 }
