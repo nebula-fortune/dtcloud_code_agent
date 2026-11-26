@@ -90,6 +90,11 @@ test("automation panel: create → cron fire → run log visible → delete", as
     await ctx.request.delete(`/daemon/automation/${a.id}`);
   }
 
+  // D7 安全回归：TCP 面 stop 必须持 session cookie——用 Node fetch 绕开
+  // playwright 自动携带的 cookie，断言裸请求被拒（不真停 daemon）。
+  const stopNoAuth = await fetch(`${DAEMON}/daemon/stop`, { method: "POST" });
+  expect(stopNoAuth.status).toBe(401);
+
   // 侧栏进入定时任务面板（placement: overflow 时收纳在「更多功能」下）。
   const moreBtn = page.getByRole("button", { name: /更多功能|更多|^More$/ });
   if (await moreBtn.isVisible({ timeout: 2_000 }).catch(() => false)) {
