@@ -1,0 +1,14 @@
+[package]
+name = "dtcloud-code-provider-echo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+dtcloud-code-core = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+async-trait = { workspace = true }
+
+[dev-dependencies]

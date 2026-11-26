@@ -29,8 +29,22 @@ export default defineConfig({
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
     },
+    {
+      // automation/attach e2e：真实 daemon 进程（隔离 HOME + echo provider），
+      // 包装器从 stdout 提取一次性 bootstrap token 落盘给 spec。/daemon/whoami
+      // 无鉴权 200，作就绪探测。首次 cargo 编译 cli 可能数分钟。
+      command: "node ./scripts/e2e-daemon.mjs",
+      url: "http://127.0.0.1:4192/daemon/whoami",
+      reuseExistingServer: !process.env.CI,
+      timeout: 360_000,
+    },
   ],
   projects: [
+    {
+      name: "daemon-chromium",
+      testMatch: /automation-attach\.spec\.ts/,
+      use: { ...devices["Desktop Chrome"], baseURL: "http://127.0.0.1:4192" },
+    },
     {
       name: "desktop-chromium",
       testMatch: /desktop\.spec\.ts/,

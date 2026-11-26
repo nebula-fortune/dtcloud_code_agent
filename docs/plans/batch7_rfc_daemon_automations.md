@@ -219,10 +219,18 @@ GET  /daemon/automation/:id/runs
 | 集成 | 多端共享会话 | 两个 IPC 客户端 + daemon TCP WebUI 各建会话：`/api/sessions` 同池可见；同 session 并发 post 第二 turn 触发 first-turn abort（webui.rs:240 语义跨端成立）；事件广播两端同收 | daemon.rs 集成测试（MockProvider） |
 | 集成 | stop 不杀 turn | MockProvider 慢 turn 进行中发 stop：stop 阻塞至 turn 完成、历史完整落 session_store；`--force` 才中断；超时路径返回 busy 列表 | daemon.rs |
 | 集成 | 更新 quiesce | busy turn 存在时 update 不换二进制（marker 校验 + 二进制 mtime 不变）；空闲时完成换装 | daemon.rs（更新器注入 staging 路径，测试不碰真实安装目录） |
-| e2e（Playwright，e2e/） | WebUI 连 daemon | 启 daemon --http，两个 browser context 各自会话互不串；automation 面板创建→触发→run log 可见 | e2e/ 新 spec |
+| e2e（Playwright，e2e/） | WebUI 连 daemon | 启 daemon --http，两个 browser context 各自会话互不串；automation 面板创建→触发→run log 可见 | e2e/ 新 spec——**已落地（2026-11-26，工单③）**：`e2e/automation-attach.spec.ts` + `scripts/e2e-daemon.mjs`（隔离 HOME + echo provider，见下） |
 | 平台矩阵（手工，发布前） | Windows pipe ACL（另一用户连接被拒）；macOS LaunchAgent opt-in 开关；Linux systemd user unit | 对照 D7 表逐项勾选 | 手工清单记入 PR 描述 |
 
 门禁：每期完成跑 `npm run quality:quick`；M1/M2 完成属跨端协议改动，跑 `npm run quality:full`（项目约定）；Rust 侧 `cargo test --workspace` + `cargo clippy --workspace --all-targets --all-features -- -D warnings`。
+
+### e2e 落地实施记录（工单③，2026-11-26）
+
+- **形态**：真 daemon 进程全链路（不 mock 任何 /api/*）——`scripts/e2e-daemon.mjs` 作为 Playwright webServer 包装器：建隔离 HOME（os.tmpdir/dt-e2e-daemon-home，RUSTUP_HOME/CARGO_HOME 显式钉回真实位置——裸改 HOME 会让 rustup 重拉工具链）写 echo provider 配置，spawn `dtcode daemon start --http 127.0.0.1:4192`，从 stdout 提取一次性 bootstrap token，**Node 侧直接 fetch 交换**（webui_root 返回 303 + Set-Cookie）产出现成 Playwright storageState——spec 各 worker/测试零竞态复用。
+- **echo provider**：新增 `crates/provider-echo`（kind="echo"，固定回显最后一条用户输入前 200 字符，无外部调用）。与进程内 MockProvider 的区别：echo 是生产二进制注册的 kind（MockProvider 是 cfg(test/feature)），配置显式写 `kind="echo"` 才选中；供 e2e / 本地联调，正常配置不经过。注册点 provider_setup（幂等，与 openai/claude 同构）。
+- **spec 两个用例**：① 两个 browser context attach 同一 daemon——A 发消息等 echo 回复、B（storageState 复用）会话面板搜索可见同池、B 新建会话发 beta、`/api/sessions` 断言同池 ≥2；② automation 面板——清残留→侧栏「更多功能」→「定时任务」→ 新建（cron `*/3 * * * * *` 秒级 6 字段）→ API 轮询 runs 到 status=done → UI 执行历史可见 → 停用+删除。
+- **踩坑**：① daemon 的「新建」在侧栏 complementary 里，main 区同名按钮是对话的新会话；② `/daemon/automation` TCP 面有 require_session（D7 鉴权已落地），无 cookie 401；③ daemon 重启后旧 storageState cookie 全失效（session 在进程内存），必须与 token 一起清。
+- **门禁**：全套 playwright 23 passed（旧 21 + 新 2，35s）；workspace lib 测试失败项=环境基线（bash 28 + config device 2）零新增；clippy 根+tauri、fmt、ratchet 83、npm test/lint/build 全绿。
 
 ---
 

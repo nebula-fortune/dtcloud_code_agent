@@ -18,6 +18,8 @@ dtcloud-code-core = { workspace = true, features = ["test-utils"] }
 dtcloud-code-config = { workspace = true }
 dtcloud-code-provider-openai = { workspace = true }
 dtcloud-code-provider-claude = { workspace = true }
+# echo：e2e / 本地联调用（见 provider-echo crate 注释）。
+dtcloud-code-provider-echo = { workspace = true }
 dtcloud-code-tool-builtin = { workspace = true }
 dtcloud-code-tool-codemode = { workspace = true }
 dtcloud-code-tool-codegraph = { workspace = true }
