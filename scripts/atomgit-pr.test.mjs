@@ -82,3 +82,23 @@ test("summarizePull returns only stable non-sensitive fields", () => {
     },
   );
 });
+
+test("summarizePull ignores API's empty merged_at on an open MR", () => {
+  // AtomGit get 响应对未合并 MR 返回 merged_at:""（空串非 null，实测
+  // !188/!189），state 才是权威——否则 PR 查询会谎报已合并。
+  assert.equal(
+    summarizePull({
+      number: 188,
+      state: "open",
+      merged_at: "",
+      head: { ref: "feature" },
+      base: { ref: "master" },
+      html_url: "https://atomgit.example/pulls/188",
+    }).merged,
+    false,
+  );
+  assert.equal(
+    summarizePull({ state: "merged", merged_at: "2026-11-26T00:00:00Z" }).merged,
+    true,
+  );
+});
