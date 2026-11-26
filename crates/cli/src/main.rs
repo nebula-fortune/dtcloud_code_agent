@@ -287,7 +287,8 @@ enum Commands {
         #[command(subcommand)]
         action: commands::plugin::PluginAction,
     },
-    /// Manage MCP server OAuth credentials (login/status/logout).
+    /// MCP: OAuth credentials for remote servers (login/status/logout) and
+    /// outbound `serve` (expose read-only tools as an MCP stdio server).
     Mcp {
         #[command(subcommand)]
         action: commands::mcp_cmd::McpAction,

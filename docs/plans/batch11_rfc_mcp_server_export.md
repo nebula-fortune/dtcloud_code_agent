@@ -156,3 +156,14 @@
 - 冒烟实测：`read_file` 成功（含 content-tag 标注）、`write_file` 被拒、29KB
   输出落盘回路径 + 预览。
 - 遗留（S3）：README（宿主配置示例）、`dtcode mcp serve --help` 文案、冒烟脚本。
+
+### S3 文档 + 冒烟（2026-11-26）
+
+- README 新增 `### MCP Server (outbound)` 章节：宿主配置示例（Claude Desktop
+  `mcpServers` 段）、只读缺省 posture 与 `[mcp].server_allow_write` opt-in、
+  50s 超时/12KB 落盘/stderr 日志行为。
+- `dtcode mcp` 命令组说明更新（原只提 OAuth，现含 outbound serve）。
+- 新增 `scripts/mcp-serve-smoke.mjs`：spawn 真二进制按 MCP stdio 协议逐条断言
+  （initialize 协商 / 通知无响应 / tools/list 28 工具 / read_file 成功 /
+  write_file 缺省拒 / 未知方法 -32601），退出码 0/1；本机实跑 ALL PASS。
+- 至此 batch11 S1–S3 全部落地。
