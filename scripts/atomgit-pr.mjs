@@ -88,7 +88,10 @@ export function summarizePull(pull) {
     head: pull.head?.ref ?? pull.head?.label ?? pull.source_branch ?? null,
     base: pull.base?.ref ?? pull.base?.label ?? pull.target_branch ?? null,
     url: pull.html_url ?? pull.web_url ?? null,
-    merged: pull.merged ?? pull.merged_at != null,
+    // state 是权威（AtomGit 的 get 响应对未合并 MR 返回 merged_at:""——
+    // 空串非 null，不能拿 != null 判合并）；merge 命令路径由 run() 显式
+    // 声明 state="merged"。
+    merged: pull.state === "merged" || !!pull.merged_at,
   };
 }
 
@@ -161,7 +164,7 @@ async function run(command, options) {
         force_merge: options.force === "true",
       },
     });
-    return summarizePull({ number, ...pull, merged: pull.merged ?? true });
+    return summarizePull({ number, ...pull, state: "merged", merged: pull.merged ?? true });
   }
   throw new Error("usage: atomgit-pr.mjs <create|get|merge> [options]");
 }
