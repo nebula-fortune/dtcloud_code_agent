@@ -98,12 +98,8 @@ pub fn lang_query(
     res.as_ref()
 }
 
-fn parse(source: &str, lang: Lang) -> Option<tree_sitter::Tree> {
-    let language = lang.language_and_query().0;
-    let mut parser = tree_sitter::Parser::new();
-    parser.set_language(&language).ok()?;
-    parser.parse(source, None)
-}
+// 解析统一走 parse_cache（RFC batch10 S3）：内容寻址缓存 + 路径双缓冲，
+// 原 fn parse 已收敛为 parse_cache::parse_tree。
 
 /// 一个符号定义：来自 TAGS_QUERY 的 `definition.*` capture。
 #[derive(Debug, Clone)]
@@ -120,7 +116,7 @@ pub struct SymbolDef {
 }
 
 /// 提取一个源文件的全部符号定义（AST 精确；无 grammar 语言调用方回落 regex）。
-pub fn definitions(source: &str, lang: Lang) -> Vec<SymbolDef> {
+pub fn definitions(path: &str, source: &str, lang: Lang) -> Vec<SymbolDef> {
     let query = match lang_query(lang) {
         Ok(q) => q,
         Err(e) => {
@@ -128,7 +124,7 @@ pub fn definitions(source: &str, lang: Lang) -> Vec<SymbolDef> {
             return Vec::new();
         }
     };
-    let Some(tree) = parse(source, lang) else {
+    let Some(tree) = crate::parse_cache::cached(path, source, lang) else {
         return Vec::new();
     };
     let cap_names: Vec<&str> = query.capture_names().to_vec();
@@ -182,8 +178,8 @@ const IDENT_KINDS: &[&str] = &[
 /// `identifier_lines`: 标识符级引用匹配——遍历 AST 只收集标识符叶子节点，
 /// 注释/字符串字面量中的同名字符串天然不会命中。返回**升序去重的 1-based
 /// 行号列表**；调用方按行取上下文。对无 grammar 的场景调用方回落 regex。
-pub fn identifier_lines(source: &str, name: &str, lang: Lang) -> Vec<usize> {
-    let Some(tree) = parse(source, lang) else {
+pub fn identifier_lines(path: &str, source: &str, name: &str, lang: Lang) -> Vec<usize> {
+    let Some(tree) = crate::parse_cache::cached(path, source, lang) else {
         return Vec::new();
     };
     // byte offset → 行号前缀表（O(源长)）。
@@ -264,8 +260,8 @@ fn call_kinds(lang: Lang) -> &'static [&'static str] {
 const NAME_KINDS: &[&str] = &["identifier", "field_identifier", "type_identifier"];
 
 /// 提取函数类定义及范围（AST；无 grammar 语言调用方回落 regex）。
-pub fn function_defs(source: &str, lang: Lang) -> Vec<FnDef> {
-    let Some(tree) = parse(source, lang) else {
+pub fn function_defs(path: &str, source: &str, lang: Lang) -> Vec<FnDef> {
+    let Some(tree) = crate::parse_cache::cached(path, source, lang) else {
         return Vec::new();
     };
     let kinds = fn_kinds(lang);
@@ -300,8 +296,8 @@ pub fn function_defs(source: &str, lang: Lang) -> Vec<FnDef> {
 
 /// 调用点：`(被调名, 1-based 行号)`。取调用表达式的函数位标识符
 /// （`obj.method()` 取 `method`——与 regex 时代 `name(` 的粒度一致）。
-pub fn call_sites(source: &str, lang: Lang) -> Vec<(String, usize)> {
-    let Some(tree) = parse(source, lang) else {
+pub fn call_sites(path: &str, source: &str, lang: Lang) -> Vec<(String, usize)> {
+    let Some(tree) = crate::parse_cache::cached(path, source, lang) else {
         return Vec::new();
     };
     let kinds = call_kinds(lang);
@@ -362,6 +358,7 @@ pub struct QueryHit {
 /// `query_src` 按 tree-sitter Query 语法书写，例如：
 /// `(call_expression function: (identifier) @callee (#eq? @callee "unwrap"))`。
 pub fn run_query(
+    path: &str,
     source: &str,
     lang: Lang,
     query_src: &str,
@@ -369,12 +366,17 @@ pub fn run_query(
     let language = lang.language_and_query().0;
     let query =
         tree_sitter::Query::new(&language, query_src).map_err(|e| format!("invalid query: {e}"))?;
-    Ok(run_compiled_query(source, lang, &query))
+    Ok(run_compiled_query(path, source, lang, &query))
 }
 
 /// 对单文件执行**已编译**的查询（ast_search 每语言编译一次后复用）。
-pub fn run_compiled_query(source: &str, lang: Lang, query: &tree_sitter::Query) -> Vec<QueryHit> {
-    let Some(tree) = parse(source, lang) else {
+pub fn run_compiled_query(
+    path: &str,
+    source: &str,
+    lang: Lang,
+    query: &tree_sitter::Query,
+) -> Vec<QueryHit> {
+    let Some(tree) = crate::parse_cache::cached(path, source, lang) else {
         return Vec::new();
     };
     let cap_names: Vec<&str> = query.capture_names().to_vec();
@@ -434,7 +436,7 @@ impl Widget {
 
     #[test]
     fn definitions_rust_fn_struct() {
-        let defs = definitions(RUST_SRC, Lang::Rust);
+        let defs = definitions("test.rs", RUST_SRC, Lang::Rust);
         let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
         assert!(names.contains(&"alpha"), "got: {names:?}");
         assert!(names.contains(&"Widget"), "got: {names:?}");
@@ -455,17 +457,17 @@ impl Widget {
         // `alpha` 出现在注释、字符串、真实调用处——只有调用处（1 处）应命中，
         // 加上无（此源码里 def 行是 pub fn alpha —— 标识符节点也算，应命中 def 行）。
         let src = "// alpha in comment\nlet s = \"alpha in string\";\nfn alpha() {}\nfn call() { alpha(); }\n";
-        let lines = identifier_lines(src, "alpha", Lang::Rust);
+        let lines = identifier_lines("test.rs", src, "alpha", Lang::Rust);
         assert_eq!(lines, vec![3, 4], "got: {lines:?}");
         // 部分词不命中。
-        let lines2 = identifier_lines(src, "alph", Lang::Rust);
+        let lines2 = identifier_lines("test.rs", src, "alph", Lang::Rust);
         assert!(lines2.is_empty(), "partial word matched: {lines2:?}");
     }
 
     #[test]
     fn identifier_lines_python() {
         let src = "def alpha():\n    return 1\n\ndef beta():\n    # alpha\n    return alpha()\n";
-        let lines = identifier_lines(src, "alpha", Lang::Python);
+        let lines = identifier_lines("test.py", src, "alpha", Lang::Python);
         assert_eq!(lines, vec![1, 6], "got: {lines:?}");
     }
 
@@ -479,7 +481,7 @@ fn b() {
     a();
 }
 ";
-        let defs = function_defs(src, Lang::Rust);
+        let defs = function_defs("test.rs", src, Lang::Rust);
         let names: Vec<(&str, usize, usize)> = defs
             .iter()
             .map(|d| (d.name.as_str(), d.line_start, d.line_end))
@@ -495,7 +497,7 @@ fn b() {
     obj.method();
 }
 ";
-        let calls = call_sites(src, Lang::Rust);
+        let calls = call_sites("test.rs", src, Lang::Rust);
         let names: Vec<&str> = calls.iter().map(|(n, _)| n.as_str()).collect();
         assert!(names.contains(&"helper"), "got: {names:?}");
         assert!(names.contains(&"method"), "got: {names:?}");
@@ -508,7 +510,7 @@ fn b() {
     # helper()
     helper()
 ";
-        let calls = call_sites(src, Lang::Python);
+        let calls = call_sites("test.py", src, Lang::Python);
         assert_eq!(calls.len(), 1, "got: {calls:?}");
         assert_eq!(calls[0].0, "helper");
     }
@@ -519,6 +521,7 @@ fn b() {
 fn b() { let y = 1; }
 ";
         let hits = run_query(
+            "test.rs",
             src,
             Lang::Rust,
             "(call_expression function: (identifier) @callee)",
@@ -535,7 +538,7 @@ fn b() { let y = 1; }
 
     #[test]
     fn run_query_invalid_pattern_errors() {
-        let err = run_query("fn a() {}", Lang::Rust, "(not_a_node").unwrap_err();
+        let err = run_query("t.rs", "fn a() {}", Lang::Rust, "(not_a_node").unwrap_err();
         assert!(err.contains("invalid query"), "got: {err}");
     }
     #[test]

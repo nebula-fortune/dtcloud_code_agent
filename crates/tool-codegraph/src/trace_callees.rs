@@ -141,8 +141,8 @@ async fn scan_file(path: &Path, graph: &mut HashMap<String, Vec<String>>) {
     // AST 主路径（与 trace_callers 同一机制）：函数范围 + 调用点取自
     // tree-sitter；无 grammar 语言回落行扫描。
     if let Some(lang) = crate::ast::lang_for_path(path) {
-        let fns = crate::ast::function_defs(&content, lang);
-        for (callee, line) in crate::ast::call_sites(&content, lang) {
+        let fns = crate::ast::function_defs(&path.to_string_lossy(), &content, lang);
+        for (callee, line) in crate::ast::call_sites(&path.to_string_lossy(), &content, lang) {
             if let Some(enclosing) = fns
                 .iter()
                 .filter(|f| f.line_start <= line && line <= f.line_end)

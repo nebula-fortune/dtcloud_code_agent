@@ -224,7 +224,7 @@ impl Tool for ListSymbols {
         // AST 主路径：有 grammar 的语言用 tree-sitter 定义提取（精确）。
         let path = std::path::Path::new(&args.file_path);
         if let Some(lang) = crate::ast::lang_for_path(path) {
-            let symbols: Vec<Symbol> = crate::ast::definitions(&content, lang)
+            let symbols: Vec<Symbol> = crate::ast::definitions(&args.file_path, &content, lang)
                 .into_iter()
                 .map(|d| Symbol {
                     kind: d.kind,

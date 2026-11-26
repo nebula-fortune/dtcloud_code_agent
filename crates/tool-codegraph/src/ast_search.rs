@@ -226,7 +226,9 @@ async fn walk_and_search(
             let Some(query) = query else {
                 continue;
             };
-            for hit in crate::ast::run_compiled_query(&content, lang, &query) {
+            for hit in
+                crate::ast::run_compiled_query(&path.to_string_lossy(), &content, lang, &query)
+            {
                 if results.len() >= limit {
                     *truncated = true;
                     return;

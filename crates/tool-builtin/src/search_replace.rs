@@ -5,7 +5,7 @@ use dtcloud_code_core::error::Result;
 use dtcloud_code_core::tool::Tool;
 use regex::Regex;
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub struct SearchReplace;
 
@@ -55,7 +55,7 @@ impl Tool for SearchReplace {
         })?;
 
         let base = args.path.unwrap_or_else(|| ".".to_string());
-        let base_path = Path::new(&base);
+        let base_path = PathBuf::from(&base);
 
         let re = if args.regex {
             Regex::new(&args.search).map_err(|e| {
@@ -74,17 +74,52 @@ impl Tool for SearchReplace {
         let mut total_replacements = 0usize;
         let mut total_files = 0usize;
 
-        search_and_replace_dir(SearchContext {
-            dir: base_path,
-            re: &re,
-            replace: &args.replace,
-            glob_pattern: args.glob.as_deref(),
-            dry_run: args.dry_run,
-            results: &mut results,
-            total_replacements: &mut total_replacements,
-            total_files: &mut total_files,
-        })
-        .await?;
+        // RFC batch10 S2锛氭枃浠跺彂鐜版崲 `ignore` 搴曞骇锛堜笌 grep_tool 鍏辩敤
+        // walk::collect_files锛岄殣钘?.git/target/node_modules 璺宠繃璇箟涓€鑷达級锛?
+        // 閫愭枃浠跺鐞嗕繚鎸?async锛坧rocess_file 璧?tokio 鍐欑洏锛夈€傛棫瀹炵幇鏃犳埅鏂?
+        // 涓婇檺涓庡彇娑堥€氶亾锛岀淮鎸佷笉鍙樸€?
+        let glob_pattern = args.glob.clone();
+        let (files, _walk_truncated) = {
+            let root = base_path.clone();
+            tokio::task::spawn_blocking(move || {
+                let out = crate::walk::collect_files(
+                    &root,
+                    None,
+                    None,
+                    &["target", "node_modules", "__pycache__"],
+                    &tokio_util::sync::CancellationToken::new(),
+                );
+                (out.files, out.truncated)
+            })
+            .await
+            .map_err(|e| {
+                dtcloud_code_core::error::CoreError::ToolError(format!("walk task failed: {e}"))
+            })?
+        };
+        for path in files {
+            // glob 杩囨护鎸夋枃浠跺悕鍖归厤锛堝師璇箟锛歚*.rs` 瀵逛换鎰忔繁搴︾敓鏁堬級銆?
+            if let Some(pattern) = &glob_pattern {
+                if let Ok(glob) = glob::Pattern::new(pattern) {
+                    let matches_name = path
+                        .file_name()
+                        .map(|name| glob.matches(&name.to_string_lossy()))
+                        .unwrap_or(false);
+                    if !matches_name {
+                        continue;
+                    }
+                }
+            }
+            process_file(
+                &path,
+                &re,
+                &args.replace,
+                args.dry_run,
+                &mut results,
+                &mut total_replacements,
+                &mut total_files,
+            )
+            .await?;
+        }
 
         if results.is_empty() {
             Ok("No matches found".to_string())
@@ -102,89 +137,6 @@ impl Tool for SearchReplace {
             Ok(out)
         }
     }
-}
-
-/// Context for recursive search-and-replace traversal.
-struct SearchContext<'a> {
-    dir: &'a Path,
-    re: &'a Regex,
-    replace: &'a str,
-    glob_pattern: Option<&'a str>,
-    dry_run: bool,
-    results: &'a mut Vec<String>,
-    total_replacements: &'a mut usize,
-    total_files: &'a mut usize,
-}
-
-async fn search_and_replace_dir(ctx: SearchContext<'_>) -> Result<()> {
-    let SearchContext {
-        dir,
-        re,
-        replace,
-        glob_pattern,
-        dry_run,
-        results,
-        total_replacements,
-        total_files,
-    } = ctx;
-    let mut entries = match tokio::fs::read_dir(dir).await {
-        Ok(e) => e,
-        Err(_) => return Ok(()),
-    };
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        let path = entry.path();
-        let ft = match entry.file_type().await {
-            Ok(ft) => ft,
-            Err(_) => continue,
-        };
-        if ft.is_dir() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.')
-                || matches!(
-                    name.as_str(),
-                    "target" | "node_modules" | ".git" | "__pycache__"
-                )
-            {
-                continue;
-            }
-            Box::pin(search_and_replace_dir(SearchContext {
-                dir: &path,
-                re,
-                replace,
-                glob_pattern,
-                dry_run,
-                results,
-                total_replacements,
-                total_files,
-            }))
-            .await?;
-        } else if ft.is_file() {
-            // Check glob filter: match against the file name so that patterns
-            // like `*.rs` work regardless of how deep the file is nested.
-            if let Some(pattern) = glob_pattern {
-                if let Ok(glob) = glob::Pattern::new(pattern) {
-                    let matches_name = path
-                        .file_name()
-                        .map(|name| glob.matches(&name.to_string_lossy()))
-                        .unwrap_or(false);
-                    if !matches_name {
-                        continue;
-                    }
-                }
-            }
-            process_file(
-                &path,
-                re,
-                replace,
-                dry_run,
-                results,
-                total_replacements,
-                total_files,
-            )
-            .await?;
-        }
-    }
-    Ok(())
 }
 
 async fn process_file(

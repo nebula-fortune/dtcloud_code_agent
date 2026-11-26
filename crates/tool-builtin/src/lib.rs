@@ -1,5 +1,6 @@
 //! Built-in tools: `read_file`, `write_file`, `edit_file`, bash, ls, glob, grep, `move_file`,
-//! `search_replace`, `change_dir`, `auto_fix`, todowrite, `apply_patch`, `open_file`, `plan_exit`.
+//! `search_replace`, `change_dir`, `auto_fix`, todowrite, `apply_patch`, `open_file`, `plan_exit`,
+//! `service_ready`, `ranked_find`.
 
 mod apply_patch;
 mod ask_user;
@@ -28,6 +29,9 @@ mod memory_tools;
 mod move_file;
 mod open_file;
 pub mod output_clean;
+mod ranked_find;
+mod service_ready;
+mod walk;
 pub use diag_feedback::shutdown_lsp_pool;
 mod plan_exit;
 mod read_file;
@@ -146,6 +150,8 @@ pub fn all_builtins_with_sandbox(
         Arc::new(grep),
         Arc::new(move_file),
         Arc::new(search_replace::SearchReplace),
+        Arc::new(service_ready::ServiceReady::new()),
+        Arc::new(ranked_find::RankedFind::new()),
         Arc::new(change_dir::ChangeDir::new(Arc::clone(&workdir_override))),
         Arc::new(auto_fix::AutoFix),
         Arc::new(code_review::CodeReview),
@@ -217,7 +223,7 @@ mod tests {
     #[test]
     fn test_all_builtins_count() {
         let tools = all_builtins(None, true);
-        assert_eq!(tools.len(), 32);
+        assert_eq!(tools.len(), 34);
     }
 
     #[test]
@@ -228,10 +234,10 @@ mod tests {
         let names: Vec<&str> = scoped.iter().map(|t| t.name()).collect();
         let dtcloud = dtcloud_code_core::dtcloud::detect_dtcloud();
         let dtframe = dtcloud_code_core::dtframe::current_workspace().is_some();
-        // 基线 24 个与底座无关；检测到哪个底座才保留它那 4 个工具。
+        // 基线 26 个与底座无关；检测到哪个底座才保留它那 4 个工具。
         assert_eq!(
             scoped.len(),
-            24 + 4 * usize::from(dtcloud) + 4 * usize::from(dtframe)
+            26 + 4 * usize::from(dtcloud) + 4 * usize::from(dtframe)
         );
         for base in ["modules", "scaffold", "validate", "server"] {
             for (detected, prefix) in [(dtcloud, "dtcloud_"), (dtframe, "dtframe_")] {
@@ -267,6 +273,8 @@ mod tests {
         assert!(names.contains(&"move_file"));
         assert!(names.contains(&"search_replace"));
         assert!(names.contains(&"change_dir"));
+        assert!(names.contains(&"service_ready"));
+        assert!(names.contains(&"ranked_find"));
         assert!(names.contains(&"auto_fix"));
         assert!(names.contains(&"code_review"));
         assert!(names.contains(&"use_skill"));
