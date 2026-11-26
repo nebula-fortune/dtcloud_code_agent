@@ -261,6 +261,11 @@ GET  /daemon/automation/:id/runs
     ② max_steps/context 等 AgentConfig 字段同样需透传，否则用会话池默认值；
     ③ agent preset 的 system_prompt 表若上移 daemon 会扩散知识面（本方案不迁移）。
   - *工作量*：daemon 侧 ~80 行 + desktop ~40 行 + UI 轮询 ~15 行 + 测试/文档，0.5–1 天。
+  - *实施状态（2026-11-26）*：**S2a 已落地**——Agent::set_max_steps（set_sandbox
+    既有于 config.rs，直接复用）+ BgHub::spawn(prompt, BgSpawnOptions{system_prompt,
+    read_only_root, max_steps}) + /daemon/bg handler 透传；单测 2 个（core setter、
+    handler 携 options 入池）。严格零行为变更：缺省 Default 等价旧路径。
+    S2b（desktop 接线）/S2c（UI 轮询兜底）待做。
 - 单测：tasks.rs 纯函数 4 个（bg 行→TaskInfo、状态词表一致、缺 id 跳过、bg-id 解析）；门禁：src-tauri check/clippy/fmt、npm lint/test(216)/build、ratchet 83。
 
 ---
