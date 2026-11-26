@@ -105,7 +105,11 @@ impl ParseCache {
         if slot.current.as_ref().is_some_and(|e| e.key == key) {
             slot.generation += 1;
             self.stats.lock().unwrap_or_else(|e| e.into_inner()).hits += 1;
-            return Some(slot.current.as_ref().expect("checked above").tree.clone());
+            // 不用 expect：若竞态下条目意外缺失，落到后续 previous/miss
+            // 路径重新解析（无 panic 回退路径，棘轮纪律）。
+            if let Some(entry) = slot.current.as_ref() {
+                return Some(entry.tree.clone());
+            }
         }
         // previous 命中（内容交替场景）：晋升 previous → current，
         // 旧 current 落到 previous（omp 路径双版本语义）。
@@ -119,7 +123,9 @@ impl ParseCache {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .previous_hits += 1;
-            return Some(slot.current.as_ref().expect("just promoted").tree.clone());
+            if let Some(entry) = slot.current.as_ref() {
+                return Some(entry.tree.clone());
+            }
         }
 
         // 未命中：全量解析。失败（None）不缓存（omp 纪律：错误树不落缓存）。
