@@ -1,0 +1,14 @@
+{
+  "name": "ap_replace",
+  "kind": "tool",
+  "tool": "apply_patch",
+  "files": { "code.txt": "one\ntwo\nthree\n" },
+  "args": { "path": "{{code.txt}}", "patch": "--- a/code.txt\n+++ b/code.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n" },
+  "expect": {
+    "error": null,
+    "result": "Patch applied to",
+    "files_after": { "code.txt": "one\nTWO\nthree\n" },
+    "writes": 1,
+    "deleted": []
+  }
+}

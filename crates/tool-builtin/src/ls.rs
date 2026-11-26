@@ -83,7 +83,10 @@ impl Tool for Ls {
             // the LLM-facing output matches the local path's ordering.
             let mut lines: Vec<String> = out.lines().map(|l| l.to_string()).collect();
             lines.sort_unstable();
-            return Ok(lines.join("\n"));
+            // S6 出参预算：远程列表同样受 12 KiB 行预算保护。
+            return Ok(dtcloud_code_core::output_budget::truncate_utf8_safe_lines(
+                &lines.join("\n"),
+            ));
         }
 
         let mut entries = tokio::fs::read_dir(&args.path).await.map_err(|e| {
@@ -107,7 +110,10 @@ impl Tool for Ls {
         }
 
         result.sort();
-        Ok(result.join("\n"))
+        // S6 出参预算：超大目录列表受 12 KiB 行预算保护（UTF-8 边界安全）。
+        Ok(dtcloud_code_core::output_budget::truncate_utf8_safe_lines(
+            &result.join("\n"),
+        ))
     }
 }
 
@@ -148,6 +154,22 @@ mod tests {
         assert!(lines[1].ends_with("b.rs"));
         assert!(lines[2].ends_with("sub/"), "dirs must end with '/': {out}");
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ls_clips_oversized_listing() {
+        // S6 出参预算：条目总字节超 12 KiB → 截断 + 尾标。
+        let dir = unique_tmp_dir("budget");
+        for i in 0..600 {
+            let name = format!("entry-{i:04}-{}", "n".repeat(30));
+            std::fs::write(dir.join(&name), "").unwrap();
+        }
+        let out = Ls::new()
+            .execute(serde_json::json!({ "path": dir.to_str().unwrap() }))
+            .await
+            .unwrap();
+        assert!(out.contains("[Preview clipped]"), "got: {out}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

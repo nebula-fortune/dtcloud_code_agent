@@ -1,0 +1,14 @@
+{
+  "name": "ap_window_mismatch_rejects",
+  "kind": "tool",
+  "tool": "apply_patch",
+  "files": { "w.txt": "alpha\nbeta\ngamma\n" },
+  "args": { "path": "{{w.txt}}", "patch": "--- a/w.txt\n+++ b/w.txt\n@@ -1,4 +1,4 @@\n alpha\n beta\n gamma\n delta\n-fixed\n+fixed\n" },
+  "expect": {
+    "error": "[invalid_patch] Patch failed: Hunk #1 failed: Cannot find matching context",
+    "result": null,
+    "files_after": { "w.txt": null },
+    "writes": 0,
+    "deleted": []
+  }
+}

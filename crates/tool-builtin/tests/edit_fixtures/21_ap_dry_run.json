@@ -1,0 +1,14 @@
+{
+  "name": "ap_dry_run_previews",
+  "kind": "tool",
+  "tool": "apply_patch",
+  "files": { "code.txt": "one\ntwo\nthree\n" },
+  "args": { "path": "{{code.txt}}", "patch": "--- a/code.txt\n+++ b/code.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n", "dry_run": true },
+  "expect": {
+    "error": null,
+    "result": "Dry run — no files were modified",
+    "files_after": { "code.txt": null },
+    "writes": 0,
+    "deleted": []
+  }
+}

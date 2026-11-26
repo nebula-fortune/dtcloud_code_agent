@@ -1,0 +1,9 @@
+{
+  "name": "ctor_invalid_patch",
+  "kind": "ctor",
+  "ctor": "invalid_patch",
+  "ctor_args": { "reason": "bad hunk header" },
+  "expect": {
+    "error": "^\\[invalid_patch\\] bad hunk header$"
+  }
+}

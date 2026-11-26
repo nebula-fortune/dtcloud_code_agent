@@ -1,0 +1,14 @@
+{
+  "name": "ap_trim_strategy_warns",
+  "kind": "tool",
+  "tool": "apply_patch",
+  "files": { "t.txt": "alpha  \nbeta\n" },
+  "args": { "path": "{{t.txt}}", "patch": "--- a/t.txt\n+++ b/t.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+beta2\n" },
+  "expect": {
+    "error": null,
+    "result": "matched via trim strategy",
+    "files_after": { "t.txt": "alpha  \nbeta2\n" },
+    "writes": 1,
+    "deleted": []
+  }
+}

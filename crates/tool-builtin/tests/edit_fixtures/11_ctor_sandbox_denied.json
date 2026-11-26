@@ -1,0 +1,9 @@
+{
+  "name": "ctor_sandbox_denied",
+  "kind": "ctor",
+  "ctor": "sandbox_denied",
+  "ctor_args": { "path": "secrets/x", "reason": "outside workspace" },
+  "expect": {
+    "error": "^\\[sandbox_denied\\] Sandbox denied secrets/x: outside workspace$"
+  }
+}

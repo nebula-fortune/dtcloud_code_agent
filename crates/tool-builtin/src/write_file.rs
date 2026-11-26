@@ -114,10 +114,12 @@ impl Tool for WriteFile {
         crate::fs_atomic::atomic_write(std::path::Path::new(&args.path), args.content.as_bytes())
             .await
             .map_err(|e| {
-                dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "failed to write {}: {}",
-                    args.path, e
-                ))
+                crate::fs_atomic::symlink_refusal(&args.path, &e).unwrap_or_else(|| {
+                    dtcloud_code_core::error::CoreError::ToolError(format!(
+                        "failed to write {}: {}",
+                        args.path, e
+                    ))
+                })
             })?;
 
         let out = format!("Wrote {} bytes to {}", bytes, args.path);
@@ -192,6 +194,35 @@ mod tests {
         let tool = WriteFile::new();
         assert_eq!(tool.name(), "write_file");
         assert!(!tool.read_only());
+    }
+
+    /// S5 e2e（unix）：目标是 symlink → 沙箱拒绝文案（SandboxDenied），
+    /// 穿透目标内容不动。Windows 无特权建不了 symlink，reparse 判定由
+    /// fs_atomic 同分支代码承担。
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn write_to_symlink_is_sandbox_denied() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.txt");
+        std::fs::write(&target, b"keep me").unwrap();
+        let link = dir.path().join("alias.txt");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let err = WriteFile::new()
+            .execute(serde_json::json!({
+                "path": link.to_str().unwrap(),
+                "content": "evil",
+            }))
+            .await
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("Sandbox denied"), "{msg}");
+        assert!(msg.contains("symlink"), "{msg}");
+        assert_eq!(std::fs::read(&target).unwrap(), b"keep me");
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
     }
 
     #[test]

@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use dtcloud_code_core::error::Result;
 use dtcloud_code_core::remote::RemoteTarget;
 use dtcloud_code_core::tool::Tool;
+use dtcloud_code_core::tool_errors;
 use serde::Deserialize;
 use std::sync::Arc;
 
@@ -80,9 +81,7 @@ impl Tool for EditFile {
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<String> {
-        let args: Args = serde_json::from_value(args).map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!("invalid args: {e}"))
-        })?;
+        let args: Args = serde_json::from_value(args).map_err(|e| tool_errors::invalid_args(&e))?;
 
         //档B remote workspace: read远端 → compute replacement locally → write
         // back远端. We reuse the local match-count validation unchanged so the
@@ -99,15 +98,19 @@ impl Tool for EditFile {
 
             let count = content.matches(&args.old_string).count();
             if count == 0 {
-                return Err(dtcloud_code_core::error::CoreError::ToolError(
-                    not_found_message(&args.path, &args.old_string),
+                return Err(tool_errors::not_found(
+                    &args.path,
+                    &args.old_string,
+                    &content,
                 ));
             }
             if count > 1 && !args.replace_all {
-                return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "old_string found {} times in {}; set replace_all=true or make old_string unique",
-                    count, args.path
-                )));
+                return Err(tool_errors::ambiguous(
+                    &args.path,
+                    &args.old_string,
+                    count,
+                    &content,
+                ));
             }
             let new_content = if args.replace_all {
                 content.replace(&args.old_string, &args.new_string)
@@ -123,48 +126,49 @@ impl Tool for EditFile {
                 crate::remote_fs::execute_ssh_stdin(remote, &write_cmd, new_content.as_bytes())
                     .await?;
             if out.contains("[exit code:") && !out.contains("[exit code: 0]") {
-                return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "failed to write {}: {}",
-                    args.path, out
-                )));
+                return Err(tool_errors::write_failure(&args.path, out));
             }
             return Ok(format!("Replaced {} occurrence(s) in {}", count, args.path));
         }
 
-        let content = tokio::fs::read_to_string(&args.path).await.map_err(|e| {
-            dtcloud_code_core::error::CoreError::ToolError(format!(
-                "failed to read {}: {}",
-                args.path, e
-            ))
-        })?;
+        let content = tokio::fs::read_to_string(&args.path)
+            .await
+            .map_err(|e| tool_errors::read_failure(&args.path, &e))?;
 
         // hashline-lite 陈旧校验：expect_tag 来自模型最近一次 read_file 的输出尾部，
         // 与磁盘现状不符说明文件已变（并发编辑/后台格式化/lint），拒绝落地。
+        // S3 恢复升级：错误回显当前 tag + old_string 在现文件中的 closest-match
+        // 窗口，让模型能判断「目标文本是否仍在」并决定免重读重发还是先重读。
         if let Some(expect) = &args.expect_tag {
             let current = dtcloud_code_core::content_tag::file_tag(&args.path, &content);
             let expected =
                 u32::from_str_radix(expect.trim_start_matches("0x").trim(), 16).unwrap_or(u32::MAX);
             if current != expected {
-                return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "stale read detected: content-tag mismatch for {path} (expected {expect}, file now {current}). Recovery: re-read the file (read_file path={path}) and retry the edit with the new [content-tag:...] from its tail. The file changed since you last read it; editing on a stale view could corrupt concurrent changes.",
-                    path = args.path,
-                    expect = expect,
-                    current = current,
-                )));
+                return Err(tool_errors::stale_tag_recovery(
+                    &args.path,
+                    expect,
+                    current,
+                    Some(&args.old_string),
+                    Some(&content),
+                ));
             }
         }
 
         let count = content.matches(&args.old_string).count();
         if count == 0 {
-            return Err(dtcloud_code_core::error::CoreError::ToolError(
-                not_found_message(&args.path, &args.old_string),
+            return Err(tool_errors::not_found(
+                &args.path,
+                &args.old_string,
+                &content,
             ));
         }
         if count > 1 && !args.replace_all {
-            return Err(dtcloud_code_core::error::CoreError::ToolError(format!(
-                "old_string found {} times in {}; set replace_all=true or make old_string unique",
-                count, args.path
-            )));
+            return Err(tool_errors::ambiguous(
+                &args.path,
+                &args.old_string,
+                count,
+                &content,
+            ));
         }
 
         let new_content = if args.replace_all {
@@ -176,10 +180,8 @@ impl Tool for EditFile {
         crate::fs_atomic::atomic_write(std::path::Path::new(&args.path), new_content.as_bytes())
             .await
             .map_err(|e| {
-                dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "failed to write {}: {}",
-                    args.path, e
-                ))
+                crate::fs_atomic::symlink_refusal(&args.path, &e)
+                    .unwrap_or_else(|| tool_errors::write_failure(&args.path, &e))
             })?;
 
         let out = format!("Replaced {} occurrence(s) in {}", count, args.path);
@@ -247,14 +249,9 @@ mod tag_tests {
     }
 }
 
-/// 教学式 not-found 文案（omp 风格）：错在哪 + 常见原因 + 恢复路径。
-/// 模型靠错误消息自我修复——错误文案就是教学面。
-fn not_found_message(path: &str, old_string: &str) -> String {
-    let head: String = old_string.chars().take(80).collect();
-    format!(
-        "old_string not found in {path}. Recovery: re-read the file (read_file path={path}) and copy old_string EXACTLY from current content, including indentation and whitespace. Common causes: (1) the file changed since you last read it; (2) leading/trailing whitespace mismatch (match is byte-exact); (3) old_string recalled from memory instead of copied from the file. First 80 chars searched: {head:?}"
-    )
-}
+// 教学式 not-found 文案（omp 风格）与 ambiguous 行号清单已收口到
+// `dtcloud_code_core::tool_errors`（RFC batch8 S1）：文案逐字节稳定、
+// 由 fixture harness 锁定，工具内不再手写错误文本。
 
 #[cfg(test)]
 mod tests {

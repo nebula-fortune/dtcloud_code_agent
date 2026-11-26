@@ -1,0 +1,13 @@
+{
+  "name": "edit_read_failure_missing_file",
+  "kind": "tool",
+  "files": {},
+  "args": { "path": "{{missing.txt}}", "old_string": "a", "new_string": "b" },
+  "expect": {
+    "error": "[read_failed] failed to read",
+    "result": null,
+    "files_after": {},
+    "writes": 0,
+    "deleted": []
+  }
+}

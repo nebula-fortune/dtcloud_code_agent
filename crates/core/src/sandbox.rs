@@ -58,6 +58,8 @@ pub(crate) fn check_tool_paths(
     // Collect the path-like values this tool call references. The built-in
     // and codegraph tools name the path argument inconsistently, so we
     // gather from all known keys; most calls will reference just one.
+    // 值可以是字符串，也可以是字符串数组（RFC batch8 S5：多路径工具
+    // 逐项过检查，任一项拒绝即拒绝整次调用）。
     const PATH_KEYS: [&str; 5] = ["path", "file_path", "file", "source", "destination"];
 
     let obj = match args.as_object() {
@@ -66,27 +68,113 @@ pub(crate) fn check_tool_paths(
     };
 
     for key in PATH_KEYS {
-        let val = match obj.get(key).and_then(|v| v.as_str()) {
-            Some(v) => v,
-            None => continue,
+        let vals: Vec<&str> = match obj.get(key) {
+            Some(serde_json::Value::String(v)) if !v.is_empty() => vec![v.as_str()],
+            Some(serde_json::Value::Array(items)) => items
+                .iter()
+                .filter_map(|v| v.as_str())
+                .filter(|v| !v.is_empty())
+                .collect(),
+            _ => continue,
         };
-        // Skip empty / non-path values (e.g. some tool may pass "").
-        if val.is_empty() {
-            continue;
-        }
-        let path = Path::new(val);
-        let res = if read_only {
-            sandbox.check_read(path)
-        } else {
-            sandbox.check_write(path)
-        };
-        if let Err(reason) = res {
-            return Err(CoreError::ToolError(format!(
-                "Sandbox denied {}: {}",
-                path.display(),
-                reason
-            )));
+        for val in vals {
+            let path = Path::new(val);
+            let res = if read_only {
+                sandbox.check_read(path)
+            } else {
+                sandbox.check_write(path)
+            };
+            if let Err(reason) = res {
+                return Err(CoreError::ToolError(format!(
+                    "Sandbox denied {}: {}",
+                    path.display(),
+                    reason
+                )));
+            }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 最小 mock：写入只拒含 `evil` 的路径（其余放行，以便验证逐项检查
+    /// 不会在首个合法项上提前返回）；读取放行除黑名单外的路径。
+    struct DenyWriteSandbox {
+        read_blacklist: &'static [&'static str],
+    }
+
+    impl FileSandbox for DenyWriteSandbox {
+        fn check_write(&self, path: &Path) -> std::result::Result<(), String> {
+            if path.to_string_lossy().contains("evil") {
+                Err("writes are off".to_string())
+            } else {
+                Ok(())
+            }
+        }
+        fn check_read(&self, path: &Path) -> std::result::Result<(), String> {
+            if self.read_blacklist.iter().any(|b| path.ends_with(b)) {
+                Err("read blocked".to_string())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn array_path_values_checked_itemwise_for_writes() {
+        // S5 防回归：路径键为数组时逐项过 check_write，首项合法不掩盖后续拒绝。
+        let sb = DenyWriteSandbox {
+            read_blacklist: &[],
+        };
+        let args = serde_json::json!({
+            "path": ["a/ok.txt", "b/evil.txt"],
+        });
+        let err = check_tool_paths(&sb, false, &args).unwrap_err();
+        assert!(
+            err.to_string().contains("Sandbox denied b/evil.txt"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn array_path_values_checked_itemwise_for_reads() {
+        let sb = DenyWriteSandbox {
+            read_blacklist: &["secret.txt"],
+        };
+        let args = serde_json::json!({
+            "file_path": ["open.txt", "dir/secret.txt", "more.txt"],
+        });
+        let err = check_tool_paths(&sb, true, &args).unwrap_err();
+        assert!(
+            err.to_string().contains("Sandbox denied") && err.to_string().contains("secret.txt"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn array_path_values_all_allowed_passes() {
+        let sb = DenyWriteSandbox {
+            read_blacklist: &[],
+        };
+        let args = serde_json::json!({
+            "path": ["a.txt", "b.txt"],
+            "destination": ["c.txt"],
+        });
+        // 写全被拒；只读模式下全部放行。
+        check_tool_paths(&sb, true, &args).unwrap();
+    }
+
+    #[test]
+    fn array_with_empty_or_nonstring_items_ignores_them() {
+        let sb = DenyWriteSandbox {
+            read_blacklist: &[],
+        };
+        let args = serde_json::json!({
+            "path": ["", 42, null, "fine.txt"],
+        });
+        check_tool_paths(&sb, true, &args).unwrap();
+    }
 }

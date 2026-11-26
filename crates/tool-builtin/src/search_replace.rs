@@ -196,10 +196,14 @@ async fn process_file(
         crate::fs_atomic::atomic_write(path, new_content.as_bytes())
             .await
             .map_err(|e| {
-                dtcloud_code_core::error::CoreError::ToolError(format!(
-                    "failed to write {}: {e}",
-                    path.display()
-                ))
+                crate::fs_atomic::symlink_refusal(&path.to_string_lossy(), &e).unwrap_or_else(
+                    || {
+                        dtcloud_code_core::error::CoreError::ToolError(format!(
+                            "failed to write {}: {e}",
+                            path.display()
+                        ))
+                    },
+                )
             })?;
     }
     Ok(())
@@ -349,5 +353,58 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("invalid args"));
+    }
+
+    /// S5 回归锁定：walk 用 `entry.file_type()`（lstat 语义）判定，
+    /// symlink 目录不递归、symlink 文件不处理——外部文件永不被动。
+    /// Windows 无特权建不了 symlink，行为由同一分支的 lstat 语义保证。
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn search_replace_walk_skips_symlinks() {
+        let dir = unique_tmp_dir("symlink-walk");
+        std::fs::write(dir.join("real.txt"), "needle here\n").unwrap();
+
+        // 外部文件 + 外部目录（含 needle），经 symlink 指入。放在临时根的
+        // 唯一子目录里，避免与其他并发测试同名冲突。
+        let outside_root = dir
+            .parent()
+            .unwrap()
+            .join(format!("sr-outside-{}", std::process::id()));
+        std::fs::create_dir_all(&outside_root).unwrap();
+        let outside_file = outside_root.join("outside.txt");
+        std::fs::write(&outside_file, "needle outside\n").unwrap();
+        let outside_dir = outside_root.join("outside-dir");
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        std::fs::write(outside_dir.join("deep.txt"), "needle deep\n").unwrap();
+
+        std::os::unix::fs::symlink(&outside_file, dir.join("file-link.txt")).unwrap();
+        std::os::unix::fs::symlink(&outside_dir, dir.join("dir-link")).unwrap();
+
+        let out = SearchReplace
+            .execute(serde_json::json!({
+                "search": "needle",
+                "replace": "REPLACED",
+                "glob": "*.txt",
+                "path": dir.to_str().unwrap(),
+            }))
+            .await
+            .unwrap();
+
+        // 只有真身被替换；经 symlink 的外部文件/目录原封不动。
+        assert!(out.contains("1 file"), "got: {out}");
+        assert_eq!(
+            std::fs::read_to_string(&outside_file).unwrap(),
+            "needle outside\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(outside_dir.join("deep.txt")).unwrap(),
+            "needle deep\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("real.txt")).unwrap(),
+            "REPLACED here\n"
+        );
+
+        let _ = std::fs::remove_dir_all(&outside_root);
     }
 }

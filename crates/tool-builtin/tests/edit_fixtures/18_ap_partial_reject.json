@@ -1,0 +1,14 @@
+{
+  "name": "ap_partial_divergence_rejects",
+  "kind": "tool",
+  "tool": "apply_patch",
+  "files": { "p.txt": "alpha\nbeta\ngamma\n" },
+  "args": { "path": "{{p.txt}}", "patch": "--- a/p.txt\n+++ b/p.txt\n@@ -1,2 +1,2 @@\n alpha\n-WRONG\n+fixed\n" },
+  "expect": {
+    "error": "[invalid_patch] Patch failed: Hunk #1 failed: Cannot find matching context",
+    "result": null,
+    "files_after": { "p.txt": null },
+    "writes": 0,
+    "deleted": []
+  }
+}

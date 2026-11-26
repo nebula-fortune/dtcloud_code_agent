@@ -1,0 +1,13 @@
+{
+  "name": "edit_invalid_args_missing_field",
+  "kind": "tool",
+  "files": { "hello.txt": "hello\n" },
+  "args": { "path": "{{hello.txt}}" },
+  "expect": {
+    "error": "invalid args: missing field",
+    "result": null,
+    "files_after": { "hello.txt": null },
+    "writes": 0,
+    "deleted": []
+  }
+}

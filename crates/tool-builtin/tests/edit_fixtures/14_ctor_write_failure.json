@@ -1,0 +1,9 @@
+{
+  "name": "ctor_write_failure",
+  "kind": "ctor",
+  "ctor": "write_failure",
+  "ctor_args": { "path": "a.txt", "source": "os error 2" },
+  "expect": {
+    "error": "^\\[write_failed\\] failed to write a.txt: os error 2$"
+  }
+}

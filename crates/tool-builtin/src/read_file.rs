@@ -109,7 +109,10 @@ impl Tool for ReadFile {
                 .enumerate()
                 .map(|(i, line)| format!("{:>6}\t{}", offset + i + 1, line))
                 .collect();
-            return Ok(selected.join("\n"));
+            // S6 出参预算：远程读取同样受 12 KiB 行预算保护。
+            return Ok(dtcloud_code_core::output_budget::truncate_utf8_safe_lines(
+                &selected.join("\n"),
+            ));
         }
 
         // 本地分支：行级流式读取，按需跳过 offset 行、最多保留 limit 行。
@@ -164,7 +167,10 @@ impl Tool for ReadFile {
 
         // 内容标签（hashline-lite）：模型在 edit_file 里回传 expect_tag，
         // 陈旧读缓存的编辑在落地前被拒绝。远程分支不产标签（不在本地标签域）。
-        let mut out = selected.join("\n");
+        // S6 出参预算：正文先过 12 KiB 行预算（UTF-8 边界安全），标签尾标
+        // 永远保留在末尾——expect_tag 流不因截断而断。
+        let mut out =
+            dtcloud_code_core::output_budget::truncate_utf8_safe_lines(&selected.join("\n"));
         let tag = tag_builder.finish();
         out.push_str(&format!("\n[content-tag:{tag:04X} path:{}]", args.path));
         Ok(out)
@@ -217,7 +223,10 @@ async fn read_artifact(
         .enumerate()
         .map(|(i, line)| format!("{:>6}\t{}", offset + i + 1, line))
         .collect();
-    Ok(selected.join("\n"))
+    // S6 出参预算：artifact 读回同样受 12 KiB 行预算保护。
+    Ok(dtcloud_code_core::output_budget::truncate_utf8_safe_lines(
+        &selected.join("\n"),
+    ))
 }
 
 /// artifact 基底目录：与 truncate 落盘一致（outputs/truncated，相对路径
@@ -248,6 +257,32 @@ mod tests {
         path.push(format!("dtcloud-read-{}-{}", std::process::id(), name));
         tokio::fs::write(&path, content).await.unwrap();
         path
+    }
+
+    #[tokio::test]
+    async fn read_file_clips_oversized_output_but_keeps_tag_last() {
+        // S6 出参预算：无 limit 读大文件 → 正文被截到 12 KiB 整行边界，
+        // [Preview clipped] 尾标出现，content-tag 尾行仍在最后一行。
+        let line = "x".repeat(39);
+        let content: String = (0..500).map(|_| format!("{line}\n")).collect();
+        let p = write_tmp("budget.txt", &content).await;
+        let out = ReadFile::new()
+            .execute(serde_json::json!({ "path": p.to_str().unwrap() }))
+            .await
+            .unwrap();
+        assert!(out.contains("[Preview clipped]"), "{out}");
+        let last = out.lines().last().unwrap_or_default();
+        assert!(
+            last.starts_with("[content-tag:"),
+            "tag must stay last: {last}"
+        );
+        // 截断后正文行数远小于 500。
+        assert!(
+            out.lines().count() < 320,
+            "must clip, got {} lines",
+            out.lines().count()
+        );
+        let _ = std::fs::remove_file(&p);
     }
 
     #[tokio::test]

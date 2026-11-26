@@ -21,6 +21,8 @@ mod dtframe_scaffold;
 mod dtframe_server;
 mod dtframe_validate;
 mod edit_file;
+#[cfg(test)]
+mod edit_fixture_tests;
 mod fs_atomic;
 mod glob_tool;
 mod grep_tool;

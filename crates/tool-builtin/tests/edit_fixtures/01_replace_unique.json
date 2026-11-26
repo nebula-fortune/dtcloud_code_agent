@@ -1,0 +1,13 @@
+{
+  "name": "edit_replace_unique",
+  "kind": "tool",
+  "files": { "hello.txt": "hello world\nfoo bar\n" },
+  "args": { "path": "{{hello.txt}}", "old_string": "world", "new_string": "rust" },
+  "expect": {
+    "error": null,
+    "result": "^Replaced 1 occurrence\\(s\\) in .+$",
+    "files_after": { "hello.txt": "hello rust\nfoo bar\n" },
+    "writes": 1,
+    "deleted": []
+  }
+}

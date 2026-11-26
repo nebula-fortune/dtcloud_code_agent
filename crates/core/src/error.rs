@@ -55,6 +55,20 @@ pub enum CoreError {
     #[error("tool error: {0}")]
     ToolError(String),
 
+    /// 结构化工具错误——携带分类，供宿主统计/分流与错误文案回归测试。
+    ///
+    /// 与 [`CoreError::ProviderErrorTyped`] 同款分层：`message` 是模型可见
+    /// 的人类文案（已含「错在哪 + 恢复路径」），`kind` 是机器可判的稳定
+    /// 分类。Display 输出 `[{kind}] {message}` 且**逐字节稳定**——错误文案
+    /// 即 API，文案变更必须改 fixture（RFC batch8 S1）。构造点集中在
+    /// [`crate::tool_errors`]，工具不应手写变体。
+    #[error("[{kind}] {message}")]
+    ToolErrorTyped {
+        kind: ToolErrorKind,
+        /// 模型可见文案（omp 风格：错在哪 + 常见原因 + 恢复路径）。
+        message: String,
+    },
+
     #[error("config error: {0}")]
     ConfigError(String),
 
@@ -122,6 +136,51 @@ impl CoreError {
     pub fn should_failover(&self) -> bool {
         self.provider_kind()
             .is_some_and(ProviderErrorKind::should_failover)
+    }
+}
+
+/// 工具错误的分类。宿主按 kind 统计/分流，不解析文案；fixture harness
+/// 按 kind 断言错误文案回归（RFC batch8 S1）。命名与 [`ProviderErrorKind`]
+/// 一致走蛇形小写。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolErrorKind {
+    /// 目标内容在文件中不存在（edit 的 old_string 未命中）。
+    NotFound,
+    /// 目标文件无法读取（不存在、权限、是目录等）。
+    ReadFailed,
+    /// old_string 多命中且未带 replace_all。
+    AmbiguousMatch,
+    /// expect_tag 与磁盘现状不符——基于过期读缓存的编辑被拒绝。
+    StaleTag,
+    /// 文件沙箱拒绝该路径。
+    SandboxDenied,
+    /// 工具入参不完整或不可解析。
+    InvalidArgs,
+    /// 补丁体不合法（hunk 头、上下文行、路径走私等，S2 起使用）。
+    InvalidPatch,
+    /// 落盘失败（原子写任一步失败）。
+    WriteFailed,
+    /// loop_guard 判定的 identical-payload 循环（S4 启用文案升级）。
+    LoopGuard,
+}
+
+impl std::fmt::Display for ToolErrorKind {
+    /// 蛇形小写名（与 serde `rename_all = "snake_case"` 一致），
+    /// 让 `#[error("[{kind}] {message}")]` 能格式化，且日志/JSON 字段统一。
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // 手写 match 与 ProviderErrorKind 同款，避免 serde 反射开销与漂移。
+        match self {
+            Self::NotFound => f.write_str("not_found"),
+            Self::ReadFailed => f.write_str("read_failed"),
+            Self::AmbiguousMatch => f.write_str("ambiguous_match"),
+            Self::StaleTag => f.write_str("stale_tag"),
+            Self::SandboxDenied => f.write_str("sandbox_denied"),
+            Self::InvalidArgs => f.write_str("invalid_args"),
+            Self::InvalidPatch => f.write_str("invalid_patch"),
+            Self::WriteFailed => f.write_str("write_failed"),
+            Self::LoopGuard => f.write_str("loop_guard"),
+        }
     }
 }
 

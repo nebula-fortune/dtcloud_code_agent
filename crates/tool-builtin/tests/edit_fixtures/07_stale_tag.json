@@ -1,0 +1,13 @@
+{
+  "name": "edit_stale_tag_rejects",
+  "kind": "tool",
+  "files": { "v.txt": "v1 content\n" },
+  "args": { "path": "{{v.txt}}", "old_string": "v1 content", "new_string": "v3", "expect_tag": "{{stale_tag:v.txt}}" },
+  "expect": {
+    "error": "[stale_tag] stale read detected: content-tag mismatch for",
+    "result": null,
+    "files_after": { "v.txt": null },
+    "writes": 0,
+    "deleted": []
+  }
+}
