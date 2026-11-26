@@ -206,9 +206,54 @@ pub struct SubagentTask {
 
 /// 调用子智能体执行特定任务。
 ///
+/// 子代理类型 → system prompt（preset 映射表**留在 desktop**：daemon 不做
+/// preset 知识，只收 options——工单① 切片 2 方案风险③）。
+fn subagent_system_prompt(agent_name: &str) -> &'static str {
+    match agent_name {
+        "search" => "You are a code search subagent. Find relevant code, files, and symbols. Report findings concisely.",
+        "review" => "You are a code review subagent. Review code for bugs, security issues, and best practices.",
+        "test" => "You are a testing subagent. Write and run tests for the given code.",
+        "docs" => "You are a documentation subagent. Generate or improve documentation.",
+        "security" => "You are a security audit subagent. Identify security vulnerabilities.",
+        _ => "You are a helpful subagent. Complete the assigned task.",
+    }
+}
+
 /// 子智能体在独立上下文中运行，适合模块化任务。
 #[tauri::command]
 pub async fn subagent_run(app: AppHandle, agent_name: String, task: String) -> Result<(), String> {
+    // shared 模式（工单① 切片 2）：子代理任务进 daemon 的 bg 会话池（与
+    // chat/automation 同池），preset（system prompt / 只读沙箱 / max_steps）
+    // 经 `/daemon/bg` options 传达。注意：shared 无 `subagent-event` 推送
+    // （daemon bg 只有列表查询）——前端当前无 subagent 事件的消费方，
+    // 若未来要做进度面板，需按 `/daemon/bg` 轮询（同 TasksPanel 范式）。
+    if super::daemon::is_shared_mode().await {
+        let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
+            subagent_system_prompt(&agent_name),
+        );
+        let workspace_root = std::env::current_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| ".".into());
+        let body = serde_json::json!({
+            "prompt": task,
+            "system_prompt": system_prompt,
+            "read_only_root": workspace_root,
+            "max_steps": 5,
+        });
+        let (code, value) = dtcloud_code_core::daemon_client::AttachClient
+            .request_json("POST", "/daemon/bg", Some(&body.to_string()))
+            .await
+            .map_err(|e| format!("[daemon_off] {e}"))?;
+        if !(200..300).contains(&code) {
+            let msg = value
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown daemon error");
+            return Err(format!("daemon 拒绝子代理任务（{code}）：{msg}"));
+        }
+        return Ok(());
+    }
+
     let task_id = format!(
         "sub-{}",
         std::time::SystemTime::now()
@@ -228,14 +273,7 @@ pub async fn subagent_run(app: AppHandle, agent_name: String, task: String) -> R
     );
 
     // 根据子 Agent 类型选择系统提示
-    let system_prompt = match agent_name.as_str() {
-        "search" => "You are a code search subagent. Find relevant code, files, and symbols. Report findings concisely.",
-        "review" => "You are a code review subagent. Review code for bugs, security issues, and best practices.",
-        "test" => "You are a testing subagent. Write and run tests for the given code.",
-        "docs" => "You are a documentation subagent. Generate or improve documentation.",
-        "security" => "You are a security audit subagent. Identify security vulnerabilities.",
-        _ => "You are a helpful subagent. Complete the assigned task.",
-    };
+    let system_prompt = subagent_system_prompt(&agent_name);
 
     let state = app.state::<AppState>();
     let (provider, registry) = build_agent_components(&state.mcp_manager).await?;
@@ -332,12 +370,24 @@ pub async fn list_subagents() -> Result<Vec<serde_json::Value>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_agent_name;
+    use super::{subagent_system_prompt, validate_agent_name};
 
     #[test]
     fn agent_name_rejects_path_traversal() {
         assert!(validate_agent_name("code-reviewer").is_ok());
         assert!(validate_agent_name("../outside").is_err());
         assert!(validate_agent_name("nested/helper").is_err());
+    }
+
+    #[test]
+    fn subagent_preset_mapping_covers_known_types_and_falls_back() {
+        // 工单① 切片 2：preset 映射表留在 desktop（in_process 与 shared 共用）。
+        assert!(subagent_system_prompt("search").contains("code search"));
+        assert!(subagent_system_prompt("review").contains("code review"));
+        assert!(subagent_system_prompt("security").contains("security audit"));
+        assert_eq!(
+            subagent_system_prompt("unknown-type"),
+            "You are a helpful subagent. Complete the assigned task."
+        );
     }
 }
