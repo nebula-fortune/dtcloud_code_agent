@@ -384,6 +384,32 @@ disclosure_threshold = 15   # fold when total MCP tools exceed this (auto mode)
 startup_timeout_seconds = 10  # overall connect deadline; slow servers keep connecting in the background and attach to the catalog (auto/always) or are skipped with a warning (off)
 ```
 
+### MCP Server (outbound)
+
+`dtcode mcp serve` uses MCP in the other direction: the tool surface is exposed as a **stdio MCP server** to upstream hosts (Claude Desktop / Cursor / any MCP client). Only **read-only** tools (28 builtin/codegraph tools: code search, AST queries, repo_map, …) are exposed by default — write tools require an explicit opt-in.
+
+Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "dtcode": {
+      "command": "dtcode",
+      "args": ["mcp", "serve"]
+    }
+  }
+}
+```
+
+Permission posture: read-only by default (same restricted posture as daemon automations) — write tools are absent from `tools/list` and rejected on `tools/call`. To opt in:
+
+```toml
+[mcp]
+server_allow_write = true   # default false: read-only surface only
+```
+
+Behavior: each `tools/call` has a 50s hard timeout; results over 12KB are spilled to a temp file (`dtcode-mcp/`) and the response carries the path plus a preview, so host context is not flooded; logs always go to stderr (stdout is the protocol channel).
+
 ## Roadmap
 
 See [ROADMAP.md](./ROADMAP.md) for the full plan based on gap analysis with 7 reference agents (AtomCode/OpenCode/MiMo-Code/Qwen-Code/Aider/Codex v3/Plandex).
