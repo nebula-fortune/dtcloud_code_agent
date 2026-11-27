@@ -101,8 +101,8 @@ const budgets = [
     // 标签（sidebar.resources ×2 语言，+0.4 KiB）。已无可再拆的模块：面板本体
     // 与面板文案都随懒 chunk 加载，entry 只含 ActivityBar 要用的那一个标签。
     // 实测总量 3794.9 → 3800.1 KiB。同批 G1（!209，daemon 登录自启开关）另占
-    // 2.5 KiB（设置分区 + 静态文案），两者都合并后约 3802.6 KiB。新基线
-    // 3810 KiB，留约 7 KiB 余量。
+    // 2.5 KiB（设置分区 + 静态文案），两者都合并后实测 3802.7 KiB（entry
+    // 193.8 / 195）。新基线 3810 KiB，留约 7 KiB 余量。
     maxTotal: 3_810 * KB,
     chunks: [
       // 同上：架构重组后 desktop entry 195.0 → 215.7 KiB，新基线 225 KiB。
