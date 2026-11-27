@@ -127,7 +127,7 @@ prepare（SHA-256 快照 + 摘录视图）→ reply（8 种行操作 DSL）→ p
 ### P2 —— 形态参考（结合路线图决定）
 
 1. **MCP server 出口**：用 rmcp 把本仓工具暴露为 stdio MCP server（`dt` 注册名），让其他 agent/IDE 外挂我们的能力。omp 证明该形态轻量可行；与现有 plugin（client）正好闭环。
-2. **learn/goal 对标**：goal 补「criterion 级证据 + `ready_for_review` 派生」；memory 增加项目经验层（内容寻址去重）+ SKILL.md 草稿化（对接本仓 SKILL.md frontmatter 规范，需注意 YAML 注入防御）。
+2. **learn/goal 对标**：goal 补「criterion 级证据 + `ready_for_review` 派生」；memory 增加项目经验层（内容寻址去重）+ SKILL.md 草稿化（对接本仓 SKILL.md frontmatter 规范，需注意 YAML 注入防御）。**立项 RFC**：[batch12_rfc_learn_goal.md](batch12_rfc_learn_goal.md)（提案，待拍板）。
 3. **流式容错预览三件套**：半截 JSON 修复解析、尾部未完成 section 只裁剪不报错、generation 计数防重复推送——直接可用于 WebUI 实时编辑预览。
 4. **安装器/发布纪律**：SHA-256 全链校验、归档白名单、原子 rename、标记块管理指令注入——对照 `scripts/` 现有发布脚本查缺。
 
