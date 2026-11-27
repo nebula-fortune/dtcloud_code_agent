@@ -56,6 +56,12 @@ enabled = false
 tools  = ["read_file", "ls", "glob", "grep"]   # 只接受 registry 中的只读工具
 include_mcp = false   # true 时 MCP 按需披露目录的工具也挂进沙箱(切片 4)
 
+# Chat 输入交互（[chat] 段）。TUI「下一步建议」：turn 结束且输入为空时，
+# 输入框灰色推荐一条「可能想说的下一句」（如「运行测试，验证以上修改」），
+# Tab 整句填入；任意打字即失效。规则本地推导，零成本零延迟。默认开。
+[chat]
+prompt_suggestions = true
+
 [permissions]
 mode  = "ask"                 # ask|allow|deny
 deny  = ["Bash(rm -rf*)", "Bash(git push*)"]

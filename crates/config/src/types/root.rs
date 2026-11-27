@@ -69,6 +69,11 @@ pub struct Config {
     #[serde(default)]
     pub goal: GoalConfig,
 
+    /// Chat 输入交互设置（`[chat]` 段，见 [`ChatConfig`]）：TUI「下一步
+    /// 建议」等输入框行为的开关。
+    #[serde(default)]
+    pub chat: ChatConfig,
+
     /// Auto-distill settings (session-start trigger, 对标 MiMo
     /// `auto-dream.ts`). Manual `/distill` is unaffected.
     #[serde(default)]

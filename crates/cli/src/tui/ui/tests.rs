@@ -188,3 +188,67 @@ mod sidebar_render_tests {
         assert!(!screen.contains("READY"), "{screen}");
     }
 }
+
+/// 「下一步建议」的渲染：仅空输入 + 有建议时，灰色占位整行替换 + Tab 提示。
+#[cfg(test)]
+mod prompt_suggestion_render_tests {
+    use super::super::render;
+    use crate::tui::state::{App, SidebarMode};
+    use ratatui::{backend::TestBackend, Terminal};
+
+    fn render_text(width: u16, height: u16, app: &mut App) -> String {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|frame| render(frame, app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|row| {
+                (0..width)
+                    .map(|col| buffer[(col, row)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// CJK 宽字符在 buffer 里每格占两列、逐格拼接时会插入空格；断言前去空白。
+    fn flat(screen: &str) -> String {
+        screen.chars().filter(|c| !c.is_whitespace()).collect()
+    }
+
+    #[test]
+    fn empty_input_renders_the_suggestion_with_a_tab_hint() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.suggestion = Some("运行测试，验证以上修改".to_string());
+
+        let screen = flat(&render_text(80, 20, &mut app));
+
+        assert!(screen.contains("运行测试，验证以上修改"), "{screen}");
+        assert!(screen.contains("Tab填入"), "{screen}");
+    }
+
+    #[test]
+    fn non_empty_input_hides_the_suggestion() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.suggestion = Some("运行测试，验证以上修改".to_string());
+        app.input = "帮我看一下".to_string();
+
+        let screen = flat(&render_text(80, 20, &mut app));
+
+        assert!(screen.contains("帮我看一下"), "{screen}");
+        assert!(!screen.contains("运行测试，验证以上修改"), "{screen}");
+        assert!(!screen.contains("Tab填入"), "{screen}");
+    }
+
+    #[test]
+    fn no_suggestion_renders_the_bare_empty_input() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+
+        let screen = flat(&render_text(80, 20, &mut app));
+
+        assert!(!screen.contains("Tab填入"), "{screen}");
+    }
+}

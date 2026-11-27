@@ -206,11 +206,17 @@ impl App {
                     self.entries.push(ChatEntry::user(input.clone()));
                     self.input.clear();
                     self.cursor_pos = 0;
+                    // 提交即开启新 turn：旧建议作废（execute_turn 入口还会
+                    // 再清一次，覆盖 /skill 等不经过此处的提交路径）。
+                    self.invalidate_suggestion();
                     return Some(input);
                 }
                 None
             }
             KeyCode::Char(c) => {
+                // 打字即失效「下一步建议」——建议只在空输入时展示，但用户
+                // 删回空格后不应看到被自己无视过的旧建议（对齐上游语义）。
+                self.invalidate_suggestion();
                 if matches!(c, '@' | '#') {
                     self.input.insert(self.cursor_pos, c);
                     self.cursor_pos += c.len_utf8();
@@ -233,6 +239,7 @@ impl App {
                 None
             }
             KeyCode::Backspace => {
+                self.invalidate_suggestion();
                 if self.cursor_pos > 0 {
                     // Delete the whole char (1-4 bytes) before the cursor.
                     let prev_len = self.input[..self.cursor_pos]
@@ -246,6 +253,7 @@ impl App {
                 None
             }
             KeyCode::Delete => {
+                self.invalidate_suggestion();
                 if self.cursor_pos < self.input.len() {
                     self.input.remove(self.cursor_pos);
                 }
@@ -293,6 +301,16 @@ impl App {
                 None
             }
             KeyCode::Tab => {
+                // 上下文 Tab：建议可见（空输入 + 有建议）时 Tab = 整句填入
+                // （对标 MiniMax Code；机制同 @/# 选择器的 Tab 接受）；
+                // 否则保持原语义——切换 Plan/Build 模式。
+                if self.input.is_empty() {
+                    if let Some(suggestion) = self.suggestion.take() {
+                        self.input = suggestion;
+                        self.cursor_pos = self.input.len();
+                        return None;
+                    }
+                }
                 self.mode = match self.mode {
                     Mode::Plan => Mode::Build,
                     Mode::Build => Mode::Plan,
@@ -533,6 +551,8 @@ impl App {
             self.input.insert_str(self.cursor_pos, replacement);
             self.cursor_pos += replacement.len();
         }
+        // 输入被编辑：未填入的建议作废。
+        self.invalidate_suggestion();
         self.file_picker.active = false;
         self.file_picker.query.clear();
         self.file_picker.matches.clear();

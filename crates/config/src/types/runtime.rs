@@ -307,6 +307,28 @@ pub struct GoalConfig {
     pub judge_model: String,
 }
 
+/// Chat 输入交互配置（`[chat]` 段）。
+///
+/// 注意：字段默认值**不是**零值（`prompt_suggestions` 默认开），
+/// `merge_into` 的「偏离默认才整体覆盖」判定随之是 `== false` 才覆盖
+/// （见 [`crate::loader`] 注释）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatConfig {
+    /// TUI「下一步建议」（对标 MiniMax Code `promptSuggestion`）：turn 结束
+    /// 且输入框为空时，灰色推荐一条「可能想说的下一句」，Tab 整句填入；
+    /// 任意打字即失效。规则引擎本地生成，零成本零延迟。
+    #[serde(default = "default_true")]
+    pub prompt_suggestions: bool,
+}
+
+impl Default for ChatConfig {
+    fn default() -> Self {
+        Self {
+            prompt_suggestions: true,
+        }
+    }
+}
+
 /// 插件市场配置（对标 Harness `ctx.pluginMarket` 的"用户可配置索引源"形态）。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PluginMarketConfig {

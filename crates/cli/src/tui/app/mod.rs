@@ -6,6 +6,7 @@ mod keys;
 mod mouse;
 mod run;
 mod runtime;
+mod suggestion;
 
 #[cfg(test)]
 mod tests;

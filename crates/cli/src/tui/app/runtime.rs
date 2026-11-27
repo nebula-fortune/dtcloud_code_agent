@@ -334,6 +334,8 @@ impl TuiRuntime {
     }
 
     fn paste_from_clipboard(&mut self) {
+        // 输入被编辑：未填入的建议作废。
+        self.app.invalidate_suggestion();
         // 先尝试粘贴图片（截屏等二进制内容）
         if let Some(image_path) = try_paste_clipboard_image() {
             self.app
@@ -615,6 +617,9 @@ impl TuiRuntime {
         });
         self.app.turn_status = Some(dtcloud_code_core::agent::TurnStatus::Running);
         self.app.turn_summary = None;
+        // 新 turn 开始：上一轮的建议作废（提交路径里已清过一次，这里兜底
+        // 覆盖 /skill 等不经 handle_key 的提交）。
+        self.app.invalidate_suggestion();
         // Clear any active tool left over from a previous turn.
         self.app.active_tool = None;
 
@@ -647,6 +652,22 @@ impl TuiRuntime {
             }
         }
         self.app.active_tool = None;
+
+        // ── 下一步建议（[chat].prompt_suggestions，对标 MiniMax Code）──
+        // turn 落定且输入框为空时，本地规则从本轮结果推导「可能想说的下一句」，
+        // 空输入框里灰色显示、Tab 整句填入（keys.rs 的 Tab 臂）。打字即失效。
+        // 首期是确定性规则；模型生成只需替换这一个调用点（见 suggestion.rs）。
+        if self.config.chat.prompt_suggestions && self.app.input.is_empty() {
+            let outcome = super::suggestion::TurnOutcome {
+                status: self
+                    .app
+                    .turn_status
+                    .unwrap_or(dtcloud_code_core::agent::TurnStatus::Completed),
+                summary: self.app.turn_summary.as_ref(),
+                last_prompt: Some(self.agent.last_prompt().unwrap_or_default()),
+            };
+            self.app.suggestion = super::suggestion::next_suggestion(&outcome);
+        }
 
         // ── End thinking ──
         // Remove the now-stale Thinking entry.

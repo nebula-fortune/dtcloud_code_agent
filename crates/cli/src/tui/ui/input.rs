@@ -5,7 +5,7 @@ use crate::tui::theme;
 use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
-    text::Span,
+    text::{Line, Span},
     widgets::{Block, Borders, Clear, Paragraph, Wrap},
     Frame,
 };
@@ -26,8 +26,22 @@ pub(super) fn render_input(f: &mut Frame, app: &App, area: Rect) {
         crate::tui::state::Mode::Plan => (" 规划模式 ", theme::warn_fg()),
         crate::tui::state::Mode::Build => (" 执行模式 ", theme::role_user()),
     };
-    let input = Paragraph::new(app.input.as_str())
-        .style(text_style)
+    // 「下一步建议」：仅当输入为空时整行替换为灰色建议 + Tab 提示（对标
+    // MiniMax Code 的 placeholder 形态）。硬件光标仍画在输入区行首——
+    // 与占位文本并存是刻意的：暗示「这里可以打字，也可以 Tab 采纳」。
+    let paragraph = if app.input.is_empty() {
+        match app.suggestion.as_deref().filter(|_| app.input_focused) {
+            Some(suggestion) => Paragraph::new(vec![Line::from(vec![
+                Span::styled(suggestion, Style::default().fg(theme::dim())),
+                Span::styled("  ⇥Tab 填入", Style::default().fg(Color::DarkGray)),
+            ])])
+            .style(text_style),
+            None => Paragraph::new(app.input.as_str()).style(text_style),
+        }
+    } else {
+        Paragraph::new(app.input.as_str()).style(text_style)
+    };
+    let input = paragraph
         .block(
             Block::default()
                 .borders(Borders::ALL)

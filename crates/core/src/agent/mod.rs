@@ -109,6 +109,13 @@ impl Agent {
         )
     }
 
+    /// 本会话上一条用户输入（TUI「下一步建议」在 turn 被取消时引用它生成
+    /// 「继续刚才的任务」文案）。仅 turn 结束后读取；`None` = 尚无输入。
+    #[must_use]
+    pub fn last_prompt(&self) -> Option<&str> {
+        self.last_prompt.as_deref()
+    }
+
     /// Check permission for a tool call.
     //
     // Async because interactive hosts (TUI) await a modal keypress inside
