@@ -894,7 +894,6 @@ mod tests {
         assert_eq!(v["mode"], "m1b-router");
         assert_eq!(v["draining"], false);
         assert!(v["busy_turns"].is_array());
-        assert!(v["uptime_secs"].as_u64().is_some());
         // D6-4：进程资源随 status 一起上报；取不到的指标是 null 而不是 0。
         let resources = &v["resources"];
         assert!(resources["cpu_cores"]
@@ -909,6 +908,7 @@ mod tests {
                 .as_u64()
                 .is_some_and(|peak| peak > 0));
         }
+        assert!(v["uptime_secs"].as_u64().is_some());
     }
 
     /// D6-4：`/api/admin/stats` 在会话池之外带上本进程的资源采样（IPC 面免凭据
