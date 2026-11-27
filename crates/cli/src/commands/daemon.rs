@@ -15,6 +15,10 @@
 //! 列出 busy 会话、保持运行，绝不出现「stop 成功但 turn 半截」；`--force`
 //! 才 abort；不装服务。
 //!
+//! IPC 面没有应用层鉴权，信任边界完全由 OS 提供：Unix 是目录 0700 + socket
+//! 0600；Windows 是「仅 daemon 用户」的显式 DACL + 连接时的对端 SID 校验
+//! （`core::daemon_ipc_security`，默认 DACL 并不仅限当前用户）。
+//!
 //! 登录自启（平台矩阵缺口 G1）：`daemon start --detach` 派生脱离终端的子进程；
 //! `daemon autostart enable|disable|status` 把它登记为**当前用户的会话启动项**
 //! （HKCU Run 键 / LaunchAgent / XDG autostart——不是服务，不需要管理员权限；
@@ -42,6 +46,38 @@ const FORCE_ABORT_GRACE: std::time::Duration = std::time::Duration::from_secs(5)
 /// `--detach` 等待 daemon 就绪的上限：装配（配置、会话池、automations 库）在
 /// 冷盘上可达数秒；留足余量，但不让 `--detach` 无限挂起。
 const DETACH_READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// IPC 访问边界初始化失败的标记类型：`daemon start` 据 `io::Error::get_ref`
+/// 的 downcast 把它与「端点被占」区分开——前者拒绝启动（fail-closed），后者
+/// 提示另一实例在运行。
+#[cfg(windows)]
+#[derive(Debug)]
+struct IpcSecurityInit(std::io::Error);
+
+#[cfg(windows)]
+impl std::fmt::Display for IpcSecurityInit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "cannot establish IPC access boundary: {}", self.0)
+    }
+}
+
+#[cfg(windows)]
+impl std::error::Error for IpcSecurityInit {}
+
+/// `Listener::bind` 的失败是否来自访问边界初始化（Windows 专属；Unix 没有这一步）。
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn ipc_security_init_failed(err: &std::io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        err.get_ref()
+            .and_then(|inner| inner.downcast_ref::<IpcSecurityInit>())
+            .is_some()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
 
 #[cfg(unix)]
 pub use dtcloud_code_core::daemon_client::daemon_sock_path;
@@ -324,7 +360,11 @@ pub async fn start(http: Option<String>, cwd: Option<std::path::PathBuf>) -> any
     let http_addr = parse_loopback_http(http.as_deref())?;
 
     let mut listener = transport::Listener::bind().map_err(|e| {
-        anyhow::anyhow!("failed to acquire daemon socket (another instance may hold it): {e}")
+        if ipc_security_init_failed(&e) {
+            anyhow::anyhow!("refusing to start daemon: {e}")
+        } else {
+            anyhow::anyhow!("failed to acquire daemon socket (another instance may hold it): {e}")
+        }
     })?;
     let started = started_unix();
     println!(
@@ -817,7 +857,14 @@ pub(crate) async fn control_request(
 #[cfg(windows)]
 pub(crate) mod transport {
     //! Windows named pipe 服务端（M4 起客户端在 core::daemon_client）。
-    use super::PIPE_NAME;
+    //!
+    //! 访问边界（G3）：每个实例都带「仅 daemon 用户」的显式 DACL，accept 后
+    //! 再比对客户端进程主令牌的 SID。默认 DACL 会给 Everyone/Anonymous 只读
+    //! （可占住实例饿死 IPC）、给提权进程完全控制——见 `PipeSecurity` 模块文档。
+    use super::{IpcSecurityInit, PIPE_NAME};
+    use dtcloud_code_core::daemon_ipc_security::PipeSecurity;
+    use std::os::windows::io::AsRawHandle;
+    use tokio::net::windows::named_pipe::NamedPipeServer;
 
     /// 服务端句柄：首个实例以 first_pipe_instance 创建（创建权即锁）。
     /// 记住绑定的 pipe 名——accept 补位下一实例时必须用同一个名字；
@@ -826,18 +873,27 @@ pub(crate) mod transport {
     /// FILE_NOT_FOUND）。
     pub struct Listener {
         name: String,
-        current: tokio::net::windows::named_pipe::NamedPipeServer,
+        current: NamedPipeServer,
+        /// 访问边界：DACL 逐实例生效，补位实例与首实例必须同一份。
+        security: PipeSecurity,
     }
 
     impl Listener {
         /// first_pipe_instance(true)：若已有实例持锁，此处报错——创建权即锁。
+        /// 访问边界建立不了同样报错：绝不回落到默认 DACL 监听（fail-closed）。
         pub fn bind_on(pipe: &str) -> std::io::Result<Self> {
-            let current = tokio::net::windows::named_pipe::ServerOptions::new()
-                .first_pipe_instance(true)
-                .create(pipe)?;
+            let security = PipeSecurity::current_user()
+                .map_err(|e| std::io::Error::other(IpcSecurityInit(e)))?;
+            Self::bind_with(pipe, security)
+        }
+
+        /// 以给定的访问边界绑定端点（`bind_on` 的生产路径 + 测试注入）。
+        pub fn bind_with(pipe: &str, security: PipeSecurity) -> std::io::Result<Self> {
+            let current = security.create_server_instance(pipe, true)?;
             Ok(Self {
                 name: pipe.to_string(),
                 current,
+                security,
             })
         }
 
@@ -845,18 +901,22 @@ pub(crate) mod transport {
             Self::bind_on(PIPE_NAME)
         }
 
-        /// 等待一个客户端连接，返回已连接的服务端句柄。返回前已创建下一个
-        /// 监听实例（任一时刻都有可连实例）；并发客户端在实例被占用的瞬间
-        /// 拿到 ERROR_PIPE_BUSY，由 `open_client` 的重试吸收。
-        pub async fn accept(
-            &mut self,
-        ) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
-            let current = std::mem::replace(
-                &mut self.current,
-                tokio::net::windows::named_pipe::ServerOptions::new().create(&self.name)?,
-            );
-            current.connect().await?;
-            Ok(current)
+        /// 等待一个客户端连接，返回**已通过对端 SID 校验**的服务端句柄。返回前
+        /// 已创建下一个监听实例（任一时刻都有可连实例）；并发客户端在实例被
+        /// 占用的瞬间拿到 ERROR_PIPE_BUSY，由 `open_client` 的重试吸收。
+        ///
+        /// 校验不过的连接在此处丢弃（服务端实例随句柄关闭，客户端读到断管、
+        /// 拿不到任何响应），循环继续等下一个——被拒连接不影响后续客户端。
+        pub async fn accept(&mut self) -> std::io::Result<NamedPipeServer> {
+            loop {
+                let next = self.security.create_server_instance(&self.name, false)?;
+                let current = std::mem::replace(&mut self.current, next);
+                current.connect().await?;
+                match self.security.verify_client(current.as_raw_handle()) {
+                    Ok(()) => return Ok(current),
+                    Err(e) => tracing::warn!("daemon: rejected IPC client: {e}"),
+                }
+            }
         }
     }
 
@@ -1427,6 +1487,57 @@ mod tests {
         server.abort();
         #[cfg(unix)]
         let _ = std::fs::remove_file(&endpoint);
+    }
+
+    /// G3 回归（Windows）：对端 SID 校验不过的连接必须被丢弃——客户端拿不到
+    /// 任何 HTTP 响应；且拒绝之后 listener 仍然存活（补位实例照常监听，下一
+    /// 次连接照常走到校验）。DACL 主体与校验基准分离，是为了在单用户的测试
+    /// 进程里复现「DACL 放行、主令牌不符」（真实场景：模拟令牌连接）。
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn ipc_client_with_foreign_peer_sid_is_dropped_and_listener_survives() {
+        use dtcloud_code_core::daemon_ipc_security::PipeSecurity;
+
+        let endpoint = format!(
+            r"\\.\pipe\dtcloud-code-daemon-test-peer-{}",
+            std::process::id()
+        );
+        let security = PipeSecurity::for_test_expecting_peer("S-1-5-18").expect("test security");
+        let mut listener =
+            transport::Listener::bind_with(&endpoint, security).expect("bind test socket");
+        let app = daemon_routes(false);
+        let server = tokio::spawn(async move {
+            loop {
+                let conn = match transport::next_connection(&mut listener).await {
+                    Ok(conn) => conn,
+                    Err(e) => panic!("accept must survive rejections: {e}"),
+                };
+                let app = app.clone();
+                tokio::spawn(serve_ipc_connection(app, conn));
+            }
+        });
+
+        for attempt in 1..=2 {
+            let outcome = transport::request_on(&endpoint, http_get(WHOAMI_PATH).as_bytes()).await;
+            let served = match &outcome {
+                Ok(raw) => parse_control_response(raw),
+                // 连得上但被断开（断管）。若 listener 已死则会是 FILE_NOT_FOUND。
+                Err(e) => {
+                    assert_ne!(
+                        e.kind(),
+                        std::io::ErrorKind::NotFound,
+                        "attempt {attempt}: listener 必须在拒绝之后继续监听：{e}"
+                    );
+                    None
+                }
+            };
+            assert!(
+                served.is_none(),
+                "attempt {attempt}: 对端 SID 不符的连接不得被服务，实际得到 {served:?}"
+            );
+        }
+
+        server.abort();
     }
 
     /// 评审 M4 回归：SessionManager 忙碌池的 "running"（agent 锁被持有）
