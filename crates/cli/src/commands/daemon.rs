@@ -14,8 +14,16 @@
 //! 进行中 turn（`--timeout`，默认 120s），超时**不杀 turn**——恢复运行态、
 //! 列出 busy 会话、保持运行，绝不出现「stop 成功但 turn 半截」；`--force`
 //! 才 abort；不装服务。
+//!
+//! 登录自启（平台矩阵缺口 G1）：`daemon start --detach` 派生脱离终端的子进程；
+//! `daemon autostart enable|disable|status` 把它登记为**当前用户的会话启动项**
+//! （HKCU Run 键 / LaunchAgent / XDG autostart——不是服务，不需要管理员权限；
+//! 登记实现见 `core::autostart`）。daemon 是单工作区的：会话的工具调用与沙箱
+//! 根都以进程工作目录为准，而启动器拉起进程时的工作目录不可控，所以自启项
+//! 总是显式带上 `--cwd`。
 
 use clap::Subcommand;
+use dtcloud_code_core::autostart as registration;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -30,6 +38,10 @@ const DEFAULT_STOP_TIMEOUT_SECS: u64 = 120;
 
 /// `--force` abort 后等待任务收尾的宽限窗口（abort 是异步生效的）。
 const FORCE_ABORT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// `--detach` 等待 daemon 就绪的上限：装配（配置、会话池、automations 库）在
+/// 冷盘上可达数秒；留足余量，但不让 `--detach` 无限挂起。
+const DETACH_READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[cfg(unix)]
 pub use dtcloud_code_core::daemon_client::daemon_sock_path;
@@ -46,6 +58,15 @@ pub enum DaemonCommands {
         /// 与 IPC 面同一 Router；仅允许绑定 127.0.0.1/::1）。
         #[arg(long)]
         http: Option<String>,
+        /// 后台启动：派生脱离终端的 daemon 子进程，就绪后返回（输出进
+        /// ~/.dtcloud-code/daemon.log）。登录自启用的就是这一形态。
+        #[arg(long)]
+        detach: bool,
+        /// daemon 的工作区（进程工作目录）：会话的工具调用、沙箱根、项目文件
+        /// 列表都以它为准。省略时用当前目录；由启动器拉起（登录自启）时工作
+        /// 目录不可控，必须显式给出。
+        #[arg(long, value_name = "DIR")]
+        cwd: Option<std::path::PathBuf>,
     },
     /// 请求 daemon 退出：先排空进行中 turn（上限 --timeout 秒），排空完成
     /// 才退出；超时不杀 turn、上报 busy 会话并保持运行；--force 才 abort。
@@ -67,7 +88,32 @@ pub enum DaemonCommands {
     Restart {
         #[arg(long)]
         http: Option<String>,
+        /// 同 `start --cwd`；省略时用当前目录。
+        #[arg(long, value_name = "DIR")]
+        cwd: Option<std::path::PathBuf>,
     },
+    /// 登录自启：登记 / 取消当前用户的会话启动项（Windows Run 键、macOS
+    /// LaunchAgent、Linux XDG autostart）。不是系统服务，不需要管理员权限。
+    Autostart {
+        #[command(subcommand)]
+        action: AutostartAction,
+    },
+}
+
+/// `daemon autostart` 的子命令。
+#[derive(Debug, Subcommand)]
+pub enum AutostartAction {
+    /// 登记登录自启：登录时在工作区 --cwd（默认当前目录）后台启动 daemon。
+    /// 只登记，不立即启动。
+    Enable {
+        /// daemon 的工作区，记进启动项；默认当前目录。
+        #[arg(long, value_name = "DIR")]
+        cwd: Option<std::path::PathBuf>,
+    },
+    /// 取消登录自启（幂等；不影响正在运行的 daemon）。
+    Disable,
+    /// 打印登记状态。
+    Status,
 }
 
 fn started_unix() -> u64 {
@@ -83,6 +129,9 @@ fn started_unix() -> u64 {
 pub(crate) struct DaemonRuntime {
     /// 进程启动时刻（unix 秒；whoami/status 用）。
     pub started_unix: u64,
+    /// daemon 的工作区（启动时由 `--cwd` 或进程 cwd 决定）：status 如实上报，
+    /// 让用户能确认后台启动 / 登录自启钉住的是哪个目录。
+    pub workspace: std::path::PathBuf,
     /// draining 标志（D6-2②）：stop 排空期间拒绝新 turn，超时失败后复位。
     pub draining: AtomicBool,
     /// stop 请求管道：/daemon/stop 与 Ctrl-C/SIGTERM 汇合后交给编排任务。
@@ -133,6 +182,7 @@ async fn status_handler(
         "pid": std::process::id(),
         "version": env!("CARGO_PKG_VERSION"),
         "uptime_secs": now.saturating_sub(runtime.started_unix),
+        "workspace": runtime.workspace.display().to_string(),
         "mode": "m1b-router",
         "draining": runtime.draining.load(Ordering::SeqCst),
         "busy_turns": busy,
@@ -259,29 +309,19 @@ async fn serve_ipc_connection(
     }
 }
 
-/// `daemon start`：单实例探测 → 持锁 → 装配运行态 → IPC 面（+可选 TCP 面）
-/// 服务直到 stop 排空完成。
-pub async fn start(http: Option<String>) -> anyhow::Result<()> {
+/// `daemon start`：工作区 → 单实例探测 → 持锁 → 装配运行态 → IPC 面（+可选
+/// TCP 面）服务直到 stop 排空完成。
+pub async fn start(http: Option<String>, cwd: Option<std::path::PathBuf>) -> anyhow::Result<()> {
+    // 工作区先行：此后的装配（项目指令、技能、会话的沙箱根）都读进程 cwd。
+    apply_working_dir(cwd.as_deref())?;
     if transport::already_running().await {
         let raw = transport::request(http_get(WHOAMI_PATH).as_bytes()).await?;
         let (_, body) = parse_control_response(&raw).unwrap_or_else(|| (0, "{}".to_string()));
         println!("daemon already running: {body}");
         return Ok(());
     }
-    // --http 校验先行：失败在装配重状态前退出。daemon 的 TCP 面只对
-    // loopback 开放（D2/D7：默认仅本机用户可达的 IPC，TCP 是显式 opt-in）。
-    let http_addr: Option<std::net::SocketAddr> = match &http {
-        Some(addr) => {
-            let parsed: std::net::SocketAddr = addr
-                .parse()
-                .map_err(|_| anyhow::anyhow!("invalid --http addr: {addr}"))?;
-            if !parsed.ip().is_loopback() {
-                anyhow::bail!("daemon --http 仅允许 loopback 绑定（127.0.0.1/::1），拒绝 {parsed}");
-            }
-            Some(parsed)
-        }
-        None => None,
-    };
+    // --http 校验先行：失败在装配重状态前退出。
+    let http_addr = parse_loopback_http(http.as_deref())?;
 
     let mut listener = transport::Listener::bind().map_err(|e| {
         anyhow::anyhow!("failed to acquire daemon socket (another instance may hold it): {e}")
@@ -306,6 +346,7 @@ pub async fn start(http: Option<String>) -> anyhow::Result<()> {
     let (stop_tx, stop_rx) = tokio::sync::mpsc::unbounded_channel::<StopRequest>();
     let runtime = Arc::new(DaemonRuntime {
         started_unix: started,
+        workspace: std::env::current_dir()?,
         draining: AtomicBool::new(false),
         stop_tx: stop_tx.clone(),
         exit: CancellationToken::new(),
@@ -433,6 +474,196 @@ pub async fn start(http: Option<String>) -> anyhow::Result<()> {
         let _ = std::fs::remove_file(daemon_sock_path());
     }
     println!("daemon stopped cleanly");
+    Ok(())
+}
+
+// ── 工作区、后台启动与登录自启 ─────────────────────────────────
+
+/// `--http` 的校验：daemon 的 TCP 面只对 loopback 开放（D2/D7：默认仅本机
+/// 用户可达的 IPC，TCP 是显式 opt-in）。
+fn parse_loopback_http(http: Option<&str>) -> anyhow::Result<Option<std::net::SocketAddr>> {
+    match http {
+        Some(addr) => {
+            let parsed: std::net::SocketAddr = addr
+                .parse()
+                .map_err(|_| anyhow::anyhow!("invalid --http addr: {addr}"))?;
+            if !parsed.ip().is_loopback() {
+                anyhow::bail!("daemon --http 仅允许 loopback 绑定（127.0.0.1/::1），拒绝 {parsed}");
+            }
+            Ok(Some(parsed))
+        }
+        None => Ok(None),
+    }
+}
+
+/// 工作区校验：规则在 `core::autostart::daemon_workspace`（已存在的目录、非
+/// 文件系统根、非主目录），与登录自启登记共用同一条——daemon 的工作区就是它
+/// 所服务的会话的沙箱根。
+fn validate_working_dir(dir: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+    Ok(registration::daemon_workspace(dir)?)
+}
+
+/// 校验并把进程工作目录切到 `dir`。`set_current_dir` 是进程级的——只在启动
+/// 路径上、任何装配开始之前调用。
+fn apply_working_dir(dir: Option<&std::path::Path>) -> anyhow::Result<()> {
+    let Some(dir) = dir else {
+        return Ok(());
+    };
+    let dir = validate_working_dir(dir)?;
+    std::env::set_current_dir(&dir)
+        .map_err(|e| anyhow::anyhow!("cannot enter --cwd {}: {e}", dir.display()))
+}
+
+/// 后台 daemon 的输出落点：无窗口、无终端时没有别处可去。
+fn daemon_log_path() -> std::path::PathBuf {
+    dtcloud_code_core::util::dtcloud_data_dir_or_temp().join("daemon.log")
+}
+
+/// `daemon start --detach`：派生脱离终端的 daemon 子进程，等它就绪后返回。
+/// 登录自启（`daemon autostart enable`）登记的就是这一形态——Windows 的 Run 键
+/// 会给控制台程序开窗口，子进程以无窗口方式运行、父进程尽快退出。
+///
+/// 子进程走的是同一条前台 `start` 路径（单实例探测、装配、IPC 面都一样），
+/// 这里只负责派生与就绪确认，不复刻启动逻辑；工作区显式传给子进程，不依赖
+/// 继承来的 cwd。
+async fn start_detached(
+    http: Option<String>,
+    cwd: Option<std::path::PathBuf>,
+) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+
+    if transport::already_running().await {
+        let raw = transport::request(http_get(WHOAMI_PATH).as_bytes()).await?;
+        let (_, body) = parse_control_response(&raw).unwrap_or_else(|| (0, "{}".to_string()));
+        println!("daemon already running: {body}");
+        return Ok(());
+    }
+    let http_addr = parse_loopback_http(http.as_deref())?;
+    let workspace = validate_working_dir(
+        &cwd.unwrap_or(std::env::current_dir().context("resolve the current directory")?),
+    )?;
+    let exe = std::env::current_exe().context("locate the dtcode executable")?;
+    let log_path = daemon_log_path();
+    // 打开日志是阻塞 I/O：放 spawn_blocking，子进程直接继承文件句柄。
+    let log = {
+        let path = log_path.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+        })
+        .await
+        .context("open daemon log task failed")?
+        .with_context(|| format!("open daemon log {}", log_path.display()))?
+    };
+    let mut command = tokio::process::Command::new(&exe);
+    command
+        .arg("daemon")
+        .arg("start")
+        .arg("--cwd")
+        .arg(&workspace);
+    if let Some(addr) = http_addr {
+        command.arg("--http").arg(addr.to_string());
+    }
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::from(log.try_clone()?))
+        .stderr(std::process::Stdio::from(log));
+    // daemon 的生命周期归 `daemon stop` 管：不随父进程退出或运行时收尾被杀。
+    command.kill_on_drop(false);
+    // 无窗口 / 独立进程组 / 不带走本进程的管道（调用方可能是脚本或桌面端）。
+    registration::prepare_detached_spawn(&mut command)?;
+
+    let mut child = command.spawn().context("spawn detached daemon")?;
+    let deadline = tokio::time::Instant::now() + DETACH_READY_TIMEOUT;
+    loop {
+        if let Some(status) = child.try_wait().context("poll detached daemon")? {
+            // 子进程可能只是「已在运行」短路退出（并发启动的竞态）——再探一次。
+            if let Some((_, body)) = probe_daemon().await {
+                println!("daemon already running: {body}");
+                return Ok(());
+            }
+            anyhow::bail!(
+                "detached daemon exited during startup ({status}); see {}",
+                log_path.display()
+            );
+        }
+        if let Some((_, body)) = probe_daemon().await {
+            println!("daemon started (detached): {body}");
+            println!(
+                "workspace: {}\nlog: {}",
+                workspace.display(),
+                log_path.display()
+            );
+            return Ok(());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            let _ = child.kill().await;
+            anyhow::bail!(
+                "detached daemon did not become ready within {}s; see {}",
+                DETACH_READY_TIMEOUT.as_secs(),
+                log_path.display()
+            );
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+}
+
+/// 探测 daemon 是否已在应答（whoami 200）；未就绪返回 None。
+async fn probe_daemon() -> Option<(u16, String)> {
+    let raw = transport::request(http_get(WHOAMI_PATH).as_bytes())
+        .await
+        .ok()?;
+    let response = parse_control_response(&raw)?;
+    (response.0 == 200).then_some(response)
+}
+
+/// `autostart` 子命令的同步主体（注册表 / 文件系统 I/O）。状态读的是 OS 启动项。
+fn autostart_sync(action: AutostartAction) -> anyhow::Result<String> {
+    if !registration::supported() {
+        anyhow::bail!("daemon autostart is not supported on this platform");
+    }
+    match action {
+        AutostartAction::Enable { cwd } => {
+            let exe = std::env::current_exe()?;
+            let cwd = cwd.unwrap_or(std::env::current_dir()?);
+            let workspace = validate_working_dir(&cwd)?;
+            let command = registration::AutostartCommand::daemon(exe, workspace.clone())?;
+            registration::enable(&command)?;
+            Ok(format!(
+                "daemon autostart enabled: {command}\nworkspace: {}",
+                workspace.display()
+            ))
+        }
+        AutostartAction::Disable => {
+            registration::disable()?;
+            Ok("daemon autostart disabled".to_string())
+        }
+        AutostartAction::Status => {
+            let state = registration::state()?;
+            Ok(format!("daemon autostart: {}", state.as_str()))
+        }
+    }
+}
+
+/// `daemon autostart <enable|disable|status>`：登记状态以 OS 启动项为准。
+async fn autostart(action: AutostartAction) -> anyhow::Result<()> {
+    let is_enable = matches!(action, AutostartAction::Enable { .. });
+    let message = tokio::task::spawn_blocking(move || autostart_sync(action))
+        .await
+        .map_err(|e| anyhow::anyhow!("autostart task failed: {e}"))??;
+    println!("{message}");
+    // 只登记不启动（D6-1：不隐式拉起）；把「现在怎么启动」告诉用户。
+    if is_enable && !transport::already_running().await {
+        println!(
+            "note: registered only — the daemon is not running now; it will start at your next \
+             login (or run `dtcode daemon start --detach --cwd <dir>`)"
+        );
+    }
     Ok(())
 }
 
@@ -787,20 +1018,27 @@ pub async fn stop(timeout: u64, force: bool) -> anyhow::Result<()> {
 }
 
 /// `daemon restart`：stop（自带排空等待，超时即报错）→ start。
-pub async fn restart(http: Option<String>) -> anyhow::Result<()> {
+pub async fn restart(http: Option<String>, cwd: Option<std::path::PathBuf>) -> anyhow::Result<()> {
     if transport::already_running().await {
         stop(120, false).await?;
     }
-    start(http).await
+    start(http, cwd).await
 }
 
 /// CLI 入口。
 pub async fn run(command: DaemonCommands) -> anyhow::Result<()> {
     match command {
-        DaemonCommands::Start { http } => start(http).await,
+        DaemonCommands::Start { http, detach, cwd } => {
+            if detach {
+                start_detached(http, cwd).await
+            } else {
+                start(http, cwd).await
+            }
+        }
         DaemonCommands::Stop { timeout, force } => stop(timeout, force).await,
         DaemonCommands::Status { json } => status(json).await,
-        DaemonCommands::Restart { http } => restart(http).await,
+        DaemonCommands::Restart { http, cwd } => restart(http, cwd).await,
+        DaemonCommands::Autostart { action } => autostart(action).await,
     }
 }
 
@@ -827,6 +1065,7 @@ mod tests {
         (
             Arc::new(DaemonRuntime {
                 started_unix: 1_700_000_000,
+                workspace: std::path::PathBuf::from("/tmp/ws"),
                 draining: AtomicBool::new(false),
                 stop_tx,
                 exit: CancellationToken::new(),
@@ -888,6 +1127,7 @@ mod tests {
         assert_eq!(v["draining"], false);
         assert!(v["busy_turns"].is_array());
         assert!(v["uptime_secs"].as_u64().is_some());
+        assert_eq!(v["workspace"], "/tmp/ws");
     }
 
     /// /daemon/stop 只入队不阻塞：force/timeout 透传给编排任务。
@@ -1238,6 +1478,7 @@ mod tests {
         let (stop_tx, stop_rx) = tokio::sync::mpsc::unbounded_channel::<StopRequest>();
         let runtime = Arc::new(DaemonRuntime {
             started_unix: 1_700_000_000,
+            workspace: std::path::PathBuf::from("/tmp/ws"),
             draining: AtomicBool::new(false),
             stop_tx,
             exit: CancellationToken::new(),
@@ -1329,5 +1570,54 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), 401, "TCP 面 /api/* 必须鉴权");
+    }
+
+    /// `--cwd` 守住两条线：必须真实存在且是目录；不能是文件系统根——daemon 的
+    /// 工作区就是它服务的会话的沙箱根。
+    #[test]
+    fn working_dir_must_be_an_existing_directory_and_never_a_filesystem_root() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let expected = std::path::PathBuf::from(dtcloud_code_core::util::normalize_display_path(
+            &dir.path().canonicalize().expect("canonical"),
+        ));
+        assert_eq!(validate_working_dir(dir.path()).expect("valid"), expected);
+
+        let missing = dir.path().join("missing");
+        let err = validate_working_dir(&missing).expect_err("must exist");
+        assert!(err.to_string().contains("workspace"), "{err}");
+
+        let file = dir.path().join("file.txt");
+        std::fs::write(&file, b"").expect("file");
+        assert!(validate_working_dir(&file).is_err(), "不是目录");
+
+        let root = std::path::Path::new(if cfg!(windows) { r"C:\" } else { "/" });
+        let err = validate_working_dir(root).expect_err("filesystem root");
+        assert!(err.to_string().contains("filesystem root"), "{err}");
+    }
+
+    /// 主目录不能作为显式工作区：终端默认就落在那里，以它为工作区的 daemon
+    /// 等于把 workspace-write 的范围放到整个主目录。
+    #[test]
+    fn home_directory_is_refused_as_an_explicit_workspace() {
+        let home = dtcloud_code_core::util::home_dir().expect("home dir in tests");
+        let err = validate_working_dir(&home).expect_err("home must be refused");
+        assert!(err.to_string().contains("home directory"), "{err}");
+        let elsewhere = tempfile::tempdir().expect("tempdir");
+        assert!(validate_working_dir(elsewhere.path())
+            .expect("valid")
+            .is_absolute());
+    }
+
+    #[test]
+    fn http_face_stays_loopback_only() {
+        assert_eq!(parse_loopback_http(None).expect("none"), None);
+        assert!(parse_loopback_http(Some("127.0.0.1:4192"))
+            .expect("loopback")
+            .is_some());
+        assert!(
+            parse_loopback_http(Some("0.0.0.0:4192")).is_err(),
+            "非 loopback 必须拒绝"
+        );
+        assert!(parse_loopback_http(Some("not-an-addr")).is_err());
     }
 }

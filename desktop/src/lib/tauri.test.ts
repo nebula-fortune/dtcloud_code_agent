@@ -26,8 +26,10 @@ import {
   isTaskEventPayload,
   onChatEvent,
   onTerminalOutput,
+  tauriGetDaemonAutostart,
   tauriReadFile,
   tauriRenameFile,
+  tauriSetDaemonAutostart,
   tauriTerminalCreate,
   tauriTerminalKill,
   tauriTerminalWrite,
@@ -81,6 +83,23 @@ describe("Tauri adapter", () => {
     expect(mocks.invoke).toHaveBeenNthCalledWith(2, "terminal_create", { cwd: null });
     expect(mocks.invoke).toHaveBeenNthCalledWith(3, "terminal_write", { id: 7, data: "pwd\n" });
     expect(mocks.invoke).toHaveBeenNthCalledWith(4, "terminal_kill", { id: 7 });
+  });
+
+  it("maps daemon autostart calls to the native command contract", async () => {
+    mocks.invoke.mockResolvedValue(undefined);
+    await tauriGetDaemonAutostart();
+    await tauriSetDaemonAutostart(true, "D:\\work\\project");
+    await tauriSetDaemonAutostart(false, null);
+
+    expect(mocks.invoke).toHaveBeenNthCalledWith(1, "get_daemon_autostart", undefined);
+    expect(mocks.invoke).toHaveBeenNthCalledWith(2, "set_daemon_autostart", {
+      enabled: true,
+      projectPath: "D:\\work\\project",
+    });
+    expect(mocks.invoke).toHaveBeenNthCalledWith(3, "set_daemon_autostart", {
+      enabled: false,
+      projectPath: null,
+    });
   });
 
   it("preserves native command failures for the UI to display", async () => {

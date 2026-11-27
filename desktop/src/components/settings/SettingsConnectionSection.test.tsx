@@ -5,16 +5,28 @@ import { SettingsConnectionSection } from "./SettingsConnectionSection";
 const getMode = vi.hoisted(() => vi.fn());
 const setMode = vi.hoisted(() => vi.fn());
 const listSessions = vi.hoisted(() => vi.fn());
+const getAutostart = vi.hoisted(() => vi.fn());
+const setAutostart = vi.hoisted(() => vi.fn());
+const getProjectPath = vi.hoisted(() => vi.fn());
 
-vi.mock("../../lib/tauri", () => ({
+// importOriginal：组件还从 ../../lib/tauri 取类型守卫 isDaemonAutostartState。
+vi.mock("../../lib/tauri", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/tauri")>()),
   tauriGetDaemonConnectionMode: (...args: unknown[]) => getMode(...args),
   tauriSetDaemonConnectionMode: (...args: unknown[]) => setMode(...args),
   tauriListSessions: (...args: unknown[]) => listSessions(...args),
+  tauriGetDaemonAutostart: () => getAutostart(),
+  tauriSetDaemonAutostart: (...args: unknown[]) => setAutostart(...args),
+  tauriGetProjectPath: () => getProjectPath(),
 }));
+
+const autostartCheckbox = () =>
+  screen.findByRole("checkbox", { name: /settings\.daemon\.autostartLabel/ });
 
 describe("SettingsConnectionSection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    getAutostart.mockResolvedValue("disabled");
   });
 
   it("reflects the configured mode and renders the session preview", async () => {
@@ -81,5 +93,53 @@ describe("SettingsConnectionSection", () => {
       name: /settings\.daemon\.mode_in_process/,
     });
     expect(inProcess).toBeChecked();
+  });
+
+  // 登录自启（G1）：daemon 是单工作区的，开启时把当前项目登记为工作区。
+  it("registers the current project as the daemon workspace when autostart is enabled", async () => {
+    getMode.mockResolvedValue("in_process");
+    listSessions.mockResolvedValue({ sessions: [] });
+    getProjectPath.mockResolvedValue("D:\\work\\demo");
+    setAutostart.mockResolvedValue(undefined);
+
+    render(<SettingsConnectionSection />);
+    const box = await autostartCheckbox();
+    await waitFor(() => expect(box).toBeEnabled());
+    expect(box).not.toBeChecked();
+
+    fireEvent.click(box);
+    await waitFor(() => expect(setAutostart).toHaveBeenCalledWith(true, "D:\\work\\demo"));
+    await waitFor(() => expect(box).toBeChecked());
+    expect(
+      await screen.findByText("settings.daemon.autostartEnabledHint"),
+    ).toBeInTheDocument();
+  });
+
+  it("surfaces autostart failures and leaves the toggle unchecked", async () => {
+    getMode.mockResolvedValue("in_process");
+    listSessions.mockResolvedValue({ sessions: [] });
+    getProjectPath.mockResolvedValue("");
+    setAutostart.mockRejectedValue(new Error("[no_project] 请先打开项目"));
+
+    render(<SettingsConnectionSection />);
+    const box = await autostartCheckbox();
+    await waitFor(() => expect(box).toBeEnabled());
+
+    fireEvent.click(box);
+    expect(await screen.findByText(/\[no_project\]/)).toBeInTheDocument();
+    expect(box).not.toBeChecked();
+  });
+
+  it("disables the autostart toggle where login autostart is unsupported", async () => {
+    getMode.mockResolvedValue("in_process");
+    listSessions.mockResolvedValue({ sessions: [] });
+    getAutostart.mockResolvedValue("unsupported");
+
+    render(<SettingsConnectionSection />);
+    const box = await autostartCheckbox();
+    expect(
+      await screen.findByText("settings.daemon.autostartUnsupported"),
+    ).toBeInTheDocument();
+    expect(box).toBeDisabled();
   });
 });

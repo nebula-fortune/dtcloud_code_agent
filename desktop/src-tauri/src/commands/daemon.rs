@@ -444,9 +444,121 @@ pub(crate) async fn is_shared_mode() -> bool {
     .unwrap_or(false)
 }
 
+// ── 登录自启（平台矩阵缺口 G1；opt-in，D6-1）────────────────────
+
+/// 平台不支持登录自启时 `get_daemon_autostart` 的取值。`enabled` / `disabled`
+/// 来自 `AutostartState::as_str`；三者合起来是前端的 `DaemonAutostartState`。
+pub const AUTOSTART_UNSUPPORTED: &str = "unsupported";
+
+/// `set_daemon_autostart` 在「没有可登记的工作区」时的错误前缀——前端可机器
+/// 判读（与 `[daemon_off]` 同范式）。
+pub(crate) const AUTOSTART_NO_PROJECT: &str = "[no_project]";
+
+/// 把 `AutostartError` 转成给用户看的中文文案。core 的错误文案是英文；需要
+/// 用户做决定的三条（找不到 CLI、工作区是主目录 / 文件系统根）单独给出指引。
+fn autostart_error(action: &str, error: dtcloud_code_core::autostart::AutostartError) -> String {
+    use dtcloud_code_core::autostart::AutostartError as E;
+    let detail = match error {
+        E::NotFoundOnPath => "未在 PATH 中找到 dtcode CLI。请先安装 CLI，或在该 CLI 里执行 \
+             `dtcode daemon autostart enable`"
+            .to_string(),
+        E::WorkspaceIsHome(_) | E::WorkspaceIsRoot(_) => {
+            "不能以主目录或文件系统根作为 daemon 的工作区（它就是会话的沙箱根），\
+             请打开一个具体的项目目录"
+                .to_string()
+        }
+        other => other.to_string(),
+    };
+    format!("{action}失败: {detail}")
+}
+
+/// 读取 daemon 登录自启状态。以 OS 启动项为准——不读配置，两处状态会漂移。
+#[tauri::command]
+pub async fn get_daemon_autostart() -> Result<String, String> {
+    tokio::task::spawn_blocking(|| {
+        if !dtcloud_code_core::autostart::supported() {
+            return Ok(AUTOSTART_UNSUPPORTED.to_string());
+        }
+        dtcloud_code_core::autostart::state().map(|state| state.as_str().to_string())
+    })
+    .await
+    .map_err(|e| format!("读取登录自启状态失败: {e}"))?
+    .map_err(|e| autostart_error("读取登录自启状态", e))
+}
+
+/// 开 / 关 daemon 登录自启。
+///
+/// daemon 是单工作区的——它的工作区就是它所服务会话的沙箱根——所以自启项必须
+/// 钉住一个工作区：登记的是**桌面端当前打开的项目**（`project_path`）。登记的
+/// 可执行文件是 **PATH 上的 `dtcode` CLI**（桌面应用自身不是 CLI）。只登记、
+/// 不启动 daemon（不隐式拉起）。
+#[tauri::command]
+pub async fn set_daemon_autostart(
+    enabled: bool,
+    project_path: Option<String>,
+) -> Result<(), String> {
+    const ACTION: &str = "设置登录自启";
+    tokio::task::spawn_blocking(move || {
+        if !dtcloud_code_core::autostart::supported() {
+            return Err(format!("{ACTION}失败: 当前平台不支持 daemon 登录自启"));
+        }
+        if !enabled {
+            return dtcloud_code_core::autostart::disable().map_err(|e| autostart_error(ACTION, e));
+        }
+        let project = project_path
+            .map(|path| path.trim().to_string())
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "{AUTOSTART_NO_PROJECT} {ACTION}失败: 需要先把 daemon 钉到一个工作区，请先打开项目"
+                )
+            })?;
+        let workspace = dtcloud_code_core::autostart::daemon_workspace(std::path::Path::new(&project))
+            .map_err(|e| autostart_error(ACTION, e))?;
+        let path_env = std::env::var_os("PATH").unwrap_or_default();
+        let command = dtcloud_code_core::autostart::AutostartCommand::daemon_from_path(
+            &path_env,
+            workspace,
+        )
+        .map_err(|e| autostart_error(ACTION, e))?;
+        dtcloud_code_core::autostart::enable(&command).map_err(|e| autostart_error(ACTION, e))
+    })
+    .await
+    .map_err(|e| format!("{ACTION}失败: {e}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autostart_error_keeps_machine_prefix_and_actionable_hints() {
+        // [no_project] 前缀由 set_daemon_autostart 自己拼；这里钉住三类需要用户
+        // 做决定的错误都带动作前缀与可操作指引。
+        let missing_cli = autostart_error(
+            "设置登录自启",
+            dtcloud_code_core::autostart::AutostartError::NotFoundOnPath,
+        );
+        assert!(missing_cli.starts_with("设置登录自启失败: "));
+        assert!(
+            missing_cli.contains("dtcode daemon autostart enable"),
+            "{missing_cli}"
+        );
+
+        let home = autostart_error(
+            "设置登录自启",
+            dtcloud_code_core::autostart::AutostartError::WorkspaceIsHome(
+                std::path::PathBuf::from("/home/me"),
+            ),
+        );
+        assert!(home.contains("请打开一个具体的项目目录"), "{home}");
+
+        let other = autostart_error(
+            "读取登录自启状态",
+            dtcloud_code_core::autostart::AutostartError::UnsupportedPlatform,
+        );
+        assert!(other.contains("读取登录自启状态失败"), "{other}");
+    }
 
     #[test]
     fn daemon_mode_toml_roundtrip_preserves_other_fields() {

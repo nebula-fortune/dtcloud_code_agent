@@ -81,6 +81,10 @@ windows-sys = { version = "0.59", features = [
     "Win32_Security_Authorization",
     "Win32_System_Memory",
     "Win32_System_IO",
+    # 登录自启（G1）：HKCU Run 键的读写走 Win32_System_Registry；
+    # 派生后台进程前把标准句柄改成不可继承走 Win32_System_Console
+    "Win32_System_Registry",
+    "Win32_System_Console",
 ] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "http2"] }
 serde = { version = "1", features = ["derive", "rc"] }
