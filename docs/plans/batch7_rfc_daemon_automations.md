@@ -147,7 +147,7 @@ dtcode daemon restart
 | IPC | named pipe（`tokio::net::windows::named_pipe`）；~~默认 DACL 仅当前用户~~（**更正（2026-11-27）**：默认 DACL 实测并不仅限当前用户，见 §4「IPC 访问边界加固」）→ 现为**显式 DACL `D:P(A;;GA;;;<用户 SID>)` + 连接时对端主令牌 SID 校验** | UDS；目录 700 + socket 600；可选 `SO_PEERCRED` 留作后续硬化 |
 | 单实例 | pipe 创建权即锁 | socket bind 即锁 + 陈旧 socket 清理（§D1） |
 | 事件适配先例 | 项目已有 notify/ReadDirectoryChangesW 的 rename 事件适配经验（task_dispatcher.rs:57-64、80），daemon 无文件 watcher 需求，此坑不重现 | inotify |
-| 自启（opt-in） | 用户级「启动」文件夹快捷方式或 schtasks（**非服务**，不引 SYSTEM） | macOS launchd LaunchAgent 模板 / Linux systemd **user** unit 模板；均由 `dtcode daemon enable-autostart` 显式生成，`disable-autostart` 移除 |
+| 自启（opt-in） | HKCU Run 键（**非服务**，不引 SYSTEM、不需要管理员权限）；登记的是 `"<exe>" daemon start --detach --cwd <工作区>` | macOS LaunchAgent（`~/Library/LaunchAgents/`，前台运行、由 launchd 托管）/ Linux XDG autostart（systemd user unit 未做）；三者均由 `dtcode daemon autostart enable\|disable\|status` 管理（原文的 `enable-autostart` 是规划名）。自启项总是显式带 `--cwd`——daemon 是单工作区的，而启动器的工作目录不可控（!209 立项时查明，见 [platform_gaps_g1_daemon_autostart.md](platform_gaps_g1_daemon_autostart.md)） |
 | 停机信号 | pipe 上的 `/daemon/stop`（Ctrl+C 处理器同步触发 drain） | 同左 + SIGTERM handler（SIGKILL 无解，文档声明 stop --force 与 kill -9 的等价性） |
 | 内存采样 | GetProcessMemoryInfo | /proc/self/status |
 
