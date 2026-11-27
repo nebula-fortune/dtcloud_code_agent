@@ -1,0 +1,17 @@
+{
+  "resources": {
+    "title": "Resources",
+    "refresh": "Refresh",
+    "daemonOff": "The daemon is not running. In shared mode this panel shows the daemon process: run dtcode daemon start, or switch back to in-process mode in Settings.",
+    "process": "Process",
+    "sourceApp": "This app",
+    "sourceDaemon": "Shared daemon",
+    "uptime": "Uptime",
+    "memory": "Memory",
+    "peak": "peak {{value}}",
+    "cpu": "CPU",
+    "threads": "Threads",
+    "sessions": "Session pool",
+    "sessionsBusy": "{{busy}} busy"
+  }
+}

@@ -2,6 +2,7 @@ import { invoke as rawInvoke } from "@tauri-apps/api/core";
 import { listen as rawListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { FileNode, GitInfo, GitStatus, SearchResult, ChatEvent, ModelConfig } from "../types";
+import type { ResourceSnapshot } from "./resourceStats";
 
 // ── Tauri 运行时检测 ──
 // 纯浏览器（无 Tauri 壳）里 __TAURI_INTERNALS__ 不存在，裸调用 invoke / listen 会抛
@@ -109,6 +110,11 @@ export const tauriTerminalWrite = (id: number, data: string) =>
 
 export const tauriTerminalKill = (id: number) =>
   invoke<void>("terminal_kill", { id });
+
+// ── 资源面板（平台矩阵缺口 G2）──
+/** 一次资源快照：共享模式看 daemon，本进程模式看应用自己。 */
+export const tauriResourceStats = () =>
+  invoke<ResourceSnapshot>("resource_stats");
 
 // ── Git ──
 export const tauriGitInfo = () =>

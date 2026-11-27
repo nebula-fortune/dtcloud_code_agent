@@ -31,6 +31,9 @@ pub struct AppState {
     /// 创建后把 `agent.cancel_token()` 存到这里；`chat_cancel` 触发它。
     /// CancellationToken clone 之间共享状态，无需持有 agent 本体。
     pub chat_cancel_token: Mutex<tokio_util::sync::CancellationToken>,
+    /// 应用启动时刻（`AppState` 在 Tauri Builder 构造时建立）：资源面板的
+    /// 「运行时长」从这里算，而不是面板首次打开的时刻。
+    pub started_at: std::time::Instant,
 }
 
 impl Default for AppState {
@@ -42,6 +45,7 @@ impl Default for AppState {
             initialized: Mutex::new(false),
             mcp_manager: Mutex::new(dtcloud_code_plugin::process::McpProcessManager::new()),
             chat_cancel_token: Mutex::new(tokio_util::sync::CancellationToken::new()),
+            started_at: std::time::Instant::now(),
         }
     }
 }

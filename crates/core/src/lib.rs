@@ -61,6 +61,7 @@ pub mod pattern;
 pub mod plan;
 pub mod plugin_install;
 pub mod plugin_market;
+pub mod process_stats;
 pub mod project_instructions;
 pub mod provider;
 pub mod provider_error_classify;

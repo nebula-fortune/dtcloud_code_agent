@@ -713,20 +713,27 @@ async fn health() -> axum::Json<serde_json::Value> {
 }
 
 /// Admin health snapshot: live session counts, busy vs idle split, pool
-/// capacity. Useful for ops dashboards and CI smoke tests; not user-facing.
-/// Gated by the same session-cookie middleware as the chat endpoints so
-/// unauthenticated probes can't enumerate session counts.
+/// capacity, plus this process's resource sample (D6-4「资源占用透明」——
+/// 内存 / CPU 时间 / 线程数，取不到的指标为 null). Useful for ops dashboards
+/// and CI smoke tests; not user-facing. Gated by the same session-cookie
+/// middleware as the chat endpoints so unauthenticated probes can't enumerate
+/// session counts.
 async fn admin_stats_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
 ) -> axum::Json<serde_json::Value> {
     let stats = state.manager.stats().await;
+    // 同步的系统调用（psapi / /proc）：放 spawn_blocking；join 失败就就地采一次。
+    let process = tokio::task::spawn_blocking(dtcloud_code_core::process_stats::sample)
+        .await
+        .unwrap_or_else(|_| dtcloud_code_core::process_stats::sample());
     axum::Json(serde_json::json!({
         "sessions": {
             "total": stats.total_sessions,
             "busy": stats.busy_sessions,
             "idle": stats.idle_sessions,
             "max": stats.max_sessions,
-        }
+        },
+        "process": process,
     }))
 }
 

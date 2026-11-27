@@ -128,6 +128,11 @@ async fn status_handler(
     axum::Extension(runtime): axum::Extension<Arc<DaemonRuntime>>,
 ) -> axum::Json<serde_json::Value> {
     let busy = busy_turn_sessions(&runtime).await;
+    // 进程资源采样是同步的系统调用（psapi / /proc）：放 spawn_blocking。阻塞
+    // 线程池万一 join 失败就就地采一次——采样本身不失败，耗时微秒级。
+    let resources = tokio::task::spawn_blocking(dtcloud_code_core::process_stats::sample)
+        .await
+        .unwrap_or_else(|_| dtcloud_code_core::process_stats::sample());
     let now = started_unix();
     axum::Json(serde_json::json!({
         "pid": std::process::id(),
@@ -136,6 +141,8 @@ async fn status_handler(
         "mode": "m1b-router",
         "draining": runtime.draining.load(Ordering::SeqCst),
         "busy_turns": busy,
+        // D6-4「资源占用透明」：内存 / CPU 时间 / 线程数；取不到的指标为 null。
+        "resources": resources,
     }))
 }
 
@@ -888,6 +895,78 @@ mod tests {
         assert_eq!(v["draining"], false);
         assert!(v["busy_turns"].is_array());
         assert!(v["uptime_secs"].as_u64().is_some());
+        // D6-4：进程资源随 status 一起上报；取不到的指标是 null 而不是 0。
+        let resources = &v["resources"];
+        assert!(resources["cpu_cores"]
+            .as_u64()
+            .is_some_and(|cores| cores >= 1));
+        assert!(resources["cpu_secs"]
+            .as_f64()
+            .is_some_and(|secs| secs >= 0.0));
+        if cfg!(any(windows, target_os = "linux", target_os = "macos")) {
+            assert!(resources["rss_bytes"].as_u64().is_some_and(|rss| rss > 0));
+            assert!(resources["peak_rss_bytes"]
+                .as_u64()
+                .is_some_and(|peak| peak > 0));
+        }
+    }
+
+    /// D6-4：`/api/admin/stats` 在会话池之外带上本进程的资源采样（IPC 面免凭据
+    /// 可达；会话数据与 TCP 面的鉴权不变）。
+    #[tokio::test]
+    async fn admin_stats_carries_the_process_sample() {
+        use tower::ServiceExt;
+
+        struct NoopFactory;
+        impl dtcloud_code_core::session_manager::AgentFactory for NoopFactory {
+            fn build(
+                &self,
+                _session_id: &str,
+            ) -> dtcloud_code_core::error::Result<dtcloud_code_core::agent::Agent> {
+                Err(dtcloud_code_core::error::CoreError::ToolError(
+                    "noop".into(),
+                ))
+            }
+        }
+        let state = crate::commands::serve::AppState {
+            manager: Arc::new(
+                dtcloud_code_core::session_manager::SessionManager::with_max_sessions(
+                    Arc::new(NoopFactory),
+                    1,
+                ),
+            ),
+            registry: Arc::new(dtcloud_code_core::tool::Registry::new()),
+            config: Arc::new(dtcloud_code_config::Config::default()),
+            modes: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+            watch: Arc::new(tokio::sync::Mutex::new(None)),
+            provider: Arc::new(std::sync::RwLock::new(Arc::new(
+                dtcloud_code_core::provider::MockProvider::new("noop", "noop-model"),
+            )
+                as Arc<dyn dtcloud_code_core::provider::Provider>)),
+            home_override: None,
+            codemode: None,
+        };
+
+        let res = crate::commands::serve::build_app_ipc(state)
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/api/admin/stats")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+        let bytes = http_body_util::BodyExt::collect(res.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["sessions"]["max"], 1, "会话池信息保持不变");
+        assert!(v["process"]["cpu_cores"]
+            .as_u64()
+            .is_some_and(|cores| cores >= 1));
+        assert!(v["process"]["rss_bytes"].is_u64() || v["process"]["rss_bytes"].is_null());
     }
 
     /// /daemon/stop 只入队不阻塞：force/timeout 透传给编排任务。
