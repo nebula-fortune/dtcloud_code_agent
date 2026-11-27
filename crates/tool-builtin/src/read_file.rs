@@ -172,6 +172,10 @@ impl Tool for ReadFile {
         let mut out =
             dtcloud_code_core::output_budget::truncate_utf8_safe_lines(&selected.join("\n"));
         let tag = tag_builder.finish();
+        // T3 登记：path -> 最新 tag，供 expect_tag 失配时做 other-file 归属
+        // 检测（stale_tag_recovery 文案升级）。进程级有界 LRU，锁内只做内存
+        // 操作，无 IO。
+        dtcloud_code_core::read_tag_registry::record(&args.path, tag);
         out.push_str(&format!("\n[content-tag:{tag:04X} path:{}]", args.path));
         Ok(out)
     }

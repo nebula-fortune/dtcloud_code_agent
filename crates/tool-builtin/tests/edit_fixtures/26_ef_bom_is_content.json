@@ -1,0 +1,13 @@
+{
+  "name": "ef_bom_is_content",
+  "kind": "tool",
+  "files": { "bom2.txt": "\uFEFFalpha\nbeta\n" },
+  "args": { "path": "{{bom2.txt}}", "old_string": "\uFEFFalpha", "new_string": "\uFEFFALPHA" },
+  "expect": {
+    "error": null,
+    "result": "Replaced 1 occurrence(s)",
+    "files_after": { "bom2.txt": "\uFEFFALPHA\nbeta\n" },
+    "writes": 1,
+    "deleted": []
+  }
+}

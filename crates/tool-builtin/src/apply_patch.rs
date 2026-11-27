@@ -195,6 +195,15 @@ impl Tool for ApplyPatch {
         }
 
         if modified != content {
+            // T4 决策（RFC batch9，已拍板）：落盘前不强制前置 `git apply
+            // --check`。理由：(1) 引擎含 trim 匹配档（fuzzy=true 容忍首尾
+            // 空白漂移），git 在部分形态（如 hunk 以 + 行结尾且不在文件
+            // EOF，见 tests/git_apply_parity.rs）会拒绝可正确应用的
+            // patch——git 拒 ≠ 引擎错，前置校验会把合法编辑误杀；
+            // (2) 预览/自检出口已由 dry_run=true 提供（内部 git diff
+            // --no-index + git apply --check），模型需要确认时可主动
+            // 预检；(3) 真实保护来自 expect_tag 陈旧校验与原子写，
+            // 双保险不依赖 git。对拍矩阵（T1）持续锁定引擎↔git 一致域。
             crate::fs_atomic::atomic_write(file_path, modified.as_bytes())
                 .await
                 .map_err(|e| {

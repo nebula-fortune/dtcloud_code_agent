@@ -1,0 +1,14 @@
+{
+  "name": "ap_chinese_filename",
+  "kind": "tool",
+  "tool": "apply_patch",
+  "files": { "中文.md": "标题一\n标题二\n" },
+  "args": { "path": "{{中文.md}}", "patch": "--- a/中文.md\n+++ b/中文.md\n@@ -1,2 +1,2 @@\n 标题一\n-标题二\n+标题二改\n", "fuzzy": false },
+  "expect": {
+    "error": null,
+    "result": "Patch applied to",
+    "files_after": { "中文.md": "标题一\n标题二改\n" },
+    "writes": 1,
+    "deleted": []
+  }
+}

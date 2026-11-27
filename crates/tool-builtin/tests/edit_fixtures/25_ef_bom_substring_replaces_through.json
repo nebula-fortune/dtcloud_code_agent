@@ -1,0 +1,13 @@
+{
+  "name": "ef_bom_substring_replaces_through",
+  "kind": "tool",
+  "files": { "bom.txt": "\uFEFFalpha\nbeta\n" },
+  "args": { "path": "{{bom.txt}}", "old_string": "alpha", "new_string": "ALPHA" },
+  "expect": {
+    "error": null,
+    "result": "Replaced 1 occurrence(s)",
+    "files_after": { "bom.txt": "\uFEFFALPHA\nbeta\n" },
+    "writes": 1,
+    "deleted": []
+  }
+}

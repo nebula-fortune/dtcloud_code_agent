@@ -1,0 +1,13 @@
+{
+  "name": "ef_emoji_content",
+  "kind": "tool",
+  "files": { "emoji.txt": "\uD83D\uDE00 alpha\nbeta\n" },
+  "args": { "path": "{{emoji.txt}}", "old_string": "\uD83D\uDE00 alpha", "new_string": "\uD83D\uDE00 ALPHA" },
+  "expect": {
+    "error": null,
+    "result": "Replaced 1 occurrence(s)",
+    "files_after": { "emoji.txt": "\uD83D\uDE00 ALPHA\nbeta\n" },
+    "writes": 1,
+    "deleted": []
+  }
+}

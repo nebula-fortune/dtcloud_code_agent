@@ -1,0 +1,13 @@
+{
+  "name": "ef_chinese_filename",
+  "kind": "tool",
+  "files": { "中文测试.txt": "标题一\n标题二\n" },
+  "args": { "path": "{{中文测试.txt}}", "old_string": "标题二", "new_string": "标题二改" },
+  "expect": {
+    "error": null,
+    "result": "Replaced 1 occurrence(s)",
+    "files_after": { "中文测试.txt": "标题一\n标题二改\n" },
+    "writes": 1,
+    "deleted": []
+  }
+}
