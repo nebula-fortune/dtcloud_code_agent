@@ -1,9 +1,9 @@
 # Batch 13 RFC：Goal token 预算封顶 + 停止前 handoff note（对标 Qwen Code）
 
-> 状态：**提案（待拍板）**。来源：优化候选盘点（2026-11-27）——自家计划
+> 状态：**已实现（!226，2026-11-28）**；拍板点全按「推荐」列落地，与原稿的
+> 出入见文末「实现记录」。来源：优化候选盘点（2026-11-27）——自家计划
 > [coding_agent_product_optimization_2026-10.md](coding_agent_product_optimization_2026-10.md)
 > 已列「goal token 预算封顶 + 停止前 handoff note | Qwen 2026-08-27/09-17 | 8h」，
-> 未排期。只做设计，不改生产代码。
 >
 > 本仓现状锚点经实读核验（2026-11-28，master `d06f42df`）。
 
@@ -87,3 +87,38 @@ handoff note（做了什么 / 剩什么 / 下一步怎么接），目标转 Paus
 | D3 | note 生成 | **goal_judge 镜像模型调用**（备选：checkpoint 机械拼接，零成本但质量差） |
 | D4 | turn 内行为 | **软收尾**（警告 + 一轮收尾机会），非硬杀 |
 | D5 | 与 batch12 迁移 | **协调一次 goals.db v2**（先后由排期定，迁移文件不双写） |
+
+## 8. 实现记录（2026-11-28，!226）
+
+拍板点 D1–D5 均按推荐实现。以下是落地时相对本稿的细化与出入，以及促成
+它们的实测依据（脚本 provider 驱动真实 Agent turn 的端到端用例：
+`agent/tests.rs` 的 `budget_*`、`coordinator.rs` 的 `budget_*`）。
+
+- **越界后的工具调用不执行**（D4 细化）：§3 D2.2 只写了「注入收尾指令」。
+  实现把越界轮次的工具一律跳过，并为每个调用补一条**合成 Tool 结果**
+  （内容说明「未执行：预算耗尽」），再注入 `Message::user` 收尾 nudge。
+  原因有二：再跑工具只会多花 token；更关键的是带 tool_calls 的 assistant
+  消息后面必须紧跟对应的 Tool 消息，否则下一次 provider 调用会被拒收
+  （Anthropic / OpenAI 都强制这一顺序），而仓里没有悬空 tool_calls 的
+  修复机制。nudge 沿用 turn 循环既有惯例：user 角色、只进内存会话、不落库。
+- **收尾轮直接结束 turn**：警告之后的第一轮回复若不含工具调用 = 软收尾
+  成功，立即结束，不再进入截断续写 / verify / auto-eval 的系统追加轮——
+  那些轮会继续花 token，且一旦再要工具就被闸门判越界，把成功收尾变成失败。
+- **闸门按「本轮用量」判，不按生命周期累计**：`Agent::token_usage` 是进程
+  生命周期累计（`run()` 不重置）。闸门以挂闸时的读数为基线做差；已花基数 =
+  goals.db 累计 + 本轮到挂闸时为止 planner 已花的部分。当前 CLI 每个进程
+  只跑一个 goal turn，所以这在现状下不显形，但 `run_goal` 的 API 本身必须
+  正确。闸门在三处 `executor.run` 之前统一挂上（planner 失败 / 无输出的
+  回退路径 ×2 + 主路径）。
+- **记账覆盖所有返回路径**：`run_goal` 拆为包装层（基线快照 + 边界记账 +
+  暂停）与内层执行（`run_goal_turn`）。用户取消、planner 回退、预算终止
+  都会落记账——早退漏记会让「反复在 planner 阶段取消」绕开预算。
+- **note 生成不依赖 judge 开关**（D3 细化）：生成句柄优先独立 judge，未配
+  judge 时退回 executor 自己的 provider；否则只设 `budget_tokens`、没开
+  `judge_enabled` 的用户永远只有机械拼接。用户已取消（Ctrl-C）时不再等
+  模型调用（至多 60 秒超时），直接机械兜底。**note 生成自身的 token 不计入
+  goal 预算**（输出封顶 600 token、有超时）。
+- **`--budget-reset` 不复活 Done 的目标**：只清累计与 note；Paused（预算
+  暂停）回到 Active，其它状态原样保留。
+- **D5**：batch12 当时尚未落迁移，goals.db v2 由本片独立完成
+  （`PRAGMA user_version` 版本化、可重复执行，v1 旧库升级有回归测试）。

@@ -321,41 +321,98 @@ impl Agent {
                 eprintln!();
             }
 
-            // Goal token 预算闸门（batch13）：只在本轮还有工具调用要继续时
-            // 检查——最终答复（tool_calls 为空）后 turn 即将结束，此刻注入
-            // 警告或报错只会把正常收尾误判为失败；turn 边界的累计与 Paused
-            // 转换由 coordinator 统一处理。软着陆：首次越界注入收尾指令，
-            // 警告后仍开工才终止（BudgetGate::check 文档）。
+            // Goal token 预算闸门（batch13）：只在本轮仍带工具调用时检查——
+            // 最终答复后 turn 即将结束，此刻报错只会把正常收尾误判为失败；
+            // turn 边界的累计与 Paused 转换由 coordinator 统一处理。
+            //
+            // 越界后的工具调用一律不执行（再跑只会多花 token），但必须给每个
+            // 调用补一条合成 Tool 结果：带 tool_calls 的 assistant 消息后面
+            // 必须紧跟对应的 Tool 消息，否则下一次 provider 调用会被拒收
+            // （Anthropic / OpenAI 都强制这一顺序），而悬空调用没有修复机制。
+            // 首次越界 → 补结果 + 注入收尾 nudge，再给模型一轮；警告后仍在
+            // 要工具 → 终止 turn。nudge 沿用下方截断续写的惯例：Message::user、
+            // 只进内存会话、不落库。
             if !tool_calls.is_empty() {
-                if let Some(gate) = self.budget_gate.as_ref() {
-                    match gate.check(self.token_usage()) {
-                        crate::budget::BudgetCheck::Ok => {}
-                        crate::budget::BudgetCheck::Warn => {
-                            let warning = "goal token budget is exhausted: wrap up NOW — \
-                                          summarize the current progress and STOP starting \
-                                          new work; the next continuation resumes from your \
-                                          summary";
-                            self.emit(StreamEvent::TextDelta(warning.to_string()));
-                            let msg = Message::assistant(warning);
-                            self.persist_message(&msg);
-                            self.session.push(msg);
-                        }
-                        crate::budget::BudgetCheck::Exceeded => {
-                            let warning = "goal token budget exhausted after wrap-up grace; \
-                                          stopping this turn";
-                            self.emit(StreamEvent::TextDelta(warning.to_string()));
-                            let msg = Message::assistant(warning);
-                            self.persist_message(&msg);
-                            self.session.push(msg);
-                            return Err(CoreError::BudgetExceeded);
-                        }
+                let verdict = self
+                    .budget_gate
+                    .as_ref()
+                    .map(|gate| gate.check(self.token_usage()))
+                    .unwrap_or(crate::budget::BudgetCheck::Ok);
+                if verdict != crate::budget::BudgetCheck::Ok {
+                    let msg = Message::assistant_with_tool_calls(&text, tool_calls.clone());
+                    self.persist_message(&msg);
+                    self.session.push(msg);
+                    for tc in &tool_calls {
+                        let notice = "[SYSTEM: tool call NOT executed — the goal token budget \
+                                      is exhausted. Do not retry it.";
+                        self.emit(StreamEvent::ToolResult {
+                            name: tc.name.clone(),
+                            id: tc.id.clone(),
+                            result: notice.into(),
+                            success: false,
+                        });
+                        let skipped = Message::tool_result(tc.id.clone(), notice, true);
+                        self.persist_message(&skipped);
+                        self.session.push(skipped);
                     }
+                    let headline = if verdict == crate::budget::BudgetCheck::Exceeded {
+                        "goal token budget exhausted: wrap-up round still requested tools; \
+                         stopping this turn"
+                    } else {
+                        "goal token budget exhausted: pending tool calls skipped, requesting \
+                         wrap-up"
+                    };
+                    self.emit(StreamEvent::TextDelta(headline.into()));
+                    if self.chunk_tx.is_none() {
+                        eprintln!("\n\x1b[33m⚠️ {headline}\x1b[0m");
+                    }
+                    if verdict == crate::budget::BudgetCheck::Exceeded {
+                        return Err(CoreError::BudgetExceeded);
+                    }
+                    self.session.push(Message::user(
+                        "[SYSTEM: The goal token budget is exhausted, so the tool calls above \
+                         were NOT executed. Do NOT call any more tools. In this final response, \
+                         write a SHORT handoff summary of the current state: what was completed, \
+                         what is unfinished, and the exact next step. The summary is saved as \
+                         the goal's progress checkpoint so the next run can resume from it.]",
+                    ));
+                    continue;
                 }
             }
 
             self.maybe_compact().await?;
 
             if tool_calls.is_empty() {
+                // ── 预算收尾轮（batch13）──
+                // 越界警告之后的第一轮回复不含工具调用 = 软收尾成功：立即结束
+                // turn。不进入下面的截断续写 / verify / auto-eval——那些系统注入
+                // 的追加轮会继续花 token，而且一旦再要工具就会被闸门判为越界，
+                // 把一次成功的收尾变成失败。
+                if self
+                    .budget_gate
+                    .as_ref()
+                    .is_some_and(|gate| gate.is_warned())
+                {
+                    if truncated {
+                        text.push_str("\n\n[note: 输出因达到 token 上限被截断]");
+                    }
+                    let msg = Message::assistant(&text);
+                    self.persist_message(&msg);
+                    self.session.push(msg);
+                    self.emit_turn_summary(
+                        turn_started,
+                        (
+                            rounds_before,
+                            tools_before,
+                            prompt_before,
+                            completion_before,
+                            cached_before,
+                        ),
+                    );
+                    self.emit(StreamEvent::Done);
+                    self.clear_turn_pending().await;
+                    return Ok(());
+                }
                 // ── Output truncation (OpenAI finish_reason=length /
                 // Anthropic stop_reason=max_tokens) ──
                 // 部分文本照常保留进历史，注入纠正 nudge 让模型从中断处续写；

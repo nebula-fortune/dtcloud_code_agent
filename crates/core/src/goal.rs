@@ -275,12 +275,16 @@ pub fn set_handoff_note(id: &str, note: Option<&str>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// 显式预算重算（`--budget-reset`，RFC D5）：清零累计与 note，并回到
-/// Active——防手滑续跑的拦截面（coordinator 入口检查）只认 spent >= budget。
+/// 显式预算重算（`--budget-reset`，RFC D5）：清零累计与 note。预算暂停
+/// （Paused）的目标回到 Active；其它状态原样保留——用户只是重置预算，
+/// 没要求复活一个已 Done 的目标。
 pub fn reset_budget(id: &str) -> std::io::Result<()> {
     with_db(|conn| {
         conn.execute(
-            "UPDATE goals SET spent_tokens = 0, handoff_note = NULL, status = 'active'
+            "UPDATE goals
+             SET spent_tokens = 0,
+                 handoff_note = NULL,
+                 status = CASE WHEN status = 'paused' THEN 'active' ELSE status END
              WHERE id = ?1",
             rusqlite::params![id],
         )
@@ -364,6 +368,16 @@ pub fn render_goal_context(goal: &Goal, checkpoints: &[Checkpoint]) -> String {
     out
 }
 
+/// goals.db 测试隔离面的 crate 内出口：coordinator 的预算端到端测试也要写
+/// goals.db，必须共用同一把锁与同一个 RAII 助手——`DTCLOUD_CODE_HOME` 是
+/// 进程级环境变量，两处各自加锁等于没加。其它模块的 goal 相关测试经
+/// [`ScopedGoalHome::new`] 进入。
+///
+/// 注意保持下方测试模块是「顶格 `#[cfg(test)]` + 下一行顶格 `mod `」的
+/// 形态：`scripts/check-ratchet.mjs` 只认这一种来剔除测试代码。
+#[cfg(test)]
+pub(crate) use tests::ScopedGoalHome;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,20 +388,22 @@ mod tests {
     /// running in parallel would clobber each other's override. The lock
     /// ensures only one goal test mutates the env at a time. (Same pattern as
     /// memory_tools / project_instructions / config test suites.)
-    static GOAL_TEST_LOCK: Mutex<()> = Mutex::new(());
+    pub(crate) static GOAL_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     /// RAII helper: point `DTCLOUD_CODE_HOME` at a unique temp dir for the
     /// duration of the test, restoring it on drop. We deliberately do NOT
     /// mutate `HOME` — that would race with other core-crate tests
     /// (`session_store`, `worktree`) that read the real `~/.dtcloud-code`.
-    struct ScopedGoalHome {
+    /// 持有期间独占 [`GOAL_TEST_LOCK`]；`crate` 内其它模块的 goal 相关
+    /// 测试一律经 [`ScopedGoalHome::new`] 进入。
+    pub(crate) struct ScopedGoalHome {
         prev: Option<String>,
         _guard: std::sync::MutexGuard<'static, ()>,
         path: PathBuf,
     }
 
     impl ScopedGoalHome {
-        fn new(label: &str) -> Self {
+        pub(crate) fn new(label: &str) -> Self {
             let guard = GOAL_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
             let mut p = std::env::temp_dir();
             p.push(format!(
@@ -610,11 +626,29 @@ mod tests {
         );
         assert_eq!(g.status, GoalStatus::Paused);
 
-        // 显式预算重算（--budget-reset）：清零 + 回 Active + 清 note。
+        // 显式预算重算（--budget-reset）：清零 + 预算暂停态回 Active + 清 note。
         reset_budget(&id).unwrap();
         let g = load_goal(&id).unwrap();
         assert_eq!(g.spent_tokens, 0);
         assert_eq!(g.handoff_note, None);
         assert_eq!(g.status, GoalStatus::Active);
+    }
+
+    #[test]
+    fn budget_reset_does_not_revive_a_done_goal() {
+        let _h = ScopedGoalHome::new("reset-done");
+        let id = create_goal("finished").unwrap();
+        add_spent_tokens(&id, 5_000).unwrap();
+        set_goal_status(&id, GoalStatus::Done).unwrap();
+
+        reset_budget(&id).unwrap();
+
+        let g = load_goal(&id).unwrap();
+        assert_eq!(g.spent_tokens, 0, "累计照常清零");
+        assert_eq!(
+            g.status,
+            GoalStatus::Done,
+            "Done 只归 judge，reset 不改状态"
+        );
     }
 }
