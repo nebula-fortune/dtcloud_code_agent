@@ -70,6 +70,8 @@ pub(crate) fn build_tui_config(
     refresh_git_branch(&mut app);
 
     let (tx, rx) = mpsc::unbounded_channel();
+    // 模型生成建议的后台任务经同一事件通道回传（Event::Suggestion）。
+    let suggestion_tx = tx.clone();
     let pause = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let _handle = event::spawn_event_loop(tx, pause.clone());
 
@@ -146,6 +148,7 @@ pub(crate) fn build_tui_config(
         app,
         codemode,
         rx,
+        suggestion_tx,
         pause,
         base_system_prompt,
         plan_registry,

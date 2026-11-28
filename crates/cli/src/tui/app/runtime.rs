@@ -44,6 +44,9 @@ pub(crate) struct TuiRuntime {
     >,
     pub(crate) app: crate::tui::state::App,
     pub(crate) rx: tokio::sync::mpsc::UnboundedReceiver<Event>,
+    /// 事件发送端克隆：模型生成建议的后台任务经它回传
+    /// [`Event::Suggestion`]。
+    pub(crate) suggestion_tx: tokio::sync::mpsc::UnboundedSender<Event>,
     pub(crate) pause: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(crate) base_system_prompt: String,
     pub(crate) plan_registry: std::sync::Arc<dtcloud_code_core::tool::Registry>,
@@ -76,6 +79,7 @@ impl TuiRuntime {
             shared_terminal,
             app,
             rx,
+            suggestion_tx,
             pause,
             base_system_prompt,
             plan_registry,
@@ -104,6 +108,7 @@ impl TuiRuntime {
             shared_terminal,
             app,
             rx,
+            suggestion_tx,
             pause,
             base_system_prompt,
             plan_registry,
@@ -223,6 +228,18 @@ impl TuiRuntime {
             Event::Key(key) => self.handle_key_event(key).await,
             Event::Mouse(mouse) => {
                 handle_mouse_event(&mut self.app, mouse);
+                Ok(LoopFlow::CheckQuit)
+            }
+            Event::Suggestion(text) => {
+                // 模型建议落地（异步到达，守卫必须重验）：仅当空闲、输入仍
+                // 为空时覆盖当前建议；用户已开始打字 / 有 turn 在跑则丢弃。
+                // 模型建议只做占位（Tab 填入），**不进自动驾驶链**——模型
+                // 总能生成「下一条」，链会变成无界循环。
+                let idle = !self.app.turn_status.as_ref().is_some_and(|s| s.is_active());
+                if idle && self.app.input.is_empty() && self.app.suggestion.is_none() {
+                    self.app.suggestion = Some(text);
+                    self.draw();
+                }
                 Ok(LoopFlow::CheckQuit)
             }
         }
@@ -695,6 +712,53 @@ impl TuiRuntime {
                     }
                 }
             }
+        }
+
+        // ── 模型生成建议（[chat].model_suggestions，默认关）──
+        // 规则建议的增强层：turn 成功结束后后台用当前模型生成「下一个可能的
+        // 输入」，经 Event::Suggestion 回传（异步，不阻塞主循环）。到达时
+        // 重验空闲与空输入，且只做占位——不进自动驾驶链（模型总能生成下
+        // 一条，链会无界）。MiniMax 同款语义；成本可见故默认关。
+        if self.config.chat.model_suggestions
+            && self.config.chat.prompt_suggestions
+            && self.app.turn_status == Some(dtcloud_code_core::agent::TurnStatus::Completed)
+        {
+            let provider = std::sync::Arc::clone(&self.provider);
+            let tx = self.suggestion_tx.clone();
+            let last_prompt = self.agent.last_prompt().unwrap_or_default().to_string();
+            tokio::spawn(async move {
+                let system = "\
+You suggest the user's likely NEXT message to a coding agent, based on what \
+just happened. Reply with ONE short line (at most 80 characters), in the \
+same language as the conversation, no quotes, no explanation, no list.";
+                let user = format!(
+                    "The user just asked:\n{last_prompt}\n\nWrite the single most likely \
+                     follow-up message the user would send next. One line only."
+                );
+                let request = dtcloud_code_core::provider::Request {
+                    messages: std::sync::Arc::new(vec![
+                        dtcloud_code_core::message::Message::system(system),
+                        dtcloud_code_core::message::Message::user(user),
+                    ]),
+                    tools: std::sync::Arc::new(Vec::new()),
+                    model: None,
+                    reasoning_effort: None,
+                    // 生成的是一句话，硬顶成本。
+                    max_tokens: Some(64),
+                };
+                let cancel = tokio_util::sync::CancellationToken::new();
+                let attempt = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+                    let resp = provider.complete(request, &cancel).await?;
+                    Ok::<_, dtcloud_code_core::error::CoreError>(resp.text)
+                })
+                .await;
+                let Ok(Ok(text)) = attempt else {
+                    return; // 超时 / provider 失败：保留规则建议，静默放弃。
+                };
+                if let Some(parsed) = super::suggestion::parse_model_suggestion(&text) {
+                    let _ = tx.send(Event::Suggestion(parsed));
+                }
+            });
         }
 
         // ── End thinking ──
