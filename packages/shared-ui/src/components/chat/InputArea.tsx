@@ -39,6 +39,14 @@ export interface InputAreaProps {
   insertCommandWithArgs?: boolean;
   /** desktop：streaming 时在输入框下方渲染可见的排队提示行（role=status）。 */
   showQueueHint?: boolean;
+  /**
+   * 「下一步建议」（对标 MiniMax Code prompt suggestions）：turn 结束且
+   * 输入为空时灰显为占位文本，Tab 整句填入；打字即失效（父组件负责清）。
+   * null/undefined = 无建议。建议由端侧规则引擎生成，组件只负责展示与接受。
+   */
+  suggestion?: string | null;
+  /** 清除当前建议（输入编辑 / 提交时由父组件传入 setter）。 */
+  onSuggestionConsumed?: () => void;
 }
 
 /// Maximum file size for drag-and-drop attachments: 4 MiB. Past this the
@@ -85,6 +93,8 @@ export function InputArea({
   commands,
   insertCommandWithArgs = false,
   showQueueHint = false,
+  suggestion = null,
+  onSuggestionConsumed,
 }: InputAreaProps) {
   const { t, i18n } = useTranslation();
   const [text, setText] = useState("");
@@ -276,6 +286,30 @@ export function InputArea({
         setShowCommands(false);
         return;
       }
+    }
+    // 「下一步建议」：仅空输入 + 有建议时，Tab 整句填入（对标 MiniMax
+    // Code）。打字路径（onChange）已由父组件清建议；这里拦 Tab 防止它
+    // 冒泡成焦点移动。
+    if (
+      suggestion &&
+      !text &&
+      !streaming &&
+      e.key === "Tab" &&
+      !e.shiftKey &&
+      !e.nativeEvent.isComposing
+    ) {
+      e.preventDefault();
+      onSuggestionConsumed?.();
+      const target = e.currentTarget;
+      setText(suggestion);
+      // 值经受控更新后把光标放到句尾（下一帧）。
+      requestAnimationFrame(() => {
+        if (target instanceof HTMLTextAreaElement) {
+          target.selectionStart = target.selectionEnd = suggestion.length;
+          target.focus();
+        }
+      });
+      return;
     }
     // Enter 提交：必须排除 IME 合成态（中文/日文输入法选词的 Enter），
     // 否则拼音选词会被当成发送消息，输入框被提前清空。
@@ -501,6 +535,8 @@ export function InputArea({
           ref={textareaRef}
           value={text}
           onChange={(e) => {
+            // 打字即失效「下一步建议」（对齐 TUI / MiniMax 语义）。
+            if (suggestion) onSuggestionConsumed?.();
             setText(e.target.value);
             setCursor(e.target.selectionStart ?? e.target.value.length);
           }}
@@ -527,11 +563,13 @@ export function InputArea({
                 : undefined
           }
           placeholder={
-            connected
-              ? streaming
+            !connected
+              ? t("chat.input.offlinePlaceholder")
+              : streaming
                 ? t("chat.input.streamingPlaceholder")
-                : t("chat.input.placeholder")
-              : t("chat.input.offlinePlaceholder")
+                : suggestion && !text
+                  ? `${suggestion}  ⇥Tab 填入`
+                  : t("chat.input.placeholder")
           }
           rows={1}
           className="min-h-10 max-h-[200px] min-w-0 flex-1 resize-none border-0 bg-transparent px-1 py-2.5 text-sm text-content-1 outline-none placeholder:text-content-3"

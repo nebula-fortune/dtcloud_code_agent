@@ -57,7 +57,12 @@ const budgets = [
     // useChatCore 的派发复用（entry 侧 api/transport 增量已合并去重，实测
     // 508.6 → 510.5 KiB）。按钮必须与消息同步出现，无可再懒加载的模块；
     // 新基线 512 KiB 留平台微差余量。
-    maxTotal: 512 * KB,
+    // 2026-11-28 GUI「下一步建议」承接（对标 MiniMax prompt suggestions，
+    // TUI 侧 !213 同款规则的 TS 镜像）：shared-ui 新增 nextStepSuggestion
+    // 纯模块 + InputArea 占位/Tab 填入 + useNextStepSuggestion hook。建议
+    // 与输入框同帧渲染，无可懒加载的模块。实测总量 510.8 → 512.4 KiB。
+    // 新基线 514 KiB。
+    maxTotal: 514 * KB,
     chunks: [
       // 2026-08 UI 架构重组（聊天栈与 i18n 上收 @dtcloud/shared-ui）后 entry
       // 静态依赖增加 ~18 KiB：245.4 → 262.9 KiB。新基线 270 KiB 留少量余量。
@@ -88,7 +93,10 @@ const budgets = [
       // 2026-11-19 P2 重新生成：气泡动作按钮 + ChatPanel 入口判定 +
       // useChatCore 的 regenerateLastTurn/dispatchStream（钩子随本 chunk
       // 静态加载，无法再拆），本机 48701 B ≈ 47.6 KiB。新基线 48 KiB。
-      { label: "chat", match: /^ChatPanel-.*\.js$/, max: 48 * KB },
+      // 2026-11-28 GUI「下一步建议」承接：nextStepSuggestion 规则模块随
+      // ChatPanel 懒 chunk 打包（建议与输入框同帧渲染，无法再拆），本机
+      // 49.1 KiB。新基线 50 KiB。
+      { label: "chat", match: /^ChatPanel-.*\.js$/, max: 50 * KB },
       { label: "markdown", match: /^markdown-runtime-.*\.js$/, max: 80 * KB },
     ],
   },

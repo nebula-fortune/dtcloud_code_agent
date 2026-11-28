@@ -243,3 +243,51 @@ describe("InputArea attachments", () => {
     expect(screen.getAllByTitle("移除附件")).toHaveLength(4);
   });
 });
+
+describe("InputArea next-step suggestion", () => {
+  it("shows the suggestion as the placeholder when the input is empty", () => {
+    renderInput({ suggestion: "运行测试，验证以上修改" });
+
+    const input = screen.getByRole("combobox");
+    expect(input).toHaveAttribute(
+      "placeholder",
+      "运行测试，验证以上修改  ⇥Tab 填入",
+    );
+  });
+
+  it("Tab fills the suggestion into the input and consumes it", () => {
+    const onSuggestionConsumed = vi.fn();
+    const { container } = renderInput({
+      suggestion: "运行测试，验证以上修改",
+      onSuggestionConsumed,
+    });
+    const input = container.querySelector("textarea")!;
+
+    fireEvent.keyDown(input, { key: "Tab" });
+
+    expect(input).toHaveValue("运行测试，验证以上修改");
+    expect(onSuggestionConsumed).toHaveBeenCalled();
+  });
+
+  it("typing dismisses the suggestion via onSuggestionConsumed", () => {
+    const onSuggestionConsumed = vi.fn();
+    const { container } = renderInput({
+      suggestion: "运行测试，验证以上修改",
+      onSuggestionConsumed,
+    });
+    const input = container.querySelector("textarea")!;
+
+    fireEvent.change(input, { target: { value: "自" } });
+
+    expect(onSuggestionConsumed).toHaveBeenCalled();
+    expect(input).toHaveValue("自");
+  });
+
+  it("keeps the plain placeholder when no suggestion is present", () => {
+    renderInput();
+
+    const input = screen.getByRole("combobox");
+    expect(input.getAttribute("placeholder")).toContain("输入消息");
+    expect(input.getAttribute("placeholder")).not.toContain("⇥Tab 填入");
+  });
+});

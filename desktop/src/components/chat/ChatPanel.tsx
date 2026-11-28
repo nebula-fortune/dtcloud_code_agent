@@ -10,6 +10,7 @@ import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { useChat } from "../../hooks/useChat";
 import { tauriGetProjectPath, tauriSearchFiles } from "../../lib/tauri";
+import { useNextStepSuggestion } from "@dtcloud/shared-ui/hooks/useNextStepSuggestion";
 import type { AppMode } from "../../types";
 
 interface ChatPanelProps {
@@ -33,6 +34,8 @@ export function ChatPanel({ onSendReady, onOpenChangeView, mode = "build", onMod
   const chat = useChat(mode, onModeChange);
   const { send, planArtifact, applyPlan } = chat;
   const { t } = useTranslation();
+  // 下一步建议（[chat] 规则引擎 TS 镜像）：turn 落定后占位推荐，Tab 填入。
+  const { suggestion, consumeSuggestion } = useNextStepSuggestion(chat);
 
   // 向父组件暴露 send（BrowserPanel → ChatPanel 消息传递走这个回调）
   useEffect(() => {
@@ -151,7 +154,10 @@ export function ChatPanel({ onSendReady, onOpenChangeView, mode = "build", onMod
       scrollToBottomFab
       input={
         <InputArea
-          onSend={send}
+          onSend={(text) => {
+            consumeSuggestion();
+            send(text);
+          }}
           onStop={chat.stop}
           streaming={chat.streaming}
           queuedCount={chat.pendingQueue.length}
@@ -159,6 +165,8 @@ export function ChatPanel({ onSendReady, onOpenChangeView, mode = "build", onMod
           searchFiles={searchFiles}
           insertCommandWithArgs
           showQueueHint
+          suggestion={suggestion}
+          onSuggestionConsumed={consumeSuggestion}
         />
       }
     />

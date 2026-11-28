@@ -60,6 +60,7 @@
     "./hooks/useConfirm": "./src/hooks/useConfirm.ts",
     "./hooks/useLatestRequest": "./src/hooks/useLatestRequest.ts",
     "./hooks/usePanelRefresh": "./src/hooks/usePanelRefresh.ts",
+    "./hooks/useNextStepSuggestion": "./src/hooks/useNextStepSuggestion.ts",
     "./lib/*": "./src/lib/*",
     "./lib/fileReferences": "./src/lib/fileReferences.ts",
     "./lib/slashCommands": "./src/lib/slashCommands.ts",
