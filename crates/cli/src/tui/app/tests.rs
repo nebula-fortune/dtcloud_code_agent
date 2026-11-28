@@ -606,3 +606,102 @@ mod multiline_history_tests {
         assert_eq!(app.input_history_pos, None);
     }
 }
+
+/// 输入历史跨会话持久化（~/.dtcloud-code/input_history.json）：
+/// 保存/加载往返、损坏降级、上限裁剪、空条目过滤、父目录创建。
+#[cfg(test)]
+mod history_persistence_tests {
+    use crate::tui::state::{
+        load_history_from_disk, set_test_history_path, App, INPUT_HISTORY_CAP,
+    };
+    use std::path::PathBuf;
+
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_dir(tag: &str) -> TempDir {
+        let dir = std::env::temp_dir().join(format!(
+            "tui-hist-test-{}-{}-{tag}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+
+    #[test]
+    fn save_then_load_roundtrips_across_app_instances() {
+        let dir = temp_dir("roundtrip");
+        set_test_history_path(Some(dir.0.join("input_history.json")));
+
+        let mut app = App::new();
+        assert!(
+            app.input_history.is_empty(),
+            "无历史文件时启动为空（不读真实用户数据）"
+        );
+        app.record_history("第一条");
+        app.record_history("第二条");
+
+        let mut next = App::new();
+        next.input_history = load_history_from_disk();
+        assert_eq!(
+            next.input_history,
+            vec!["第一条".to_string(), "第二条".to_string()]
+        );
+    }
+
+    #[test]
+    fn corrupted_history_file_degrades_to_empty() {
+        let dir = temp_dir("corrupt");
+        let path = dir.0.join("input_history.json");
+        std::fs::write(&path, "][ not json ][").unwrap();
+        set_test_history_path(Some(path));
+
+        assert_eq!(load_history_from_disk(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn load_trims_to_the_most_recent_cap() {
+        let dir = temp_dir("cap");
+        let path = dir.0.join("input_history.json");
+        let many: Vec<String> = (0..150).map(|i| format!("第{i}条")).collect();
+        std::fs::write(&path, serde_json::to_string(&many).unwrap()).unwrap();
+        set_test_history_path(Some(path));
+
+        let loaded = load_history_from_disk();
+        assert_eq!(loaded.len(), INPUT_HISTORY_CAP);
+        assert_eq!(loaded.first().map(String::as_str), Some("第50条"));
+        assert_eq!(loaded.last().map(String::as_str), Some("第149条"));
+    }
+
+    #[test]
+    fn empty_entries_are_dropped_on_load() {
+        let dir = temp_dir("empty-entries");
+        let path = dir.0.join("input_history.json");
+        std::fs::write(&path, r#"["ok", "", "也是有效"]"#).unwrap();
+        set_test_history_path(Some(path));
+
+        assert_eq!(
+            load_history_from_disk(),
+            vec!["ok".to_string(), "也是有效".to_string()]
+        );
+    }
+
+    #[test]
+    fn missing_parent_dir_is_created_on_save() {
+        let dir = temp_dir("mkdir");
+        let path = dir.0.join("deep/nested/input_history.json");
+        set_test_history_path(Some(path.clone()));
+
+        let mut app = App::new();
+        app.record_history("落盘");
+        assert!(path.exists(), "父目录已创建且文件落盘");
+    }
+}

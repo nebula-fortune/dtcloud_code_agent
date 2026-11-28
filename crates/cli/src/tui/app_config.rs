@@ -54,6 +54,8 @@ pub(crate) fn build_tui_config(
 
     let mut app = App::new();
     app.load_project_files();
+    // 输入历史跨会话持久化：阻塞小文件读，同 ui-state.json 惯例。
+    app.input_history = crate::tui::state::load_history_from_disk();
     app.input.clear();
     app.cursor_pos = 0;
     app.model_name = provider.model().to_string();

@@ -719,6 +719,52 @@ impl Default for HelpPanel {
 /// 自动驾驶链的默认轮数上限（`/autopilot max <N>` 可调）。每轮 turn 是完整
 /// 的 agent 运行（含工具调用），上限防失控烧 token；比 /loop 的 100 收紧。
 pub(crate) const AUTOPILOT_DEFAULT_MAX_TURNS: u32 = 10;
+// ── 输入历史持久化（~/.dtcloud-code/input_history.json）──
+// 同 ui-state.json 惯例：小 JSON、同步读写、失败静默（历史丢失不影响会话）。
+// 启动加载一次（build_tui_config），提交后覆盖写一次（record_history）。
+// 测试经线程局部注入临时路径，不碰真实用户数据。
+
+#[cfg(test)]
+thread_local! {
+    static TEST_HISTORY_PATH: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_history_path(path: Option<std::path::PathBuf>) {
+    TEST_HISTORY_PATH.with(|p| *p.borrow_mut() = path);
+}
+
+fn history_path() -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    {
+        let injected = TEST_HISTORY_PATH.with(|p| p.borrow().clone());
+        if let Some(path) = injected {
+            return Some(path);
+        }
+    }
+    dtcloud_code_core::util::dtcloud_data_dir().map(|d| d.join("input_history.json"))
+}
+
+/// 启动加载（阻塞小文件读，同 `load_sidebar_mode_from_disk` 惯例）。
+/// 缺失 / 损坏 → 空历史；超限裁剪到最近 [`INPUT_HISTORY_CAP`] 条。
+#[must_use]
+pub(crate) fn load_history_from_disk() -> Vec<String> {
+    let Some(path) = history_path() else {
+        return Vec::new();
+    };
+    let Ok(body) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let Ok(list) = serde_json::from_str::<Vec<String>>(&body) else {
+        return Vec::new();
+    };
+    let start = list.len().saturating_sub(INPUT_HISTORY_CAP);
+    list.into_iter()
+        .skip(start)
+        .filter(|s| !s.is_empty())
+        .collect()
+}
 
 /// Application state.
 pub struct App {
@@ -958,6 +1004,21 @@ impl App {
         }
         self.input_history_pos = None;
         self.input_draft.clear();
+        // 跨会话持久化（小 JSON 覆盖写，同 ui-state.json 惯例；失败静默）。
+        self.save_history_to_disk();
+    }
+
+    /// 提交后落盘（覆盖写）。写失败静默——内存态仍生效。
+    pub(crate) fn save_history_to_disk(&self) {
+        let Some(path) = history_path() else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(body) = serde_json::to_vec(&self.input_history) {
+            let _ = std::fs::write(&path, body);
+        }
     }
 
     /// ↑：往回翻历史。首次进入浏览态时把当前草稿存起来。
