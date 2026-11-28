@@ -13,10 +13,27 @@ use crate::tui::app_config::{
     try_paste_clipboard_image,
 };
 use crate::tui::event::Event;
-use crate::tui::state::{ChangesView, ChatEntry};
+use crate::tui::state::{App, ChangesView, ChatEntry};
 use crate::tui::ui;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::VecDeque;
+
+/// 画一帧——TUI 里所有绘制的唯一入口。
+///
+/// 审批浮层是用 crossterm 直接画在屏幕上的（见 `approver.rs`），关闭时清掉了
+/// 输入框和状态栏那一大片。ratatui 的 draw 是对上一帧的差量，缓冲区里那些
+/// 格子并没有变，于是不会被重画——实测授权之后输入框只剩顶边、状态栏缺字，
+/// 直到用户打字才零星恢复。浮层关闭时会置标记，这里取到就先 `Terminal::clear`：
+/// 它让 ratatui 丢掉上一帧的缓冲，这一帧整屏重画。
+pub(crate) fn paint<B: ratatui::backend::Backend>(
+    terminal: &mut ratatui::Terminal<B>,
+    app: &mut App,
+) -> std::io::Result<()> {
+    if crate::tui::approver::TuiApprover::take_screen_dirty() {
+        terminal.clear()?;
+    }
+    terminal.draw(|f| ui::render(f, app)).map(|_| ())
+}
 
 /// 主循环单次迭代后的流向，精确对应原巨型函数中的 `continue` / `break` /
 /// 落尾（fall-through）三种路径，保证重构前后时序一致。
@@ -212,21 +229,21 @@ impl TuiRuntime {
     pub(crate) fn draw(&mut self) {
         let shared_terminal = &self.shared_terminal;
         let app = &mut self.app;
-        shared_terminal
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .draw(|f| ui::render(f, app))
-            .ok();
+        paint(
+            &mut shared_terminal.lock().unwrap_or_else(|e| e.into_inner()),
+            app,
+        )
+        .ok();
     }
 
     /// 重绘（`?` 传播错误），对应原面板消费后与 agent turn 前的画法。
     pub(crate) fn draw_strict(&mut self) -> anyhow::Result<()> {
         let shared_terminal = &self.shared_terminal;
         let app = &mut self.app;
-        shared_terminal
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .draw(|f| ui::render(f, app))?;
+        paint(
+            &mut shared_terminal.lock().unwrap_or_else(|e| e.into_inner()),
+            app,
+        )?;
         Ok(())
     }
 
@@ -587,11 +604,11 @@ impl TuiRuntime {
                 if coalesce && last_draw.is_some_and(|t| t.elapsed() < STREAM_DRAW_INTERVAL) {
                     return;
                 }
-                shared_terminal
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .draw(|f| ui::render(f, app))
-                    .ok();
+                paint(
+                    &mut shared_terminal.lock().unwrap_or_else(|e| e.into_inner()),
+                    app,
+                )
+                .ok();
                 last_draw = Some(std::time::Instant::now());
             });
             tokio::pin!(turn);
@@ -817,8 +834,11 @@ same language as the conversation, no quotes, no explanation, no list.";
             .retain(|e| !matches!(e, ChatEntry::Thinking { .. }));
 
         // 优先使用 core 的结构化摘要；异常终止时回退到本地计数差值。
+        // 这里只借用、不 take：turn 结束后的自动驾驶推送判断
+        // （run_autopilot → push_after_turn）还要靠它知道本轮改没改文件。
+        // 下一轮开始时会被重置。
         let (r1, t1, p1, c1, cache1) = self.agent.session_stats();
-        let streamed = self.app.turn_summary.take();
+        let streamed = self.app.turn_summary.clone();
         let rounds = streamed
             .as_ref()
             .map_or_else(|| r1.saturating_sub(r0), |s| s.rounds);
@@ -932,11 +952,11 @@ same language as the conversation, no quotes, no explanation, no list.";
                     return;
                 }
                 LAST_DRAW.with(|t| t.set(Some(now)));
-                shared_terminal
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .draw(|f| ui::render(f, app))
-                    .ok();
+                paint(
+                    &mut shared_terminal.lock().unwrap_or_else(|e| e.into_inner()),
+                    app,
+                )
+                .ok();
             }))
         };
         let mut rx_open = true;
@@ -1038,6 +1058,11 @@ same language as the conversation, no quotes, no explanation, no list.";
     /// 把本轮的自动提交推上远端（`GitWorkflow::push_auto`，阻塞子进程调用 →
     /// `spawn_blocking`）。结果只在有意义时打进会话（`autopilot::push_note`）；
     /// 任何失败都不打断链。
+    ///
+    /// 依赖 `app.turn_summary` 在 `execute_turn` 返回之后仍然在——`execute_turn`
+    /// 结尾渲染摘要行时曾把它 `take()` 走，这里读到的就永远是空，推送静默跳过
+    /// （2026-11-28 在伪终端里用 mock 模型跑真实 turn 才发现：本地领先 1 个
+    /// 提交、远端没动、没有任何提示）。
     async fn push_after_turn(&mut self) {
         let Some(status) = self.app.turn_status else {
             return;
@@ -1055,5 +1080,101 @@ same language as the conversation, no quotes, no explanation, no list.";
         if let Some(note) = super::autopilot::push_note(&outcome) {
             self.app.entries.push(ChatEntry::System(note));
         }
+    }
+}
+
+/// `paint` 与审批浮层的配合：浮层直接改过屏幕之后，下一帧必须整屏重画。
+#[cfg(test)]
+mod tests {
+    use super::paint;
+    use crate::tui::approver::TuiApprover;
+    use crate::tui::state::App;
+    use ratatui::backend::Backend;
+    use ratatui::buffer::Cell;
+    use ratatui::layout::{Position, Size};
+    use ratatui::Terminal;
+    use std::io;
+
+    /// 包一层的 TestBackend：数每一帧真正送到终端的格子数。差量为零时
+    /// ratatui 什么都不送——这正是浮层清掉的那片屏幕迟迟不恢复的原因。
+    struct CountingBackend {
+        inner: ratatui::backend::TestBackend,
+        cells: usize,
+    }
+
+    impl CountingBackend {
+        fn new() -> Self {
+            Self {
+                inner: ratatui::backend::TestBackend::new(40, 12),
+                cells: 0,
+            }
+        }
+
+        fn take_cells(&mut self) -> usize {
+            std::mem::take(&mut self.cells)
+        }
+    }
+
+    impl Backend for CountingBackend {
+        fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
+        where
+            I: Iterator<Item = (u16, u16, &'a Cell)>,
+        {
+            let items: Vec<(u16, u16, &Cell)> = content.collect();
+            self.cells += items.len();
+            self.inner.draw(items.into_iter())
+        }
+        fn hide_cursor(&mut self) -> io::Result<()> {
+            self.inner.hide_cursor()
+        }
+        fn show_cursor(&mut self) -> io::Result<()> {
+            self.inner.show_cursor()
+        }
+        fn get_cursor_position(&mut self) -> io::Result<Position> {
+            self.inner.get_cursor_position()
+        }
+        fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
+            self.inner.set_cursor_position(position)
+        }
+        fn clear(&mut self) -> io::Result<()> {
+            self.inner.clear()
+        }
+        fn size(&self) -> io::Result<Size> {
+            self.inner.size()
+        }
+        fn window_size(&mut self) -> io::Result<ratatui::backend::WindowSize> {
+            self.inner.window_size()
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.inner.flush()
+        }
+    }
+
+    #[test]
+    fn a_steady_screen_sends_nothing_until_the_approval_modal_touches_it() {
+        TuiApprover::take_screen_dirty();
+        let mut terminal = Terminal::new(CountingBackend::new()).unwrap();
+        let mut app = App::new();
+
+        paint(&mut terminal, &mut app).unwrap();
+        let first_frame = terminal.backend_mut().take_cells();
+        assert!(first_frame > 0, "首帧整屏");
+
+        // 什么都没变：差量为空，终端上一个格子都不会被重画。
+        paint(&mut terminal, &mut app).unwrap();
+        assert_eq!(terminal.backend_mut().take_cells(), 0);
+
+        // 审批浮层直接清过屏幕：下一帧必须整屏重画，而不是零格。
+        TuiApprover::mark_screen_dirty();
+        paint(&mut terminal, &mut app).unwrap();
+        assert_eq!(
+            terminal.backend_mut().take_cells(),
+            first_frame,
+            "浮层之后整屏重画"
+        );
+
+        // 标记只生效一次。
+        paint(&mut terminal, &mut app).unwrap();
+        assert_eq!(terminal.backend_mut().take_cells(), 0);
     }
 }
