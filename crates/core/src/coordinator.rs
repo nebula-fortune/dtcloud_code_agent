@@ -33,6 +33,9 @@ pub struct CoordinatorConfig {
     /// `~/.dtcloud-code/usage.jsonl`. Without this, `--planner` mode would
     /// silently skip quota tracking (Bug C1).
     pub quota_log: Option<Arc<UsageLog>>,
+    /// Goal token 预算上限（batch13，`[goal].budget_tokens`）：per-goal 累计
+    /// 口径，耗尽软收尾 + Paused + handoff note。`0`（默认）= 不限。
+    pub goal_budget_tokens: u64,
 }
 
 /// Coordinator: orchestrates two models (planner + executor) for complex tasks.
@@ -46,6 +49,8 @@ pub struct Coordinator {
     /// [`run_goal`](Self::run_goal) consults it after each checkpoint and
     /// marks the goal `Done` only on an explicit `satisfied=true` verdict.
     judge_provider: Option<Arc<dyn Provider>>,
+    /// Goal token 预算上限（batch13）。0 = 不限。见 [`CoordinatorConfig`]。
+    budget_tokens: u64,
 }
 
 impl Coordinator {
@@ -86,6 +91,7 @@ impl Coordinator {
             executor,
             cancel,
             judge_provider: None,
+            budget_tokens: config.goal_budget_tokens,
         }
     }
 
@@ -235,9 +241,51 @@ impl Coordinator {
         })?;
         let checkpoints = checkpoints
             .map_err(|e| CoreError::ToolError(format!("failed to load checkpoints: {e}")))?;
+        let render = !self.executor.has_chunk_sender();
+
+        // batch13 预算入口拦截（RFC D5）：预算耗尽（且未显式 reset）的目标
+        // 不放行新一轮——防手滑继续烧。note 已在暂停时生成，直接展示。
+        let budget = self.budget_tokens;
+        if budget > 0 && goal.spent_tokens >= budget {
+            if let Some(note) = goal.handoff_note.as_deref() {
+                if render {
+                    eprintln!(
+                        "\n\x1b[1;33m⛔ Goal budget exhausted ({} / {budget} tokens). \
+                         Paused with handoff note:\n{note}\x1b[0m",
+                        goal.spent_tokens
+                    );
+                }
+            } else if render {
+                eprintln!(
+                    "\n\x1b[1;33m⛔ Goal budget exhausted ({} / {budget} tokens). \
+                     Use --budget-reset to resume with a fresh budget.\x1b[0m",
+                    goal.spent_tokens
+                );
+            }
+            return Err(CoreError::BudgetExceeded);
+        }
+
+        // 软收尾闸门（RFC D2.2/D4）：executor 工具轮次边界查 `spent_before +
+        // 本轮实时累计`；planner 是一次性调用不挂。turn 结束后 coordinator
+        // 统一把本轮增量落库（单点写）。
+        if budget > 0 {
+            self.executor
+                .set_budget_gate(Some(Arc::new(crate::budget::BudgetGate::new(
+                    budget,
+                    goal.spent_tokens,
+                ))));
+        }
+
+        // 本轮增量记账基线：agent 的 token_usage 是进程生命周期累计值，
+        // 直接落库会跨 turn 双计——先取快照，turn 边界做差值。
+        let usage_before = {
+            let (pp, pc) = self.planner.token_usage();
+            let (ep, ec) = self.executor.token_usage();
+            u64::from(pp) + u64::from(pc) + u64::from(ep) + u64::from(ec)
+        };
+
         let goal_context = crate::goal::render_goal_context(&goal, &checkpoints);
 
-        let render = !self.executor.has_chunk_sender();
         // 与 run() 同语义：headless 宿主靠 Phase 事件分段（见 swap_chunk_senders）。
         self.executor.emit(crate::agent::StreamEvent::Phase {
             phase: "plan".into(),
@@ -377,6 +425,111 @@ impl Coordinator {
             }
         }
 
+        // ── batch13 turn 边界记账 + 软着陆（RFC D2.1/D3/D4）──
+        // 本轮增量（planner+executor 生命周期累计的差值）落库；超预算 →
+        // Paused + handoff note。放在 judge 之后：judge 若已判 Done，预算
+        // 暂停不再覆盖（Done 只归 judge，RFC D4）。记账对 Err 路径同样生效
+        // （部分进度也要计费）。
+        let usage_after = {
+            let (pp, pc) = self.planner.token_usage();
+            let (ep, ec) = self.executor.token_usage();
+            u64::from(pp) + u64::from(pc) + u64::from(ep) + u64::from(ec)
+        };
+        // 摘闸门：软收尾状态（warned 标记）随 turn 生命周期丢弃，防泄漏进
+        // 同一进程的下一个非 goal turn。
+        self.executor.set_budget_gate(None);
+        let delta = usage_after.saturating_sub(usage_before);
+        let spend_goal_id = goal_id.to_string();
+        let spent_result = tokio::task::spawn_blocking(move || {
+            crate::goal::add_spent_tokens(&spend_goal_id, delta)
+        })
+        .await
+        .unwrap_or_else(|e| Err(std::io::Error::other(format!("join error: {e}"))));
+        let new_total = match spent_result {
+            Ok(total) => total,
+            Err(e) => {
+                tracing::warn!(error = %e, "failed to persist goal spend");
+                goal.spent_tokens.saturating_add(delta)
+            }
+        };
+
+        if budget > 0 && new_total >= budget {
+            // judge 可能刚把目标置 Done——重读状态，只对仍 Active 的目标暂停。
+            let reload_id = goal_id.to_string();
+            let fresh = tokio::task::spawn_blocking(move || {
+                let goal = crate::goal::load_goal(&reload_id);
+                let checkpoints = goal
+                    .as_ref()
+                    .map(|g| crate::goal::load_checkpoints(&g.id))
+                    .unwrap_or_else(|| Ok(Vec::new()));
+                (goal, checkpoints)
+            })
+            .await
+            .unwrap_or_else(|e| (None, Err(std::io::Error::other(format!("join error: {e}")))));
+            let fresh_pair = match fresh {
+                (Some(goal), Ok(cks)) => Some((goal, cks)),
+                (_, Err(e)) => {
+                    tracing::warn!(error = %e, "budget pause: failed to load checkpoints");
+                    None
+                }
+                (None, _) => {
+                    tracing::warn!("budget pause: goal vanished from store");
+                    None
+                }
+            };
+            if let Some((fresh_goal, fresh_cks)) = fresh_pair {
+                if fresh_goal.status == crate::goal::GoalStatus::Active {
+                    let turn_summary = new_checkpoint_summary.clone().unwrap_or_default();
+                    // note 生成（RFC D3）：judge provider 模型生成优先，失败
+                    // 或缺省退机械拼接——note 失败绝不阻塞 pause 本身。
+                    let note = match self.judge_provider.as_ref() {
+                        Some(judge) => {
+                            match crate::goal_judge::generate_handoff_note(
+                                judge,
+                                &fresh_goal,
+                                &fresh_cks,
+                                &turn_summary,
+                                &self.cancel,
+                            )
+                            .await
+                            {
+                                Ok(note) => note,
+                                Err(e) => {
+                                    tracing::warn!(error = %e, "handoff note generation failed; using mechanical fallback");
+                                    crate::goal_judge::fallback_handoff_note(
+                                        &fresh_goal,
+                                        &fresh_cks,
+                                    )
+                                }
+                            }
+                        }
+                        None => crate::goal_judge::fallback_handoff_note(&fresh_goal, &fresh_cks),
+                    };
+                    let pause_goal_id = goal_id.to_string();
+                    let note_for_db = note.clone();
+                    let pause_result = tokio::task::spawn_blocking(move || {
+                        crate::goal::set_goal_status(
+                            &pause_goal_id,
+                            crate::goal::GoalStatus::Paused,
+                        )?;
+                        crate::goal::set_handoff_note(&pause_goal_id, Some(&note_for_db))
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(std::io::Error::other(format!("join error: {e}"))));
+                    if let Err(e) = pause_result {
+                        tracing::warn!(error = %e, "failed to persist goal pause");
+                    } else if render {
+                        eprintln!(
+                            "\n\x1b[1;33m⛔ Goal budget exhausted ({} / {budget} tokens). \
+                             Paused with handoff note:\n{note}\x1b[0m",
+                            new_total
+                        );
+                    }
+                    tracing::info!(goal_id, spent = new_total, budget, "goal paused on budget");
+                }
+            }
+        }
+
         exec_result
     }
 
@@ -443,6 +596,7 @@ mod tests {
             sandbox: None,
             network_sandbox: None,
             quota_log: None,
+            goal_budget_tokens: 0,
         };
         assert_eq!(cfg.planner_config.session_id, "s1");
         assert_eq!(cfg.executor_config.session_id, "s2");
@@ -529,6 +683,7 @@ mod tests {
             sandbox: None,
             network_sandbox: None,
             quota_log: None,
+            goal_budget_tokens: 0,
         };
 
         let coord = Coordinator::new(provider.clone(), provider, tools.clone(), tools, config);

@@ -332,6 +332,12 @@ pub struct GoalConfig {
     /// recommended in production to avoid doubling cost on the main model).
     #[serde(default)]
     pub judge_model: String,
+    /// Goal token 预算封顶（batch13，对标 Qwen Code）：该目标跨全部
+    /// turn/resume 累计的 prompt+completion token 上限。耗尽不是硬杀——
+    /// 软收尾一轮 + 生成 handoff note + 目标转 Paused；显式重算后才放行
+    /// 续跑。`0`（默认）= 不限。
+    #[serde(default)]
+    pub budget_tokens: u64,
 }
 
 /// Chat 输入交互配置（`[chat]` 段）。

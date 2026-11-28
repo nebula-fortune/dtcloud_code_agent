@@ -321,6 +321,38 @@ impl Agent {
                 eprintln!();
             }
 
+            // Goal token 预算闸门（batch13）：只在本轮还有工具调用要继续时
+            // 检查——最终答复（tool_calls 为空）后 turn 即将结束，此刻注入
+            // 警告或报错只会把正常收尾误判为失败；turn 边界的累计与 Paused
+            // 转换由 coordinator 统一处理。软着陆：首次越界注入收尾指令，
+            // 警告后仍开工才终止（BudgetGate::check 文档）。
+            if !tool_calls.is_empty() {
+                if let Some(gate) = self.budget_gate.as_ref() {
+                    match gate.check(self.token_usage()) {
+                        crate::budget::BudgetCheck::Ok => {}
+                        crate::budget::BudgetCheck::Warn => {
+                            let warning = "goal token budget is exhausted: wrap up NOW — \
+                                          summarize the current progress and STOP starting \
+                                          new work; the next continuation resumes from your \
+                                          summary";
+                            self.emit(StreamEvent::TextDelta(warning.to_string()));
+                            let msg = Message::assistant(warning);
+                            self.persist_message(&msg);
+                            self.session.push(msg);
+                        }
+                        crate::budget::BudgetCheck::Exceeded => {
+                            let warning = "goal token budget exhausted after wrap-up grace; \
+                                          stopping this turn";
+                            self.emit(StreamEvent::TextDelta(warning.to_string()));
+                            let msg = Message::assistant(warning);
+                            self.persist_message(&msg);
+                            self.session.push(msg);
+                            return Err(CoreError::BudgetExceeded);
+                        }
+                    }
+                }
+            }
+
             self.maybe_compact().await?;
 
             if tool_calls.is_empty() {

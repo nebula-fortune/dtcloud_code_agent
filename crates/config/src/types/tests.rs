@@ -5,6 +5,15 @@ fn goal_config_defaults_to_disabled() {
     let g = GoalConfig::default();
     assert!(!g.judge_enabled);
     assert!(g.judge_model.is_empty());
+    assert_eq!(g.budget_tokens, 0, "预算默认不限（0）");
+}
+
+#[test]
+fn goal_config_budget_tokens_parses_from_toml() {
+    let g: GoalConfig = toml::from_str("budget_tokens = 200000").unwrap();
+    assert_eq!(g.budget_tokens, 200_000);
+    // 部分写入：未列字段走 serde default，不被归零。
+    assert!(!g.judge_enabled);
 }
 
 #[test]

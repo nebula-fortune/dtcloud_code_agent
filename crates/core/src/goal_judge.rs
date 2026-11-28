@@ -182,6 +182,86 @@ fn extract_last_json_object(text: &str) -> Option<&str> {
     last_pair.map(|(start, end)| &text[start..=end])
 }
 
+// ── batch13：handoff note（预算耗尽的软着陆交接）──
+
+/// Upper bound for one handoff-note call (same reasoning as [`JUDGE_TIMEOUT`]:
+/// a hung response must never stall the pause path).
+const HANDOFF_TIMEOUT: Duration = Duration::from_secs(60);
+/// Output cap for the note — it is injected wholesale into the resume context,
+/// so an unbounded generation would eat the next turn's window.
+const HANDOFF_MAX_TOKENS: u32 = 600;
+
+const HANDOFF_SYSTEM: &str = "\
+You are a long-running-task handoff assistant. The run is being paused \
+because its token budget is exhausted. Given the objective, the progress \
+log, and the current turn's summary, write a concise handoff note in the \
+SAME LANGUAGE as the objective with EXACTLY these four sections:\n\
+已完成 (what is done and verified)\n\
+未完成 (what remains, explicitly)\n\
+下一步 (concrete first steps for the next run)\n\
+风险 (assumptions/risks the next run must know)\n\n\
+Keep it under 40 lines total. Output ONLY the note text.";
+
+/// Generate a handoff note for a budget-exhausted goal pause (RFC batch13
+/// D3: goal_judge mirror — independent provider call, bounded timeout and
+/// output). Returns the raw note text; the note is free text (not JSON),
+/// so parsing is only fence/whitespace trimming.
+pub async fn generate_handoff_note(
+    provider: &Arc<dyn Provider>,
+    goal: &Goal,
+    checkpoints: &[Checkpoint],
+    turn_summary: &str,
+    cancel: &CancellationToken,
+) -> Result<String> {
+    let mut user_prompt = build_user_prompt(goal, checkpoints);
+    user_prompt.push_str(&format!(
+        "\n\n## Current turn summary\n{}\n\n\
+         The token budget is exhausted. Write the handoff note now.",
+        if turn_summary.trim().is_empty() {
+            "(this turn produced no final summary)"
+        } else {
+            turn_summary
+        }
+    ));
+    let request = Request {
+        messages: Arc::new(vec![
+            Message::system(HANDOFF_SYSTEM),
+            Message::user(user_prompt),
+        ]),
+        tools: Arc::new(Vec::new()),
+        model: None,
+        reasoning_effort: None,
+        max_tokens: Some(HANDOFF_MAX_TOKENS),
+    };
+    let resp = tokio::time::timeout(HANDOFF_TIMEOUT, provider.complete(request, cancel))
+        .await
+        .map_err(|_| CoreError::ToolError("handoff note timed out".into()))??;
+    let note = resp.text.trim().trim_matches('`').trim().to_string();
+    if note.is_empty() {
+        return Err(CoreError::ToolError("handoff note was empty".into()));
+    }
+    Ok(note)
+}
+
+/// 机械拼接兜底：judge provider 不可用时的零成本 note（质量差于模型生成，
+/// 但交接语义不丢——RFC D3 备选）。检查点取最近三条（时间正序）。
+#[must_use]
+pub fn fallback_handoff_note(goal: &Goal, checkpoints: &[Checkpoint]) -> String {
+    let mut out = format!(
+        "已完成（最近进度，未独立核验）:\n目标: {}\n",
+        goal.description
+    );
+    for ck in checkpoints.iter().rev().take(3).rev() {
+        out.push_str(&format!("- {}. {}\n", ck.seq, ck.summary));
+    }
+    out.push_str(
+        "未完成: 由下一次运行对照目标自行判断\n\
+                  下一步: 阅读上方进度后继续未竟部分\n\
+                  风险: 本次 pause 前的最后一步可能未完成（预算中断）",
+    );
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,7 +306,45 @@ mod tests {
             description: "obj".into(),
             status: crate::goal::GoalStatus::Active,
             created_at: "t".into(),
+            spent_tokens: 0,
+            handoff_note: None,
         }
+    }
+
+    #[test]
+    fn fallback_handoff_note_lists_recent_checkpoints_in_order() {
+        let goal = sample_goal();
+        let cks = vec![
+            Checkpoint {
+                seq: 1,
+                summary: "did A".into(),
+                created_at: "t1".into(),
+            },
+            Checkpoint {
+                seq: 2,
+                summary: "did B".into(),
+                created_at: "t2".into(),
+            },
+            Checkpoint {
+                seq: 3,
+                summary: "did C".into(),
+                created_at: "t3".into(),
+            },
+            Checkpoint {
+                seq: 4,
+                summary: "did D".into(),
+                created_at: "t4".into(),
+            },
+        ];
+
+        let note = fallback_handoff_note(&goal, &cks);
+
+        // 最近三条、时间正序；四个交接段齐备。
+        assert!(note.contains("- 2. did B"), "{note}");
+        assert!(note.contains("- 3. did C"), "{note}");
+        assert!(note.contains("- 4. did D"), "{note}");
+        assert!(!note.contains("did A"), "{note}");
+        assert!(note.contains("未完成") && note.contains("下一步") && note.contains("风险"));
     }
 
     // start_paused 冻结 tokio 虚拟时钟：60s 的 JUDGE_TIMEOUT 立即触发，
@@ -335,6 +453,8 @@ mod tests {
             description: "ship feature X".into(),
             status: crate::goal::GoalStatus::Active,
             created_at: "t".into(),
+            spent_tokens: 0,
+            handoff_note: None,
         };
         let cks = vec![Checkpoint {
             seq: 1,
@@ -354,6 +474,8 @@ mod tests {
             description: "obj".into(),
             status: crate::goal::GoalStatus::Active,
             created_at: "t".into(),
+            spent_tokens: 0,
+            handoff_note: None,
         };
         let p = build_user_prompt(&goal, &[]);
         assert!(p.contains("no checkpoints yet"));

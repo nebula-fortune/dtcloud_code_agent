@@ -78,6 +78,12 @@ pub enum CoreError {
     #[error("quota exceeded")]
     QuotaExceeded,
 
+    /// Goal token 预算耗尽（batch13，对标 Qwen Code）：不是硬杀——turn 边界
+    /// 已先给过软收尾机会；此错误的语义是「目标转 Paused，读 handoff note，
+    /// 显式 reset 后才能续跑」。
+    #[error("goal budget exhausted")]
+    BudgetExceeded,
+
     #[error("cancelled")]
     Cancelled,
 

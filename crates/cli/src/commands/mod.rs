@@ -73,6 +73,10 @@ pub struct RunConfig<'a> {
     /// contract — replaces the old `Option<String>` sentinel where the
     /// literal `"new"` was overloaded to mean "create".
     pub goal: Option<GoalSelection>,
+    /// 显式预算重算（`--budget-reset`，batch13 RFC D5）：resume 前清零该
+    /// goal 的累计与 handoff note、回到 Active——预算耗尽拦截面只认这条
+    /// 逃生门。对新建 goal 无意义（忽略）。
+    pub budget_reset: bool,
     /// Headless 输出格式。`Json`/`StreamJson` 会给 agent 挂 StreamEvent 通道
     /// （挂上即抑制 turn 循环的 stdout 直印，见 `agent::swap_chunk_sender`）。
     pub output_format: OutputFormat,
@@ -187,6 +191,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         sandbox_mode,
         approval_policy,
         goal,
+        budget_reset,
         output_format,
         resume_session,
         continue_session,
@@ -438,6 +443,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             // appended. Without this, `--planner` would drop quota tracking
             // (Bug C1).
             quota_log: Some(std::sync::Arc::clone(&quota_log)),
+            goal_budget_tokens: config.goal.budget_tokens,
         };
         // Goal/Stop judge (MiMo Goal/Stop Condition): if `[goal].judge_enabled`
         // is set, attach an independent judge model that verifies goal
@@ -485,7 +491,15 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
                     eprintln!("🎯 created goal {id}");
                     id
                 }
-                GoalSelection::Resume { id } => id,
+                GoalSelection::Resume { id } => {
+                    // 显式预算重算（RFC D5）——预算耗尽拦截面的唯一放行门。
+                    if budget_reset {
+                        dtcloud_code_core::goal::reset_budget(&id)
+                            .map_err(|e| anyhow::anyhow!("budget reset failed: {e}"))?;
+                        eprintln!("♻ budget reset for {id} (spent cleared, goal re-activated)");
+                    }
+                    id
+                }
             };
             let run_result = coord.run_goal(&real_id).await;
             return finish_coordinator_headless(

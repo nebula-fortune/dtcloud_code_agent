@@ -17,6 +17,7 @@ pub mod automation;
 pub mod automation_store;
 mod batch_drain;
 pub mod bg_session;
+pub mod budget;
 pub mod builtin_skills;
 pub mod capabilities;
 pub mod capability_log;
