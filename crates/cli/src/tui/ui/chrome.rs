@@ -314,8 +314,8 @@ pub(super) fn render_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
         Style::default().fg(mode_color).add_modifier(Modifier::BOLD),
     ));
 
-    // Git 分支
-    if !app.git_branch.is_empty() {
+    // Git 分支（[ui].status_git 可关；分支为空 = 非工作树，本就不显示）
+    if app.show_status_git && !app.git_branch.is_empty() {
         left.push(pipe.clone());
         left.push(Span::styled(
             format!("⎇ {}", app.git_branch),
@@ -384,14 +384,20 @@ pub(super) fn render_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
         }
     }
 
-    // 右侧: tokens + 耗时
+    // 右侧: tokens + 耗时（[ui].status_tokens 可关；两段皆关 → 右侧留空）
     let mut right_parts: Vec<String> = Vec::new();
-    right_parts.push(format!("tokens {}", fmt_tokens(app.tokens_used)));
-    if let Some(start) = app.session_start {
-        right_parts.push(fmt_duration(start.elapsed()));
+    if app.show_status_tokens {
+        right_parts.push(format!("tokens {}", fmt_tokens(app.tokens_used)));
+        if let Some(start) = app.session_start {
+            right_parts.push(fmt_duration(start.elapsed()));
+        }
     }
     let right_text = right_parts.join(" · ");
-    let right_w = UnicodeWidthStr::width(right_text.as_str()) + 2;
+    let right_w = if right_text.is_empty() {
+        0
+    } else {
+        UnicodeWidthStr::width(right_text.as_str()) + 2
+    };
     let left_w: usize = left
         .iter()
         .map(|s| UnicodeWidthStr::width(&*s.content))
@@ -399,7 +405,9 @@ pub(super) fn render_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
     let fill = (area.width as usize).saturating_sub(left_w + right_w);
 
     left.push(Span::styled(" ".repeat(fill), dim_hint));
-    left.push(Span::styled(format!(" {right_text} "), dim_hint));
+    if !right_text.is_empty() {
+        left.push(Span::styled(format!(" {right_text} "), dim_hint));
+    }
 
     let bg = if app.theme == Theme::Light {
         Color::White

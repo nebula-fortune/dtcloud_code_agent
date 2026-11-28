@@ -868,21 +868,32 @@ mod tests {
 
     #[test]
     fn test_merge_into_ui_only_when_deviating() {
-        // [ui].status_shortcuts 默认开：默认段零动作；显式关闭才整体覆盖。
+        // [ui] 逐段默认全开：默认段零动作；任一字段显式关闭才整体覆盖。
         let mut base = Config {
-            ui: crate::types::UiConfig {
-                status_shortcuts: true,
-            },
+            ui: crate::types::UiConfig::default(),
             ..Default::default()
         };
         merge_into(&mut base, Config::default());
         assert!(base.ui.status_shortcuts);
+        assert!(base.ui.status_git);
+        assert!(base.ui.status_tokens);
 
         let mut overlay = Config::default();
-        overlay.ui.status_shortcuts = false;
+        overlay.ui.status_git = false;
         let mut base = Config::default();
         merge_into(&mut base, overlay);
-        assert!(!base.ui.status_shortcuts);
+        assert!(!base.ui.status_git);
+        // 整段覆盖语义：同段未显式设置的字段回落默认（true）。
+        assert!(base.ui.status_shortcuts);
+    }
+
+    #[test]
+    fn ui_config_partial_toml_keeps_defaults_for_unlisted_sections() {
+        // 只写一个键：其余逐段键走 serde default（全开），不被静默归零。
+        let ui: crate::types::UiConfig = toml::from_str("status_git = false").unwrap();
+        assert!(!ui.status_git);
+        assert!(ui.status_shortcuts);
+        assert!(ui.status_tokens);
     }
 
     #[test]

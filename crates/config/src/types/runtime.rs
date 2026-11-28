@@ -291,19 +291,29 @@ impl Default for GuardianConfig {
     }
 }
 
-/// TUI 界面配置（`[ui]` 段）。
+/// TUI 界面配置（`[ui]` 段）。逐段开关只覆盖「信息展示」段；turn 状态、
+/// 模式与活动标记（自动驾驶/旁路）是交互反馈，常驻不可关。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UiConfig {
     /// 状态栏快捷键提示栏（`Tab Mode · ^B Explorer · …`）。关掉可给
     /// 分支名 / 长路径 / 自动驾驶标记腾出空间。
     #[serde(default = "default_true")]
     pub status_shortcuts: bool,
+    /// 状态栏 Git 分支段（`⎇ branch`）。窄终端 / 非工作树目录可关。
+    #[serde(default = "default_true")]
+    pub status_git: bool,
+    /// 状态栏右侧 tokens + 会话耗时段。已从别处（资源面板/配额日志）
+    /// 观察用量的用户可关。
+    #[serde(default = "default_true")]
+    pub status_tokens: bool,
 }
 
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
             status_shortcuts: true,
+            status_git: true,
+            status_tokens: true,
         }
     }
 }

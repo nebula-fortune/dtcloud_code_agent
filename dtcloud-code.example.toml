@@ -71,10 +71,14 @@ model_suggestions = false
 [checkpoint]
 auto = true
 
-# TUI 界面（[ui] 段）。status_shortcuts：状态栏快捷键提示栏
-# （Tab Mode · ^B Explorer · …）；关掉可给分支名/长路径腾出空间。
+# TUI 界面（[ui] 段）：状态栏「信息展示」段逐段开关（交互反馈段——turn
+# 状态、模式、活动标记——常驻不可关）。全部默认开。
+# status_shortcuts：快捷键提示栏（Tab Mode · ^B Explorer · …）。
+# status_git：Git 分支段（⎇ branch）。status_tokens：右侧 tokens+耗时。
 [ui]
 status_shortcuts = true
+status_git       = true
+status_tokens    = true
 
 [permissions]
 mode  = "ask"                 # ask|allow|deny

@@ -105,8 +105,10 @@ pub(crate) fn build_tui_config(
     app.session_start = Some(std::time::Instant::now());
     app.thinking_at = None;
     app.yolo = yolo;
-    // 状态栏快捷键提示栏开关（[ui].status_shortcuts，默认开）。
+    // 状态栏逐段开关（[ui].status_*，默认全开；交互反馈段不可关）。
     app.show_status_shortcuts = config.ui.status_shortcuts;
+    app.show_status_git = config.ui.status_git;
+    app.show_status_tokens = config.ui.status_tokens;
     refresh_git_branch(&mut app);
 
     let (tx, rx) = mpsc::unbounded_channel();

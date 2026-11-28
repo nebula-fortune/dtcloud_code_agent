@@ -318,6 +318,55 @@ mod status_shortcuts_tests {
         // 右侧字段不受影响。
         assert!(screen.contains("tokens"), "{screen}");
     }
+
+    #[test]
+    fn git_branch_section_hides_when_disabled() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.git_branch = "feat/demo".to_string();
+
+        let visible = render_text(100, 24, &mut app);
+        assert!(visible.contains("⎇ feat/demo"), "{visible}");
+
+        app.show_status_git = false;
+        let hidden = render_text(100, 24, &mut app);
+        assert!(!hidden.contains("feat/demo"), "{hidden}");
+        // 其余段不受影响。
+        assert!(hidden.contains("tokens"), "{hidden}");
+    }
+
+    #[test]
+    fn tokens_section_hides_when_disabled() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.session_start = Some(std::time::Instant::now());
+
+        let visible = render_text(100, 24, &mut app);
+        assert!(visible.contains("tokens"), "{visible}");
+
+        app.show_status_tokens = false;
+        let hidden = render_text(100, 24, &mut app);
+        assert!(!hidden.contains("tokens"), "{hidden}");
+        // 耗时与 tokens 同段：一并隐藏；快捷键栏不受影响。
+        assert!(!hidden.contains("·"), "{hidden}");
+        assert!(hidden.contains("Explorer"), "{hidden}");
+    }
+
+    #[test]
+    fn both_right_sections_hidden_leaves_no_trailing_padding_glitch() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.show_status_tokens = false;
+
+        let screen = render_text(100, 24, &mut app);
+
+        // 右侧整段留空：行内只剩左侧内容（末段是快捷键栏），没有悬空的
+        // tokens/耗时残段；状态点仍在（交互反馈段不可关）。
+        let last_row = screen.lines().last().unwrap();
+        assert!(last_row.contains("READY"), "{last_row}");
+        assert!(last_row.trim_end().ends_with("Paste"), "{last_row}");
+        assert!(!last_row.contains("tokens"), "{last_row}");
+    }
 }
 
 /// 旁路视图：聊天区渲染 side_entries 而非主转录（输入框标题标明「旁路问答」）。

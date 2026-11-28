@@ -901,6 +901,10 @@ pub struct App {
     /// 状态栏快捷键提示栏（`[ui].status_shortcuts`，默认开）。关掉可给
     /// 分支名 / 长路径腾出空间。
     pub show_status_shortcuts: bool,
+    /// 状态栏 Git 分支段（`[ui].status_git`，默认开）。窄终端可关。
+    pub show_status_git: bool,
+    /// 状态栏右侧 tokens + 耗时段（`[ui].status_tokens`，默认开）。
+    pub show_status_tokens: bool,
     /// Optional thinking start time (when the agent is processing). Set before
     /// `run_agent_turn`, cleared after. Used to render the "🤔 思考中..." indicator
     /// with a live elapsed-time clock.
@@ -1200,6 +1204,8 @@ impl App {
             active_tool: None,
             session_start: None,
             show_status_shortcuts: true,
+            show_status_git: true,
+            show_status_tokens: true,
             thinking_at: None,
             git_branch: String::new(),
             yolo: false,
