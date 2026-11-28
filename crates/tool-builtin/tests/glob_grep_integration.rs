@@ -146,23 +146,34 @@ async fn grep_no_match_returns_no_matches_gracefully() {
 }
 
 #[tokio::test]
-async fn grep_invalid_regex_returns_tool_error() {
+async fn grep_invalid_regex_degrades_to_literal_search() {
+    // batch10 S2 起 grep 走模式降级链：括号不平衡的 pattern 被转义成字面量
+    // 继续搜索，不再报 "invalid regex"——与 grep_tool.rs 的 lib 单测同一契约。
+    // 本用例此前沿用 S2 之前的报错断言，而 quick 门禁只跑 --lib，一直没暴露。
     let dir = tempfile::tempdir().unwrap();
     tokio::fs::write(dir.path().join("a.txt"), "x")
         .await
         .unwrap();
+    // 嵌套 async fn 而非返回 future 的闭包：闭包返回借用入参的 future 过不了
+    // 生命周期推断；expect 放在函数内，两个调用点拿到的都是 Ok(String)。
+    async fn grep_unclosed(path: &std::path::Path) -> String {
+        tool("grep")
+            .execute(json!({
+                "pattern": "(unclosed",
+                "path": path.to_str().unwrap(),
+            }))
+            .await
+            .expect("非法正则不再报错，降级为字面量搜索")
+    }
 
-    let err = tool("grep")
-        .execute(json!({
-            "pattern": "(unclosed",
-            "path": dir.path().to_str().unwrap(),
-        }))
+    assert_eq!(grep_unclosed(dir.path()).await, "No matches found");
+
+    // 字面量确实存在时命中——降级后仍按字面量匹配，而非静默丢弃。
+    tokio::fs::write(dir.path().join("b.txt"), "call (unclosed\n")
         .await
-        .unwrap_err();
-    assert!(
-        err.to_string().contains("invalid regex"),
-        "应报非法正则: {err}"
-    );
+        .unwrap();
+    let out = grep_unclosed(dir.path()).await;
+    assert!(out.contains("(unclosed"), "{out}");
 }
 
 #[tokio::test]
