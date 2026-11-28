@@ -34,6 +34,7 @@ import {
   windowClose,
   windowMinimize,
   windowToggleMaximize,
+  tauriResourceStats,
 } from "./tauri";
 
 function setRuntime(available: boolean) {
@@ -87,6 +88,13 @@ describe("Tauri adapter", () => {
     const failure = new Error("permission denied");
     mocks.invoke.mockRejectedValueOnce(failure);
     await expect(tauriReadFile("/root/secret")).rejects.toBe(failure);
+  });
+
+  it("maps the resource panel call to the native command contract", async () => {
+    const snapshot = { source: "app", running: true, pid: 1 };
+    mocks.invoke.mockResolvedValueOnce(snapshot);
+    await expect(tauriResourceStats()).resolves.toBe(snapshot);
+    expect(mocks.invoke).toHaveBeenCalledWith("resource_stats", undefined);
   });
 
   it("unwraps event payloads and returns the native unsubscribe function", async () => {

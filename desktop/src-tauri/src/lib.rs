@@ -116,6 +116,8 @@ pub fn run() {
             commands::debug_run_tests,
             // 全局搜索
             commands::global_search,
+            // 资源面板（平台矩阵缺口 G2）
+            commands::resource_stats,
             // Agent 管理
             commands::list_agents,
             commands::create_agent,

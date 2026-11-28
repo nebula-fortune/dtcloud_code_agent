@@ -73,6 +73,9 @@ libc = "0.2"
 # OS 沙箱二期：Windows restricted token + Low integrity（纯 FFI，无 COM）
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    # 资源面板（G2）：进程内存 / 线程数采样
+    "Win32_System_ProcessStatus",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Threading",

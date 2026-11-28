@@ -24,6 +24,7 @@ export const SIDEBAR_NAV_ITEMS: DesktopNavItem[] = [
   { id: "mcp", icon: "mcp", labelKey: "sidebar.mcp", placement: "primary", group: "extensions" },
   { id: "spec", icon: "fileCode", labelKey: "sidebar.spec", placement: "primary", group: "extensions" },
   { id: "remote", icon: "terminal", labelKey: "sidebar.remote", placement: "primary", group: "extensions" },
+  { id: "resources", icon: "activity", labelKey: "sidebar.resources", placement: "primary", group: "system" },
   { id: "settings", icon: "settings", labelKey: "sidebar.settings", placement: "primary", group: "system" },
 ];
 

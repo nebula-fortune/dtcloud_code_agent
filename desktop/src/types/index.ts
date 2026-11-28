@@ -34,6 +34,7 @@ export type SidebarPanel =
   | "mcp"
   | "spec"
   | "remote"
+  | "resources"
   | "settings";
 
 export type BottomPanelTab =

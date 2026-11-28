@@ -51,6 +51,10 @@ windows-sys = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = { workspace = true }
 seccompiler = { workspace = true }
+
+# Linux：沙箱常量（SYS_*）与 /proc 的时钟滴答（sysconf）；
+# macOS：资源面板的进程采样（getrusage / task_info）。
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libc = { workspace = true }
 
 [dev-dependencies]

@@ -1,0 +1,17 @@
+{
+  "resources": {
+    "title": "资源监控",
+    "refresh": "刷新",
+    "daemonOff": "daemon 未运行。共享模式下这里显示的是 daemon 进程：请先运行 dtcode daemon start，或在设置里切回本进程模式。",
+    "process": "进程",
+    "sourceApp": "本应用",
+    "sourceDaemon": "共享 daemon",
+    "uptime": "运行时长",
+    "memory": "内存",
+    "peak": "峰值 {{value}}",
+    "cpu": "CPU",
+    "threads": "线程",
+    "sessions": "会话池",
+    "sessionsBusy": "忙碌 {{busy}}"
+  }
+}
