@@ -324,6 +324,16 @@
     ]
   },
   {
+    "name": "/autopilot",
+    "aliases": [],
+    "usage": "/autopilot [on|off|status|max <N>]",
+    "descriptionZh": "自动驾驶：turn 结束自动接受推荐继续执行，每轮自动 commit&push（master/main 拒推；Esc 停链）",
+    "descriptionEn": "Autopilot: auto-accept the next-step suggestion after each turn and auto commit&push (refuses master/main; Esc stops the chain)",
+    "clients": [
+      "tui"
+    ]
+  },
+  {
     "name": "/loop",
     "aliases": [],
     "usage": "/loop <prompt>",

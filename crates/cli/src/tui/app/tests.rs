@@ -451,6 +451,21 @@ mod prompt_suggestion_keys_tests {
     }
 }
 
+/// 自动驾驶状态字段与开关（命令入口 /autopilot；链决策矩阵在 autopilot.rs）。
+#[cfg(test)]
+mod autopilot_state_tests {
+    use crate::tui::state::{App, AUTOPILOT_DEFAULT_MAX_TURNS};
+
+    #[test]
+    fn defaults_are_off_with_a_ten_turn_cap() {
+        let app = App::new();
+        assert!(!app.autopilot);
+        assert_eq!(app.autopilot_turns, 0);
+        assert_eq!(app.autopilot_max, AUTOPILOT_DEFAULT_MAX_TURNS);
+        assert_eq!(app.autopilot_max, 10);
+    }
+}
+
 /// 多行输入（Shift/Ctrl+Enter 换行）与输入历史（↑↓ 浏览、草稿保留）。
 #[cfg(test)]
 mod multiline_history_tests {

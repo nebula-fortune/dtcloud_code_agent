@@ -34,6 +34,21 @@ pub struct LogEntry {
     pub subject: String,
 }
 
+/// [`GitWorkflow::push_auto`] 的结果（autopilot 每轮 turn 后推送）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PushOutcome {
+    /// 推送成功，带「分支 → (N commits)」摘要。
+    Pushed(String),
+    /// 没有待推送的提交。
+    UpToDate,
+    /// 当前在 master / main：**拒绝自动推送**（提交不受影响）。
+    RefusedDefaultBranch(String),
+    /// 环境原因没法推（非 work tree、detached HEAD…），带原因。
+    Skipped(String),
+    /// 推送失败（远端不可达 / 被拒…），带 stderr 首行；链继续。
+    Failed(String),
+}
+
 /// Git workflow driver bound to a working directory.
 ///
 /// Created once per session (see `Agent::with_git_workflow`) and reused
@@ -396,6 +411,69 @@ impl GitWorkflow {
                 .collect(),
             Err(_) => Vec::new(),
         }
+    }
+
+    /// Push the current branch to its upstream (autopilot 用：每轮 turn 结束
+    /// 后把本轮自动提交推上去）。
+    ///
+    /// 安全护栏：
+    /// - **master / main 拒推**——自动推送直达主干越过评审，是 autopilot 唯一
+    ///   绝对不做的动作（与本仓 AGENTS.md 的分支纪律同源）。提交照常，push
+    ///   由用户手动完成。
+    /// - 无上游时首次推送用 `push -u origin <branch>` 建立跟踪（新分支的
+    ///   常见形态）；此后走普通 `git push`。
+    /// - 远端不可达 / 被拒等失败**静默降级**为带原因的通知，绝不打断
+    ///   autopilot 链——push 失败不应吞掉已完成的 turn。
+    pub fn push_auto(&self) -> Result<PushOutcome, String> {
+        if !self.in_work_tree() {
+            return Ok(PushOutcome::Skipped("not a git work tree".into()));
+        }
+        let Some(branch) = self.current_branch() else {
+            return Ok(PushOutcome::Skipped(
+                "no current branch (detached HEAD?)".into(),
+            ));
+        };
+        if branch == "master" || branch == "main" {
+            return Ok(PushOutcome::RefusedDefaultBranch(branch));
+        }
+        let upstream = self
+            .git(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+            .is_ok();
+        let ahead = self
+            .git(&[
+                "rev-list",
+                "--count",
+                if upstream { "@{u}..HEAD" } else { "HEAD" },
+            ])
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(0);
+        if ahead == 0 {
+            return Ok(PushOutcome::UpToDate);
+        }
+        let push_result = if upstream {
+            self.git(&["push", "--quiet"])
+        } else {
+            self.git(&["push", "--quiet", "--set-upstream", "origin", &branch])
+        };
+        match push_result {
+            Ok(_) => Ok(PushOutcome::Pushed(format!(
+                "{branch} → ({} commit{})",
+                ahead,
+                if ahead == 1 { "" } else { "s" }
+            ))),
+            Err(e) => Ok(PushOutcome::Failed(
+                e.lines().next().unwrap_or("push failed").to_string(),
+            )),
+        }
+    }
+
+    /// 当前分支名（`symbolic-ref` 失败 = detached HEAD，返回 None）。
+    fn current_branch(&self) -> Option<String> {
+        self.git(&["rev-parse", "--abbrev-ref", "HEAD"])
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| s != "HEAD")
     }
 
     // ----- internals -----
@@ -827,5 +905,129 @@ mod tests {
         std::fs::write(_d.0.join("a.txt"), b"a").unwrap();
         let list = wf.changed_files();
         assert_eq!(list, vec!["a.txt".to_string(), "z.txt".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod push_auto_tests {
+    use super::*;
+
+    /// 独立 tempdir（本模块自包含，不复用 tests 模块的私有 helper）。
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fresh_repo() -> (TempDir, GitWorkflow) {
+        let dir = std::env::temp_dir().join(format!(
+            "gitwf-push-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wf = GitWorkflow::open(&dir);
+        (TempDir(dir), wf)
+    }
+
+    /// fresh_repo + 一次真实提交（让 HEAD 存在）。
+    fn repo_with_commit() -> (TempDir, GitWorkflow) {
+        let (dir, wf) = fresh_repo();
+        let file = dir.0.join("a.txt");
+        std::fs::write(&file, b"hello").unwrap();
+        match wf.commit_auto("write_file", std::slice::from_ref(&file), None) {
+            CommitResult::Committed { .. } => {}
+            other => panic!("expected a commit, got {other:?}"),
+        }
+        (dir, wf)
+    }
+
+    /// master/main 拒推：`git init` 的默认分支名随 git 版本而异，直接以
+    /// 初始分支为准断言 RefusedDefaultBranch。
+    #[test]
+    fn refuses_to_auto_push_the_default_branch() {
+        let (_d, wf) = repo_with_commit();
+        let branch = wf.current_branch().expect("initial branch after a commit");
+        assert!(
+            branch == "master" || branch == "main",
+            "unexpected initial branch: {branch}"
+        );
+        match wf.push_auto() {
+            Ok(PushOutcome::RefusedDefaultBranch(name)) => assert_eq!(name, branch),
+            other => panic!("expected RefusedDefaultBranch, got {other:?}"),
+        }
+    }
+
+    /// bare origin 全链路：无上游首推建立跟踪 → 再无新提交时 UpToDate →
+    /// 新提交后推送成功。这是 autopilot 每轮的真实路径。
+    #[test]
+    fn pushes_to_a_bare_origin_and_reports_uptodate_when_clean() {
+        let (work, wf) = repo_with_commit();
+        let remote_dir = work.0.parent().unwrap().join(format!(
+            "remote-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let run = |args: &[&str], cwd: &Path| {
+            let out = Command::new("git")
+                .args(["-C"])
+                .arg(cwd)
+                .args(args)
+                .output()
+                .expect("git spawn");
+            assert!(
+                out.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        std::fs::create_dir_all(&remote_dir).unwrap();
+        run(&["init", "--bare", "--quiet"], &remote_dir);
+        let remote = remote_dir.to_string_lossy().into_owned();
+        run(&["remote", "add", "origin", &remote], &work.0);
+        // autopilot 拒推 master/main（git init 默认分支随版本而异）——
+        // 切到工作分支再走推送链。
+        run(&["checkout", "--quiet", "-b", "autopilot"], &work.0);
+
+        // 无上游 → 首推建立跟踪。
+        match wf.push_auto() {
+            Ok(PushOutcome::Pushed(note)) => assert!(note.contains("commit"), "{note}"),
+            other => panic!("expected Pushed, got {other:?}"),
+        }
+        // 没有新提交 → UpToDate（不发网络调用语义上的推送）。
+        match wf.push_auto() {
+            Ok(PushOutcome::UpToDate) => {}
+            other => panic!("expected UpToDate, got {other:?}"),
+        }
+        // 新提交 → 再推成功。
+        let file = work.0.join("b.txt");
+        std::fs::write(&file, b"world").unwrap();
+        match wf.commit_auto("write_file", std::slice::from_ref(&file), None) {
+            CommitResult::Committed { .. } => {}
+            other => panic!("expected a commit, got {other:?}"),
+        }
+        match wf.push_auto() {
+            Ok(PushOutcome::Pushed(_)) => {}
+            other => panic!("expected Pushed, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&remote_dir);
+    }
+
+    /// 没有任何 remote：首推失败 → Failed 带原因（链不中断，由调用方展示）。
+    #[test]
+    fn missing_remote_reports_a_failure_without_panicking() {
+        let (_d, wf) = repo_with_commit();
+        // 仓库初始分支在 master/main 上会被拒推——先把分支挪到工作分支。
+        let _ = wf.git(&["checkout", "--quiet", "-b", "autopilot"]);
+        match wf.push_auto() {
+            Ok(PushOutcome::Failed(msg)) => assert!(!msg.is_empty()),
+            other => panic!("expected Failed, got {other:?}"),
+        }
     }
 }

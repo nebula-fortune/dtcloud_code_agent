@@ -335,6 +335,18 @@ pub(super) fn render_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
         ));
     }
 
+    // 自动驾驶激活标记（/autopilot）：让「轮次会自动接续 + 自动 push」这件事
+    // 常驻可见，避免后台轮次悄悄烧 token。
+    if app.autopilot {
+        left.push(pipe.clone());
+        left.push(Span::styled(
+            "♾ 自动驾驶",
+            Style::default()
+                .fg(theme::sys_accent())
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+
     // ── 快捷键栏 (VS Code 风格) ──
     let shortcuts = [
         ("Tab", "Mode"),

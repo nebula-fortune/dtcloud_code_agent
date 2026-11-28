@@ -762,6 +762,9 @@ pub(crate) fn load_history_from_disk() -> Vec<String> {
         .filter(|s| !s.is_empty())
         .collect()
 }
+/// 自动驾驶链的默认轮数上限（`/autopilot max <N>` 可调）。每轮 turn 是完整
+/// 的 agent 运行（含工具调用），上限防失控烧 token；比 /loop 的 100 收紧。
+pub(crate) const AUTOPILOT_DEFAULT_MAX_TURNS: u32 = 10;
 
 /// Application state.
 pub struct App {
@@ -774,6 +777,15 @@ pub struct App {
     /// （[`App::invalidate_suggestion`]）——用户删回空格也不该再看到被自己
     /// 无视过的旧建议。
     pub suggestion: Option<String>,
+    /// 自动驾驶模式（`/autopilot`）：开启时 turn 结束的推荐**不再等 Tab**，
+    /// 直接作为下一轮输入执行；每轮落定后把本轮自动提交推上远端
+    /// （master/main 拒推），直到无建议 / 失败 / 取消 / 轮数上限。
+    pub autopilot: bool,
+    /// 本条自动驾驶链已执行的轮数（链从用户提交开始计；达上限停链）。
+    pub autopilot_turns: u32,
+    /// 本条链的轮数上限（`/autopilot max <N>` 可调）。每轮 turn 是完整的
+    /// agent 运行，上限防失控烧 token；同 /loop 的默认轮数思想，收紧到 10。
+    pub autopilot_max: u32,
     /// 已提交输入的历史（会话内存级，最新在后；上限 [`INPUT_HISTORY_CAP`]，
     /// 连续去重）。↑↓ 浏览，不落盘（MiniMax 的跨会话草稿恢复是后续项）。
     pub input_history: Vec<String>,
@@ -1065,6 +1077,9 @@ impl App {
             cursor_pos: 0,
             input_focused: true,
             suggestion: None,
+            autopilot: false,
+            autopilot_turns: 0,
+            autopilot_max: AUTOPILOT_DEFAULT_MAX_TURNS,
             input_history: Vec::new(),
             input_history_pos: None,
             input_draft: String::new(),

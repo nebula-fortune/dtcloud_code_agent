@@ -68,6 +68,14 @@ impl TuiRuntime {
             return Ok(InputFlow::Handled);
         }
 
+        // `/autopilot` — 自动驾驶开关（stop 条件见 app/autopilot.rs 模块文档）。
+        // Handled before the generic slash block。
+        if user_input == "/autopilot" || user_input.starts_with("/autopilot ") {
+            let message = self.cmd_autopilot(user_input);
+            self.app.entries.push(ChatEntry::System(message));
+            return Ok(InputFlow::Handled);
+        }
+
         // `!cmd` — local shell (对标参仓 `services.rs` `handle_local_shell`).
         // Execute the command directly, WITHOUT going through the agent.
         if let Some(cmd) = user_input.strip_prefix('!') {
@@ -723,6 +731,45 @@ impl TuiRuntime {
                     }
                 });
                 format!("\x1b[1;36m♻ 循环启动: \"{prompt}\" (最多{max}轮)\x1b[0m")
+            }
+        }
+    }
+
+    /// `/autopilot [on|off|status|max <N>]` — 自动驾驶开关与链参数。
+    ///
+    /// 开启后（mode 语义，保持到显式 off）：每条用户消息的 turn 落定后，
+    /// 本地生成的下一步建议直接作为下一轮输入执行，每轮完成把自动提交
+    /// 推上远端（master/main 拒推），直到无建议 / 失败 / 取消 / 达上限。
+    /// 配合 auto / yolo 权限 preset 使用（建议驱动的轮次仍受权限门约束）。
+    fn cmd_autopilot(&mut self, s: &str) -> String {
+        let args = s.strip_prefix("/autopilot").unwrap_or("").trim();
+        match args {
+            "" | "help" => {
+                "\x1b[1m/autopilot — 自动驾驶\x1b[0m\n  /autopilot on       开启：自动接受推荐，每轮自动 commit&push\n  /autopilot off      关闭\n  /autopilot status   查看状态\n  /autopilot max <N>  每条链的轮数上限（默认 10）\n建议配合 /mode auto 或 yolo 使用；Esc / Ctrl-C 取消当前轮即停链。".to_string()
+            }
+            "on" => {
+                // 自动驾驶以「下一步建议」为燃料：引擎关着就没法开。
+                if !self.config.chat.prompt_suggestions {
+                    return "\x1b[33m需要先开启 [chat].prompt_suggestions（config.toml）——自动驾驶以它生成的建议为燃料。\x1b[0m".to_string();
+                }
+                self.app.autopilot = true;
+                self.app.autopilot_turns = 0;
+                "\x1b[1;36m♾ 自动驾驶已开启\x1b[0m — turn 结束自动接受推荐继续，每轮自动 commit&push（master/main 拒推）。Esc 取消当前轮即停链；/autopilot off 关闭。".to_string()
+            }
+            "off" => {
+                self.app.autopilot = false;
+                "♾ 自动驾驶已关闭。".to_string()
+            }
+            "status" | "s" => {
+                let state = if self.app.autopilot { "\x1b[1;36m开启\x1b[0m" } else { "\x1b[33m关闭\x1b[0m" };
+                format!("自动驾驶: {state}（本轮链 {}/{} 轮）", self.app.autopilot_turns, self.app.autopilot_max)
+            }
+            rest => {
+                let Some(n) = rest.strip_prefix("max ").map(str::trim).and_then(|v| v.parse::<u32>().ok()).filter(|n| (1..=100).contains(n)) else {
+                    return "\x1b[33m用法: /autopilot on|off|status|max <N>（1–100）\x1b[0m".to_string();
+                };
+                self.app.autopilot_max = n;
+                format!("♾ 自动驾驶轮数上限 = {n}。")
             }
         }
     }
