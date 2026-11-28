@@ -27,9 +27,23 @@ struct CachedEntryLines {
 }
 
 thread_local! {
-    /// 与 `app.entries` 平行的按索引缓存。流式期间唯一变化的 entry 是
-    /// Thinking（永不缓存），其余历史 entry 每帧命中缓存。
-    static CHAT_RENDER_CACHE: RefCell<Vec<Option<CachedEntryLines>>> = const { RefCell::new(Vec::new()) };
+    /// 与转录平行的按索引缓存，按视图分槽（0 = 主 / 1 = 旁路）：流式期间
+    /// 唯一变化的 entry 是 Thinking（永不缓存），其余历史 entry 每帧命中
+    /// 缓存。双槽避免主/旁路视图交替时缓存互相踩踏（指纹不同会导致整段
+    /// 重渲，正确性不受影响，只是浪费）。
+    static CHAT_RENDER_CACHE: RefCell<[Vec<Option<CachedEntryLines>>; 2]> =
+        const { RefCell::new([const { Vec::new() }, const { Vec::new() }]) };
+}
+
+/// 视图 → 缓存槽下标。
+fn cache_slot(app: &App) -> usize {
+    usize::from(app.side_view)
+}
+
+/// 按当前视图借缓存槽。
+fn view_cache<R>(app: &App, f: impl FnOnce(&mut Vec<Option<CachedEntryLines>>) -> R) -> R {
+    let slot = cache_slot(app);
+    CHAT_RENDER_CACHE.with(|cache| f(&mut cache.borrow_mut()[slot]))
 }
 
 /// 缓存指纹专用哈希器：fxhash 风格的字块乘异或，比标准库 SipHash 快数倍。
@@ -120,37 +134,38 @@ pub(super) fn render_chat(f: &mut Frame, app: &mut App, area: Rect) {
     let inner_width = area.width.saturating_sub(1) as usize; // 1-col left pad
 
     let dark = theme::is_dark();
-    CHAT_RENDER_CACHE.with(|cache| {
+    let entries_len = app.visible_entries().len();
+    view_cache(app, |cache| {
         // entries 被 clear()/retain() 收缩时同步截断缓存。
-        cache.borrow_mut().truncate(app.entries.len());
+        cache.truncate(entries_len);
     });
 
     // Pass 1: 只取每条 entry 的行数（命中缓存时零克隆），据此算出 tail-anchored
     // 可见窗口。历史上限不再取决于会话长度。顺带缓存非 Thinking 条目的指纹，
     // 供 pass 2 复用，避免可见条目（往往是最长的那条）每帧被完整哈希两次。
-    let mut fingerprints: Vec<u64> = Vec::with_capacity(app.entries.len());
-    let heights: Vec<usize> = app
-        .entries
-        .iter()
-        .enumerate()
-        .map(|(i, entry)| {
+    // 借用收在块内：pass 1 与 pass 2 之间要写 chat_scroll。
+    let (fingerprints, heights) = {
+        let entries = app.visible_entries();
+        let mut fingerprints: Vec<u64> = Vec::with_capacity(entries.len());
+        let mut heights: Vec<usize> = Vec::with_capacity(entries.len());
+        for (i, entry) in entries.iter().enumerate() {
             let fingerprint = if matches!(entry, ChatEntry::Thinking { .. }) {
                 0
             } else {
                 entry_fingerprint(entry)
             };
             fingerprints.push(fingerprint);
-            with_cached_entry(
-                i,
-                entry,
-                fingerprint,
-                app.active_tool.as_ref(),
-                inner_width,
-                dark,
-                |lines| lines.len(),
-            )
-        })
-        .collect();
+            heights.push(view_cache(app, |cache| {
+                let ctx = RenderCtx {
+                    active_tool: app.active_tool.as_ref(),
+                    width: inner_width,
+                    dark,
+                };
+                with_cached_entry(cache, i, entry, fingerprint, &ctx, |lines| lines.len())
+            }));
+        }
+        (fingerprints, heights)
+    };
     let total: usize = heights.iter().sum();
 
     let content_height = area.height as usize;
@@ -168,36 +183,43 @@ pub(super) fn render_chat(f: &mut Frame, app: &mut App, area: Rect) {
 
     // Pass 2: 只物化与窗口相交的 entry 片段。此前每帧克隆整段历史的所有行，
     // 长会话下即使渲染缓存命中也要付出 O(总行数) 的深拷贝。
+    let entries = app.visible_entries();
     let mut visible: Vec<Line> = Vec::with_capacity(end.saturating_sub(start));
     let mut entry_start = 0usize;
-    for (i, entry) in app.entries.iter().enumerate() {
-        let entry_end = entry_start + heights[i];
-        if entry_end > start && entry_start < end {
-            visible.extend(with_cached_entry(
-                i,
-                entry,
-                fingerprints[i],
-                app.active_tool.as_ref(),
-                inner_width,
-                dark,
-                |lines| {
-                    // Thinking 含活动时钟，两次调用之间文本长度可能变化，
-                    // 因此切片上界按实际行数收缩，避免越界。
-                    let lo = start.saturating_sub(entry_start).min(lines.len());
-                    let hi = end.saturating_sub(entry_start).min(lines.len());
-                    if lo < hi {
-                        lines[lo..hi].to_vec()
-                    } else {
-                        Vec::new()
-                    }
-                },
-            ));
+    view_cache(app, |cache| {
+        for (i, entry) in entries.iter().enumerate() {
+            let entry_end = entry_start + heights[i];
+            if entry_end > start && entry_start < end {
+                let ctx = RenderCtx {
+                    active_tool: app.active_tool.as_ref(),
+                    width: inner_width,
+                    dark,
+                };
+                visible.extend(with_cached_entry(
+                    cache,
+                    i,
+                    entry,
+                    fingerprints[i],
+                    &ctx,
+                    |lines| {
+                        // Thinking 含活动时钟，两次调用之间文本长度可能变化，
+                        // 因此切片上界按实际行数收缩，避免越界。
+                        let lo = start.saturating_sub(entry_start).min(lines.len());
+                        let hi = end.saturating_sub(entry_start).min(lines.len());
+                        if lo < hi {
+                            lines[lo..hi].to_vec()
+                        } else {
+                            Vec::new()
+                        }
+                    },
+                ));
+            }
+            entry_start = entry_end;
+            if entry_start >= end {
+                break;
+            }
         }
-        entry_start = entry_end;
-        if entry_start >= end {
-            break;
-        }
-    }
+    });
 
     let chat = Paragraph::new(visible);
     f.render_widget(chat, area);
@@ -215,43 +237,46 @@ fn visible_window(total: usize, content_height: usize, scroll: usize) -> (usize,
 /// 取第 `i` 条 entry 的渲染结果：命中缓存（宽度/主题/内容指纹一致）直接交给
 /// `f` 使用，未命中走 `render_entry` 全量渲染并写回缓存。`Thinking` 含实时
 /// 时钟，永不缓存，每帧重渲。`fingerprint` 由调用方（pass 1）预先算好传入。
+/// 渲染环境快照：with_cached_entry 的共享参数打包（参数个数压回限内）。
+struct RenderCtx<'a> {
+    active_tool: Option<&'a (String, std::time::Instant)>,
+    width: usize,
+    dark: bool,
+}
+
 fn with_cached_entry<T>(
+    cache: &mut Vec<Option<CachedEntryLines>>,
     index: usize,
     entry: &ChatEntry,
     fingerprint: u64,
-    active_tool: Option<&(String, std::time::Instant)>,
-    width: usize,
-    dark: bool,
+    ctx: &RenderCtx<'_>,
     f: impl FnOnce(&[Line<'static>]) -> T,
 ) -> T {
     if matches!(entry, ChatEntry::Thinking { .. }) {
-        let lines = render_entry(entry, active_tool, width);
+        let lines = render_entry(entry, ctx.active_tool, ctx.width);
         return f(&lines);
     }
-    CHAT_RENDER_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.len() <= index {
-            cache.resize_with(index + 1, || None);
-        }
-        let needs_render = match &cache[index] {
-            Some(c) => c.width != width || c.dark != dark || c.fingerprint != fingerprint,
-            None => true,
-        };
-        if needs_render {
-            let lines = render_entry(entry, active_tool, width);
-            cache[index] = Some(CachedEntryLines {
-                width,
-                dark,
-                fingerprint,
-                lines,
-            });
-        }
-        match cache[index].as_ref() {
-            Some(c) => f(&c.lines),
-            // 刚写入，不可达；退化渲染空切片而不是 panic。
-            None => f(&[]),
-        }
-    })
+    if cache.len() <= index {
+        cache.resize_with(index + 1, || None);
+    }
+    let needs_render = match &cache[index] {
+        Some(c) => c.width != ctx.width || c.dark != ctx.dark || c.fingerprint != fingerprint,
+        None => true,
+    };
+    if needs_render {
+        let lines = render_entry(entry, ctx.active_tool, ctx.width);
+        cache[index] = Some(CachedEntryLines {
+            width: ctx.width,
+            dark: ctx.dark,
+            fingerprint,
+            lines,
+        });
+    }
+    match cache[index].as_ref() {
+        Some(c) => f(&c.lines),
+        // 刚写入，不可达；退化渲染空切片而不是 panic。
+        None => f(&[]),
+    }
 }
 
 /// Render one chat entry to wrapped display lines (message header, content,

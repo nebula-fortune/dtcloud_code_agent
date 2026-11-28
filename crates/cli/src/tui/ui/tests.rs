@@ -188,3 +188,240 @@ mod sidebar_render_tests {
         assert!(!screen.contains("READY"), "{screen}");
     }
 }
+
+/// 「下一步建议」的渲染：仅空输入 + 有建议时，灰色占位整行替换 + Tab 提示。
+#[cfg(test)]
+mod prompt_suggestion_render_tests {
+    use super::super::render;
+    use crate::tui::state::{App, SidebarMode};
+    use ratatui::{backend::TestBackend, Terminal};
+
+    fn render_text(width: u16, height: u16, app: &mut App) -> String {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|frame| render(frame, app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|row| {
+                (0..width)
+                    .map(|col| buffer[(col, row)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// CJK 宽字符在 buffer 里每格占两列、逐格拼接时会插入空格；断言前去空白。
+    fn flat(screen: &str) -> String {
+        screen.chars().filter(|c| !c.is_whitespace()).collect()
+    }
+
+    #[test]
+    fn empty_input_renders_the_suggestion_with_a_tab_hint() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.suggestion = Some("运行测试，验证以上修改".to_string());
+
+        let screen = flat(&render_text(80, 20, &mut app));
+
+        assert!(screen.contains("运行测试，验证以上修改"), "{screen}");
+        assert!(screen.contains("Tab填入"), "{screen}");
+    }
+
+    #[test]
+    fn non_empty_input_hides_the_suggestion() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.suggestion = Some("运行测试，验证以上修改".to_string());
+        app.input = "帮我看一下".to_string();
+
+        let screen = flat(&render_text(80, 20, &mut app));
+
+        assert!(screen.contains("帮我看一下"), "{screen}");
+        assert!(!screen.contains("运行测试，验证以上修改"), "{screen}");
+        assert!(!screen.contains("Tab填入"), "{screen}");
+    }
+
+    #[test]
+    fn side_view_hides_the_main_suggestion() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.suggestion = Some("运行测试，验证以上修改".to_string());
+        app.side_entries
+            .push(crate::tui::state::ChatEntry::System("旁路回答".into()));
+        app.side_view = true;
+
+        let screen = flat(&render_text(80, 20, &mut app));
+
+        assert!(
+            !screen.contains("运行测试，验证以上修改"),
+            "主线建议不进旁路视图：{screen}"
+        );
+        assert!(!screen.contains("Tab填入"), "{screen}");
+        assert!(screen.contains("旁路问答"), "旁路视图标题可见：{screen}");
+    }
+
+    #[test]
+    fn no_suggestion_renders_the_bare_empty_input() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+
+        let screen = flat(&render_text(80, 20, &mut app));
+
+        assert!(!screen.contains("Tab填入"), "{screen}");
+    }
+}
+
+/// [ui].status_shortcuts：快捷键提示栏可整体隐藏（给分支名/长路径腾空间）。
+#[cfg(test)]
+mod status_shortcuts_tests {
+    use super::super::render;
+    use crate::tui::state::{App, SidebarMode};
+    use ratatui::{backend::TestBackend, Terminal};
+
+    fn render_text(width: u16, height: u16, app: &mut App) -> String {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|frame| render(frame, app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|row| {
+                (0..width)
+                    .map(|col| buffer[(col, row)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn shortcuts_bar_is_visible_by_default() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+
+        let screen = render_text(100, 24, &mut app);
+
+        assert!(screen.contains("Explorer"), "{screen}");
+        assert!(screen.contains("Theme"), "{screen}");
+    }
+
+    #[test]
+    fn shortcuts_bar_hides_when_disabled() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.show_status_shortcuts = false;
+
+        let screen = render_text(100, 24, &mut app);
+
+        assert!(!screen.contains("Explorer"), "{screen}");
+        assert!(!screen.contains("Theme"), "{screen}");
+        // 右侧字段不受影响。
+        assert!(screen.contains("tokens"), "{screen}");
+    }
+
+    #[test]
+    fn git_branch_section_hides_when_disabled() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.git_branch = "feat/demo".to_string();
+
+        let visible = render_text(100, 24, &mut app);
+        assert!(visible.contains("⎇ feat/demo"), "{visible}");
+
+        app.show_status_git = false;
+        let hidden = render_text(100, 24, &mut app);
+        assert!(!hidden.contains("feat/demo"), "{hidden}");
+        // 其余段不受影响。
+        assert!(hidden.contains("tokens"), "{hidden}");
+    }
+
+    #[test]
+    fn tokens_section_hides_when_disabled() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.session_start = Some(std::time::Instant::now());
+
+        let visible = render_text(100, 24, &mut app);
+        assert!(visible.contains("tokens"), "{visible}");
+
+        app.show_status_tokens = false;
+        let hidden = render_text(100, 24, &mut app);
+        assert!(!hidden.contains("tokens"), "{hidden}");
+        // 耗时与 tokens 同段：一并隐藏；快捷键栏不受影响。
+        assert!(!hidden.contains("·"), "{hidden}");
+        assert!(hidden.contains("Explorer"), "{hidden}");
+    }
+
+    #[test]
+    fn both_right_sections_hidden_leaves_no_trailing_padding_glitch() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.show_status_tokens = false;
+
+        let screen = render_text(100, 24, &mut app);
+
+        // 右侧整段留空：行内只剩左侧内容（末段是快捷键栏），没有悬空的
+        // tokens/耗时残段；状态点仍在（交互反馈段不可关）。
+        let last_row = screen.lines().last().unwrap();
+        assert!(last_row.contains("READY"), "{last_row}");
+        assert!(last_row.trim_end().ends_with("Paste"), "{last_row}");
+        assert!(!last_row.contains("tokens"), "{last_row}");
+    }
+}
+
+/// 旁路视图：聊天区渲染 side_entries 而非主转录（输入框标题标明「旁路问答」）。
+#[cfg(test)]
+mod side_view_render_tests {
+    use super::super::render;
+    use crate::tui::state::{App, ChatEntry, SidebarMode};
+    use ratatui::{backend::TestBackend, Terminal};
+
+    fn render_text(width: u16, height: u16, app: &mut App) -> String {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|frame| render(frame, app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|row| {
+                (0..width)
+                    .map(|col| buffer[(col, row)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn flat(screen: &str) -> String {
+        screen.chars().filter(|c| !c.is_whitespace()).collect()
+    }
+
+    #[test]
+    fn side_view_shows_side_transcript_and_the_side_input_title() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.entries
+            .push(ChatEntry::System("主线消息不应出现".into()));
+        app.side_entries
+            .push(ChatEntry::System("旁路回答内容".into()));
+        app.side_view = true;
+
+        let screen = flat(&render_text(100, 24, &mut app));
+
+        assert!(screen.contains("旁路回答内容"), "{screen}");
+        assert!(screen.contains("旁路问答"), "{screen}");
+        assert!(!screen.contains("主线消息不应出现"), "{screen}");
+    }
+
+    #[test]
+    fn main_view_shows_the_main_transcript_only() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.entries.push(ChatEntry::System("主线消息".into()));
+        app.side_entries.push(ChatEntry::System("旁路消息".into()));
+
+        let screen = flat(&render_text(100, 24, &mut app));
+
+        assert!(screen.contains("主线消息"), "{screen}");
+        assert!(!screen.contains("旁路消息"), "{screen}");
+    }
+}

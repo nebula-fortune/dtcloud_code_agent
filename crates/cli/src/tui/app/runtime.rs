@@ -44,6 +44,9 @@ pub(crate) struct TuiRuntime {
     >,
     pub(crate) app: crate::tui::state::App,
     pub(crate) rx: tokio::sync::mpsc::UnboundedReceiver<Event>,
+    /// 事件发送端克隆：模型生成建议的后台任务经它回传
+    /// [`Event::Suggestion`]。
+    pub(crate) suggestion_tx: tokio::sync::mpsc::UnboundedSender<Event>,
     pub(crate) pause: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(crate) base_system_prompt: String,
     pub(crate) plan_registry: std::sync::Arc<dtcloud_code_core::tool::Registry>,
@@ -51,6 +54,11 @@ pub(crate) struct TuiRuntime {
     pub(crate) webui_max_subagent_depth: u32,
     pub(crate) webui_context_window: u32,
     pub(crate) agent: dtcloud_code_core::agent::Agent,
+    /// 旁路会话（/btw）的临时 Agent：空 session id = 不落库；ReadOnly 工具
+    /// 集（plan_registry）；None = 尚未开启。随 /btw discard 或 TUI 退出丢弃。
+    pub(crate) side_agent: Option<dtcloud_code_core::agent::Agent>,
+    /// 旁路 turn 进行中（串行互斥：主/旁路 turn 不并发）。
+    pub(crate) side_busy: bool,
     pub(crate) project_key: String,
     pub(crate) extra_dirs: Vec<std::path::PathBuf>,
     pub(crate) current_sandbox_mode: dtcloud_code_permission::SandboxMode,
@@ -76,6 +84,7 @@ impl TuiRuntime {
             shared_terminal,
             app,
             rx,
+            suggestion_tx,
             pause,
             base_system_prompt,
             plan_registry,
@@ -104,6 +113,7 @@ impl TuiRuntime {
             shared_terminal,
             app,
             rx,
+            suggestion_tx,
             pause,
             base_system_prompt,
             plan_registry,
@@ -111,6 +121,8 @@ impl TuiRuntime {
             webui_max_subagent_depth,
             webui_context_window,
             agent,
+            side_agent: None,
+            side_busy: false,
             project_key,
             extra_dirs,
             current_sandbox_mode,
@@ -225,6 +237,18 @@ impl TuiRuntime {
                 handle_mouse_event(&mut self.app, mouse);
                 Ok(LoopFlow::CheckQuit)
             }
+            Event::Suggestion(text) => {
+                // 模型建议落地（异步到达，守卫必须重验）：仅当空闲、输入仍
+                // 为空时覆盖当前建议；用户已开始打字 / 有 turn 在跑则丢弃。
+                // 模型建议只做占位（Tab 填入），**不进自动驾驶链**——模型
+                // 总能生成「下一条」，链会变成无界循环。
+                let idle = !self.app.turn_status.as_ref().is_some_and(|s| s.is_active());
+                if idle && self.app.input.is_empty() && self.app.suggestion.is_none() {
+                    self.app.suggestion = Some(text);
+                    self.draw();
+                }
+                Ok(LoopFlow::CheckQuit)
+            }
         }
     }
 
@@ -254,6 +278,27 @@ impl TuiRuntime {
             return Ok(LoopFlow::Continue);
         }
 
+        // Ctrl+/ — 主/旁路视图切换（MiniMax side conversations 的 /side
+        // 键位）。旁路会话尚不存在时给出开启提示。
+        if key.code == KeyCode::Char('/') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            if self.app.toggle_side_view() {
+                let target = if self.app.side_view {
+                    "旁路会话"
+                } else {
+                    "主会话"
+                };
+                self.app
+                    .visible_entries_mut()
+                    .push(ChatEntry::System(format!("已切换到{target}视图。")));
+            } else {
+                self.app.entries.push(ChatEntry::System(
+                    "没有旁路会话——用 /btw <问题> 开启临时旁路问答。".into(),
+                ));
+            }
+            self.draw_strict()?;
+            return Ok(LoopFlow::Continue);
+        }
+
         if let Some(user_input) = self.app.handle_key(key) {
             // New turn: snap the transcript back to the tail so
             // fresh output is visible rather than staying parked
@@ -262,10 +307,29 @@ impl TuiRuntime {
             if self.app.should_quit {
                 return Ok(LoopFlow::Break);
             }
+            // 旁路视图：文本直接进旁路会话（v1 串行）；斜杠命令不旁路——
+            // 回主视图执行（/btw 自身除外，走主分发以复用其 discard/帮助语义）。
+            if self.app.side_view {
+                if !user_input.starts_with('/') {
+                    self.execute_side_turn(&user_input).await?;
+                    return Ok(LoopFlow::CheckQuit);
+                }
+                if !user_input.starts_with("/btw") {
+                    self.app.input = user_input;
+                    self.app.cursor_pos = self.app.input.len();
+                    self.app.side_entries.push(ChatEntry::System(
+                        "旁路会话不支持斜杠命令——回主视图（Ctrl+/）执行，或继续旁路提问。".into(),
+                    ));
+                    return Ok(LoopFlow::Continue);
+                }
+            }
             match self.dispatch_user_input(&user_input).await? {
                 super::commands::InputFlow::Handled => Ok(LoopFlow::Continue),
                 super::commands::InputFlow::AgentTurn => {
+                    // 用户提交 = 新一条自动驾驶链（auto 轮数从 0 起计）。
+                    self.app.autopilot_turns = 0;
                     self.execute_turn(&user_input).await?;
+                    self.run_autopilot().await?;
                     Ok(LoopFlow::CheckQuit)
                 }
             }
@@ -334,6 +398,9 @@ impl TuiRuntime {
     }
 
     fn paste_from_clipboard(&mut self) {
+        // 输入被编辑：未填入的建议作废；退出历史浏览态。
+        self.app.invalidate_suggestion();
+        self.app.exit_history_browsing();
         // 先尝试粘贴图片（截屏等二进制内容）
         if let Some(image_path) = try_paste_clipboard_image() {
             self.app
@@ -615,6 +682,9 @@ impl TuiRuntime {
         });
         self.app.turn_status = Some(dtcloud_code_core::agent::TurnStatus::Running);
         self.app.turn_summary = None;
+        // 新 turn 开始：上一轮的建议作废（提交路径里已清过一次，这里兜底
+        // 覆盖 /skill 等不经 handle_key 的提交）。
+        self.app.invalidate_suggestion();
         // Clear any active tool left over from a previous turn.
         self.app.active_tool = None;
 
@@ -647,6 +717,97 @@ impl TuiRuntime {
             }
         }
         self.app.active_tool = None;
+
+        // ── 下一步建议（[chat].prompt_suggestions，对标 MiniMax Code）──
+        // turn 落定且输入框为空时，本地规则从本轮结果推导「可能想说的下一句」，
+        // 空输入框里灰色显示、Tab 整句填入（keys.rs 的 Tab 臂）。打字即失效。
+        // 首期是确定性规则；模型生成只需替换这一个调用点（见 suggestion.rs）。
+        if self.config.chat.prompt_suggestions && self.app.input.is_empty() {
+            let outcome = super::suggestion::TurnOutcome {
+                status: self
+                    .app
+                    .turn_status
+                    .unwrap_or(dtcloud_code_core::agent::TurnStatus::Completed),
+                summary: self.app.turn_summary.as_ref(),
+                last_prompt: Some(self.agent.last_prompt().unwrap_or_default()),
+            };
+            self.app.suggestion = super::suggestion::next_suggestion(&outcome);
+        }
+
+        // ── turn 结束自动 checkpoint（[checkpoint].auto）──
+        // 有文件改动即打本地 tag（dtcloud/cp-*，不随 push 上远端），可
+        // /checkpoint restore 跨多步回滚——自动提交只保单步（/undo），两者互补。
+        // 非git 目录每轮都会失败：错误只进日志，绝不刷会话。
+        if self.config.checkpoint.auto {
+            if let Some(summary) = self.app.turn_summary.as_ref() {
+                if !summary.files_changed.is_empty() {
+                    let cwd =
+                        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+                    // 摘要 = 本轮任务的首行（截 60 字符），对齐 /checkpoint 手动打点
+                    // 的「命令参数」语义。
+                    let text = dtcloud_code_core::checkpoint::summary_from_prompt(user_input);
+                    let result = tokio::task::spawn_blocking(move || {
+                        dtcloud_code_core::checkpoint::create_checkpoint(&cwd, &text)
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(format!("checkpoint task failed: {e}")));
+                    match result {
+                        Ok(entry) => self.app.entries.push(ChatEntry::System(format!(
+                            "⚑ 已自动创建检查点 {}（/checkpoint restore {} 可回滚）",
+                            entry.id, entry.id
+                        ))),
+                        Err(e) => tracing::debug!(error = %e, "auto-checkpoint skipped"),
+                    }
+                }
+            }
+        }
+
+        // ── 模型生成建议（[chat].model_suggestions，默认关）──
+        // 规则建议的增强层：turn 成功结束后后台用当前模型生成「下一个可能的
+        // 输入」，经 Event::Suggestion 回传（异步，不阻塞主循环）。到达时
+        // 重验空闲与空输入，且只做占位——不进自动驾驶链（模型总能生成下
+        // 一条，链会无界）。MiniMax 同款语义；成本可见故默认关。
+        if self.config.chat.model_suggestions
+            && self.config.chat.prompt_suggestions
+            && self.app.turn_status == Some(dtcloud_code_core::agent::TurnStatus::Completed)
+        {
+            let provider = std::sync::Arc::clone(&self.provider);
+            let tx = self.suggestion_tx.clone();
+            let last_prompt = self.agent.last_prompt().unwrap_or_default().to_string();
+            tokio::spawn(async move {
+                let system = "\
+You suggest the user's likely NEXT message to a coding agent, based on what \
+just happened. Reply with ONE short line (at most 80 characters), in the \
+same language as the conversation, no quotes, no explanation, no list.";
+                let user = format!(
+                    "The user just asked:\n{last_prompt}\n\nWrite the single most likely \
+                     follow-up message the user would send next. One line only."
+                );
+                let request = dtcloud_code_core::provider::Request {
+                    messages: std::sync::Arc::new(vec![
+                        dtcloud_code_core::message::Message::system(system),
+                        dtcloud_code_core::message::Message::user(user),
+                    ]),
+                    tools: std::sync::Arc::new(Vec::new()),
+                    model: None,
+                    reasoning_effort: None,
+                    // 生成的是一句话，硬顶成本。
+                    max_tokens: Some(64),
+                };
+                let cancel = tokio_util::sync::CancellationToken::new();
+                let attempt = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+                    let resp = provider.complete(request, &cancel).await?;
+                    Ok::<_, dtcloud_code_core::error::CoreError>(resp.text)
+                })
+                .await;
+                let Ok(Ok(text)) = attempt else {
+                    return; // 超时 / provider 失败：保留规则建议，静默放弃。
+                };
+                if let Some(parsed) = super::suggestion::parse_model_suggestion(&text) {
+                    let _ = tx.send(Event::Suggestion(parsed));
+                }
+            });
+        }
 
         // ── End thinking ──
         // Remove the now-stale Thinking entry.
@@ -713,5 +874,185 @@ impl TuiRuntime {
         // Refresh task chain tree from registry after each turn.
         self.app.refresh_task_tree();
         Ok(())
+    }
+
+    /// 旁路会话的一轮 turn（/btw）：在临时 Agent（ReadOnly 工具集、不落库）
+    /// 上执行一轮问答，流式重绘旁路转录。串行互斥：主 turn 期间按键本就不
+    /// 消费、旁路 turn 期间 `side_busy` 拦截新的 /btw——两侧永不并发。
+    /// Esc / Ctrl-C 取消当前旁路回答（对话上下文保留，可继续追问）。
+    pub(crate) async fn execute_side_turn(&mut self, prompt: &str) -> anyhow::Result<()> {
+        if self.side_busy {
+            anyhow::bail!("side turn already in flight");
+        }
+        let agent = self.side_agent.get_or_insert_with(|| {
+            crate::tui::app_config::build_side_agent(
+                std::sync::Arc::clone(&self.provider),
+                std::sync::Arc::clone(&self.plan_registry),
+                std::sync::Arc::clone(&self.quota_config),
+                std::sync::Arc::clone(&self.quota_log),
+            )
+        });
+        agent.reset_cancel_token();
+        let side_cancel = agent.cancel_token();
+        let esc_closes_panel = self.app.show_changes;
+        self.app
+            .side_entries
+            .push(ChatEntry::user(prompt.to_string()));
+        self.app.side_entries.push(ChatEntry::Thinking {
+            start_time: std::time::Instant::now(),
+        });
+        self.side_busy = true;
+
+        // 字段级拆分借用：turn future 持有 &mut side_agent 与 &mut app（经
+        // Box::pin 存活），select 的另一分支借 self.rx / self.pause——不相交
+        // 字段，编译器允许。Esc 分支经 cancel token 触发取消。
+        let mut turn = {
+            let app = &mut self.app;
+            let shared_terminal = &self.shared_terminal;
+            Box::pin(run_agent_turn(agent, prompt, move |event| {
+                const STREAM_DRAW_INTERVAL: std::time::Duration =
+                    std::time::Duration::from_millis(50);
+                thread_local! {
+                    static LAST_DRAW: std::cell::Cell<Option<std::time::Instant>> =
+                        const { std::cell::Cell::new(None) };
+                }
+                let now = std::time::Instant::now();
+                let coalesce = matches!(
+                    event,
+                    dtcloud_code_core::agent::StreamEvent::TextDelta(_)
+                        | dtcloud_code_core::agent::StreamEvent::ReasoningDelta(_)
+                );
+                if coalesce
+                    && LAST_DRAW.with(|t| {
+                        t.get()
+                            .is_some_and(|prev| now.duration_since(prev) < STREAM_DRAW_INTERVAL)
+                    })
+                {
+                    return;
+                }
+                LAST_DRAW.with(|t| t.set(Some(now)));
+                shared_terminal
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .draw(|f| ui::render(f, app))
+                    .ok();
+            }))
+        };
+        let mut rx_open = true;
+        let result = loop {
+            tokio::select! {
+                r = &mut turn => break r,
+                maybe_ev = self.rx.recv(), if rx_open => {
+                    match maybe_ev {
+                        Some(Event::Key(key))
+                            if Self::is_cancel_key(&key, esc_closes_panel) =>
+                        {
+                            if !self.pause.load(std::sync::atomic::Ordering::SeqCst) {
+                                side_cancel.cancel();
+                            }
+                        }
+                        Some(_) => {}
+                        None => rx_open = false,
+                    }
+                }
+            }
+        };
+        self.side_busy = false;
+        // turn future 持有 &mut self.app / &mut side_agent——先 drop 掉再写
+        // 旁路转录（主路径在同作用域内不写，无此问题）。
+        drop(turn);
+        let turn_result = result.unwrap_or_else(|_| crate::tui::app_config::TurnRunResult {
+            entries: Vec::new(),
+            status: dtcloud_code_core::agent::TurnStatus::Failed,
+        });
+        self.app
+            .side_entries
+            .retain(|e| !matches!(e, ChatEntry::Thinking { .. }));
+        for entry in turn_result.entries {
+            self.app.side_entries.push(entry);
+        }
+        Ok(())
+    }
+
+    /// 自动驾驶链（`/autopilot on`）：刚落定的 turn 先推送其自动提交，然后
+    /// 把建议直接作为下一轮输入执行，循环到停止条件（见 `app/autopilot.rs`
+    /// 模块文档：无建议 / 失败 / 取消 / 轮数上限 / 斜杠建议）。
+    ///
+    /// 链内 Esc / Ctrl-C 会取消当前 turn（`run_turn_with_ui` 的 select 路径），
+    /// `Cancelled` 终态在循环顶被识别并停链——用户永远可以用 Esc 叫停。
+    async fn run_autopilot(&mut self) -> anyhow::Result<()> {
+        if !self.app.autopilot {
+            return Ok(());
+        }
+        // 刚落定的这一轮（用户提交的）也可能产生了自动提交——先推。
+        self.push_after_turn().await;
+        loop {
+            let status = self
+                .app
+                .turn_status
+                .unwrap_or(dtcloud_code_core::agent::TurnStatus::Completed);
+            let suggestion = self.app.suggestion.clone();
+            match super::autopilot::autopilot_next(
+                status,
+                suggestion.as_deref(),
+                self.app.autopilot_turns,
+                self.app.autopilot_max,
+            ) {
+                super::autopilot::AutoAction::Stop(note) => {
+                    match note {
+                        // 斜杠建议不自动执行：填回输入框待用户确认。
+                        None => {
+                            if let Some(s) = suggestion {
+                                self.app.input = s;
+                                self.app.cursor_pos = self.app.input.len();
+                            }
+                            self.app.entries.push(ChatEntry::System(
+                                "♾ 建议是斜杠命令，已填入输入框待你确认；自动驾驶停止。".into(),
+                            ));
+                        }
+                        Some(message) => {
+                            self.app.suggestion = None;
+                            self.app
+                                .entries
+                                .push(ChatEntry::System(message.to_string()));
+                        }
+                    }
+                    break;
+                }
+                super::autopilot::AutoAction::Run(suggestion) => {
+                    self.app.suggestion = None;
+                    self.app.autopilot_turns += 1;
+                    self.app.entries.push(ChatEntry::System(format!(
+                        "♾ 自动驾驶 #{}：{suggestion}",
+                        self.app.autopilot_turns
+                    )));
+                    self.execute_turn(&suggestion).await?;
+                    self.push_after_turn().await;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 把本轮的自动提交推上远端（`GitWorkflow::push_auto`，阻塞子进程调用 →
+    /// `spawn_blocking`）。结果只在有意义时打进会话（`autopilot::push_note`）；
+    /// 任何失败都不打断链。
+    async fn push_after_turn(&mut self) {
+        let Some(status) = self.app.turn_status else {
+            return;
+        };
+        if !super::autopilot::should_push_after(status, self.app.turn_summary.as_ref()) {
+            return;
+        }
+        let Some(wf) = self.agent.git_workflow.clone() else {
+            return;
+        };
+        let outcome = tokio::task::spawn_blocking(move || wf.push_auto())
+            .await
+            .unwrap_or_else(|e| Err(format!("push task failed: {e}")))
+            .unwrap_or_else(dtcloud_code_core::git_workflow::PushOutcome::Failed);
+        if let Some(note) = super::autopilot::push_note(&outcome) {
+            self.app.entries.push(ChatEntry::System(note));
+        }
     }
 }

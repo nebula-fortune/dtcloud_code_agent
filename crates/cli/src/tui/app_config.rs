@@ -34,6 +34,35 @@ pub(crate) fn build_background_agent(
     dtcloud_code_core::agent::Agent::new(provider, registry, cfg).with_quota_log(quota_log)
 }
 
+/// 旁路会话（/btw）系统提示：快速答疑、简短直接、不执行任务。
+pub(crate) const SIDE_SYSTEM_PROMPT: &str = "你是一个临时旁路会话中的快速答疑助手。开发者正在主线任务进行中提出简短问题——回答保持简短直接（优先几句话，必要时给一小段代码或一个文件引用），不要主动执行写操作或长任务。";
+
+/// 构建旁路会话的临时 Agent（/btw）。
+///
+/// 与 [`build_background_agent`] 同族但有三点不同：**ReadOnly 工具集**
+/// （plan_registry——旁路问答不写作，写需求回主线）；同样的空 session id
+/// （不落 sessions.db / 不标 pending，退出即丢）；独立的旁路系统提示。
+pub(crate) fn build_side_agent(
+    provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    plan_registry: Arc<dtcloud_code_core::tool::Registry>,
+    quota_config: Arc<dtcloud_code_config::quota::QuotaConfig>,
+    quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
+) -> dtcloud_code_core::agent::Agent {
+    let cfg = dtcloud_code_core::agent::AgentConfig {
+        max_steps: 10,
+        system_prompt: SIDE_SYSTEM_PROMPT.to_string(),
+        session_id: String::new(),
+        max_subagent_depth: 1,
+        context_window: 0,
+        auto_mode: false,
+        cache_warming: false,
+        quota: (*quota_config).clone(),
+        guardian: Default::default(),
+        verify: Default::default(),
+    };
+    dtcloud_code_core::agent::Agent::new(provider, plan_registry, cfg).with_quota_log(quota_log)
+}
+
 pub(crate) fn build_tui_config(
     cfg: TuiConfig,
     shared_terminal: Arc<Mutex<Terminal<CrosstermBackend<std::io::Stdout>>>>,
@@ -54,6 +83,15 @@ pub(crate) fn build_tui_config(
 
     let mut app = App::new();
     app.load_project_files();
+    // 项目身份（规范化 cwd）：输入历史按项目分文件 + 会话恢复共用同一次
+    // 解析。规范化失败（如 cwd 被删）→ 无项目身份，历史落旧全局文件。
+    let canonical_project = std::env::current_dir()
+        .ok()
+        .and_then(|p| p.canonicalize().ok());
+    // 输入历史跨会话持久化（按项目分文件）：阻塞小文件读，同 ui-state.json 惯例。
+    app.input_history_project = canonical_project.as_ref().map(|p| p.display().to_string());
+    app.input_history =
+        crate::tui::state::load_history_from_disk(app.input_history_project.as_deref());
     app.input.clear();
     app.cursor_pos = 0;
     app.model_name = provider.model().to_string();
@@ -67,9 +105,15 @@ pub(crate) fn build_tui_config(
     app.session_start = Some(std::time::Instant::now());
     app.thinking_at = None;
     app.yolo = yolo;
+    // 状态栏逐段开关（[ui].status_*，默认全开；交互反馈段不可关）。
+    app.show_status_shortcuts = config.ui.status_shortcuts;
+    app.show_status_git = config.ui.status_git;
+    app.show_status_tokens = config.ui.status_tokens;
     refresh_git_branch(&mut app);
 
     let (tx, rx) = mpsc::unbounded_channel();
+    // 模型生成建议的后台任务经同一事件通道回传（Event::Suggestion）。
+    let suggestion_tx = tx.clone();
     let pause = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let _handle = event::spawn_event_loop(tx, pause.clone());
 
@@ -110,9 +154,8 @@ pub(crate) fn build_tui_config(
         },
     );
 
-    let project_key = std::env::current_dir()
-        .ok()
-        .and_then(|p| p.canonicalize().ok())
+    let project_key = canonical_project
+        .clone()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| ".".to_string());
     let _ = agent.restore_session();
@@ -146,6 +189,7 @@ pub(crate) fn build_tui_config(
         app,
         codemode,
         rx,
+        suggestion_tx,
         pause,
         base_system_prompt,
         plan_registry,

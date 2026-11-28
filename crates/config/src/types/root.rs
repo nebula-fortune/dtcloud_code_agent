@@ -69,6 +69,19 @@ pub struct Config {
     #[serde(default)]
     pub goal: GoalConfig,
 
+    /// Chat 输入交互设置（`[chat]` 段，见 [`ChatConfig`]）：TUI「下一步
+    /// 建议」等输入框行为的开关。
+    #[serde(default)]
+    pub chat: ChatConfig,
+
+    /// 任务级恢复点设置（`[checkpoint]` 段，见 [`CheckpointConfig`]）。
+    #[serde(default)]
+    pub checkpoint: CheckpointConfig,
+
+    /// TUI 界面设置（`[ui]` 段，见 [`UiConfig`]）：状态栏构成等。
+    #[serde(default)]
+    pub ui: UiConfig,
+
     /// Auto-distill settings (session-start trigger, 对标 MiMo
     /// `auto-dream.ts`). Manual `/distill` is unaffected.
     #[serde(default)]

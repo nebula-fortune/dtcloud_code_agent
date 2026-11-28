@@ -13,6 +13,9 @@ fn now_ts() -> String {
     Local::now().format("%H:%M").to_string()
 }
 
+/// 输入历史上限（条）。会话内存级，超限丢最旧。
+pub(crate) const INPUT_HISTORY_CAP: usize = 100;
+
 /// Cross-process task status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskStatus {
@@ -713,12 +716,134 @@ impl Default for HelpPanel {
     }
 }
 
+/// 自动驾驶链的默认轮数上限（`/autopilot max <N>` 可调）。每轮 turn 是完整
+/// 的 agent 运行（含工具调用），上限防失控烧 token；比 /loop 的 100 收紧。
+pub(crate) const AUTOPILOT_DEFAULT_MAX_TURNS: u32 = 10;
+// ── 输入历史持久化（~/.dtcloud-code/input_history[_<项目>].json）──
+// 同 ui-state.json 惯例：小 JSON、同步读写、失败静默（历史丢失不影响会话）。
+// 启动加载一次（build_tui_config），提交后覆盖写一次（record_history）。
+// 历史按项目分文件（规范化 cwd 的 SHA-256 前 16 hex 作后缀），项目间互不
+// 串味；项目文件缺失时回落旧全局 input_history.json（一次性 seed，该项目
+// 首次保存后即分叉——不自动删旧文件）。测试经线程局部注入临时路径，不碰
+// 真实用户数据。
+
+#[cfg(test)]
+thread_local! {
+    static TEST_HISTORY_PATH: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_history_path(path: Option<std::path::PathBuf>) {
+    TEST_HISTORY_PATH.with(|p| *p.borrow_mut() = path);
+}
+
+/// 项目标识 → 历史文件名后缀：规范化路径的 SHA-256 前 16 hex。稳定跨进程
+/// （同项目每次启动同一文件），且不把文件系统路径直接暴露进文件名。
+#[must_use]
+fn history_slug(project: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(project.as_bytes());
+    digest[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// 历史文件名（data dir 内）：有项目身份 → 按项目分文件；无 → 旧全局文件。
+#[must_use]
+fn history_file_name(project: Option<&str>) -> std::path::PathBuf {
+    match project {
+        Some(p) => std::path::PathBuf::from(format!("input_history_{}.json", history_slug(p))),
+        None => std::path::PathBuf::from("input_history.json"),
+    }
+}
+
+/// 读取单个历史文件（阻塞小文件读）。缺失 / 损坏 → 空历史；超限裁剪到
+/// 最近 [`INPUT_HISTORY_CAP`] 条，过滤空条目。
+fn read_history_at(path: &std::path::Path) -> Vec<String> {
+    let Ok(body) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(list) = serde_json::from_str::<Vec<String>>(&body) else {
+        return Vec::new();
+    };
+    let start = list.len().saturating_sub(INPUT_HISTORY_CAP);
+    list.into_iter()
+        .skip(start)
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn history_path(project: Option<&str>) -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    {
+        let injected = TEST_HISTORY_PATH.with(|p| p.borrow().clone());
+        if let Some(path) = injected {
+            return Some(path);
+        }
+    }
+    dtcloud_code_core::util::dtcloud_data_dir().map(|d| d.join(history_file_name(project)))
+}
+
+/// 启动加载（阻塞小文件读，同 `load_sidebar_mode_from_disk` 惯例）。
+/// 有项目身份时优先读项目文件；项目文件缺失回落旧全局文件（seed 语义，
+/// 见模块注释）；两者皆缺 / 损坏 → 空历史。
+#[must_use]
+pub(crate) fn load_history_from_disk(project: Option<&str>) -> Vec<String> {
+    #[cfg(test)]
+    {
+        let injected = TEST_HISTORY_PATH.with(|p| p.borrow().clone());
+        if let Some(path) = injected {
+            return read_history_at(&path);
+        }
+    }
+    let Some(dir) = dtcloud_code_core::util::dtcloud_data_dir() else {
+        return Vec::new();
+    };
+    if let Some(p) = project {
+        let per_project = dir.join(history_file_name(Some(p)));
+        if per_project.exists() {
+            return read_history_at(&per_project);
+        }
+    }
+    read_history_at(&dir.join(history_file_name(None)))
+}
+
 /// Application state.
 pub struct App {
     pub entries: Vec<ChatEntry>,
     pub input: String,
     pub cursor_pos: usize,
     pub input_focused: bool,
+    /// 「下一步建议」（`[chat].prompt_suggestions`，对标 MiniMax Code）：turn
+    /// 结束且输入为空时显示的灰色推荐，Tab 整句填入。任何输入编辑都置 None
+    /// （[`App::invalidate_suggestion`]）——用户删回空格也不该再看到被自己
+    /// 无视过的旧建议。
+    pub suggestion: Option<String>,
+    /// 自动驾驶模式（`/autopilot`）：开启时 turn 结束的推荐**不再等 Tab**，
+    /// 直接作为下一轮输入执行；每轮落定后把本轮自动提交推上远端
+    /// （master/main 拒推），直到无建议 / 失败 / 取消 / 轮数上限。
+    pub autopilot: bool,
+    /// 本条自动驾驶链已执行的轮数（链从用户提交开始计；达上限停链）。
+    pub autopilot_turns: u32,
+    /// 本条链的轮数上限（`/autopilot max <N>` 可调）。每轮 turn 是完整的
+    /// agent 运行，上限防失控烧 token；同 /loop 的默认轮数思想，收紧到 10。
+    pub autopilot_max: u32,
+    /// 已提交输入的历史（最新在后；上限 [`INPUT_HISTORY_CAP`]，连续去重）。
+    /// ↑↓ 浏览；落盘持久化见模块注释（按项目分文件）。
+    pub input_history: Vec<String>,
+    /// 输入历史的项目身份（规范化 cwd）：落盘文件按其分文件；`None` =
+    /// 无项目身份（规范化失败）→ 旧全局文件。由 build_tui_config 注入。
+    pub(crate) input_history_project: Option<String>,
+    /// 历史浏览态：`Some(i)` = 正在查看 `input_history[i]`；`None` = 输入的
+    /// 是草稿。
+    pub input_history_pos: Option<usize>,
+    /// 进入历史浏览态前的草稿（Down 回到底时恢复）。
+    pub input_draft: String,
+    /// 旁路会话（`/btw`，RFC btw_side_session_rfc）：临时 Q&A 转录——独立
+    /// 临时 Agent（空 session id = 不落库），主线上下文零污染；TUI 退出即丢。
+    pub side_entries: Vec<ChatEntry>,
+    /// 旁路视图激活（Ctrl+/ 切换）：聊天区渲染 side_entries，输入直接进
+    /// 旁路会话。
+    pub side_view: bool,
     /// Vertical scroll offset of the chat transcript (0 = tail / newest).
     /// Increases as the user scrolls up through history (mouse wheel / PgUp).
     pub chat_scroll: usize,
@@ -773,6 +898,13 @@ pub struct App {
     pub active_tool: Option<(String, std::time::Instant)>,
     /// Session start instant, for the elapsed-time field.
     pub session_start: Option<std::time::Instant>,
+    /// 状态栏快捷键提示栏（`[ui].status_shortcuts`，默认开）。关掉可给
+    /// 分支名 / 长路径腾出空间。
+    pub show_status_shortcuts: bool,
+    /// 状态栏 Git 分支段（`[ui].status_git`，默认开）。窄终端可关。
+    pub show_status_git: bool,
+    /// 状态栏右侧 tokens + 耗时段（`[ui].status_tokens`，默认开）。
+    pub show_status_tokens: bool,
     /// Optional thinking start time (when the agent is processing). Set before
     /// `run_agent_turn`, cleared after. Used to render the "🤔 思考中..." indicator
     /// with a live elapsed-time clock.
@@ -903,12 +1035,153 @@ impl App {
         self.file_tree_cache.replace(None);
     }
 
+    /// 输入被编辑 / 新 turn 开始：未填入的建议作废。所有编辑路径
+    /// （keys.rs 的 Char/Backspace/Delete、粘贴、@/# 拼接、提交）都要调用。
+    pub(crate) fn invalidate_suggestion(&mut self) {
+        self.suggestion = None;
+    }
+
+    /// 提交成功后记录历史（`input` 为 trim 后的提交文本）：连续去重，
+    /// 超上限丢最旧；退出浏览态。
+    pub(crate) fn record_history(&mut self, input: &str) {
+        if input.is_empty() {
+            return;
+        }
+        if self.input_history.last().is_some_and(|last| last == input) {
+            self.input_history_pos = None;
+            self.input_draft.clear();
+            return;
+        }
+        self.input_history.push(input.to_string());
+        if self.input_history.len() > INPUT_HISTORY_CAP {
+            self.input_history.remove(0);
+        }
+        self.input_history_pos = None;
+        self.input_draft.clear();
+        // 跨会话持久化（小 JSON 覆盖写，同 ui-state.json 惯例；失败静默）。
+        self.save_history_to_disk();
+    }
+
+    /// 提交后落盘（覆盖写）。写失败静默——内存态仍生效。
+    pub(crate) fn save_history_to_disk(&self) {
+        let Some(path) = history_path(self.input_history_project.as_deref()) else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(body) = serde_json::to_vec(&self.input_history) {
+            let _ = std::fs::write(&path, body);
+        }
+    }
+
+    /// ↑：往回翻历史。首次进入浏览态时把当前草稿存起来。
+    pub(crate) fn history_prev(&mut self) {
+        if self.input_history.is_empty() {
+            return;
+        }
+        let new_pos = match self.input_history_pos {
+            // 不在浏览态：存草稿，跳到最近一条。
+            None => {
+                self.input_draft = std::mem::take(&mut self.input);
+                self.input_history.len() - 1
+            }
+            Some(pos) if pos > 0 => pos - 1,
+            Some(_) => return, // 已是最旧一条
+        };
+        self.input_history_pos = Some(new_pos);
+        self.input = self.input_history[new_pos].clone();
+        self.cursor_pos = self.input.len();
+        self.invalidate_suggestion();
+    }
+
+    /// ↓：往前翻；翻过最近一条时恢复草稿、退出浏览态。
+    pub(crate) fn history_next(&mut self) {
+        let Some(pos) = self.input_history_pos else {
+            return;
+        };
+        if pos + 1 >= self.input_history.len() {
+            self.input_history_pos = None;
+            self.input = std::mem::take(&mut self.input_draft);
+        } else {
+            self.input_history_pos = Some(pos + 1);
+            self.input = self.input_history[pos + 1].clone();
+        }
+        self.cursor_pos = self.input.len();
+        self.invalidate_suggestion();
+    }
+
+    /// 任何对输入的直接编辑（打字 / 删除 / 粘贴）退出历史浏览态：当前文本
+    /// 留在输入框作为草稿，浏览游标清掉（下次 Up 重新存草稿）。
+    pub(crate) fn exit_history_browsing(&mut self) {
+        self.input_history_pos = None;
+        self.input_draft.clear();
+    }
+
+    /// 输入区建议高度（行）：内容行数（显式换行数 + 1）+ 边框 2 行，下限 4
+    /// （现状高度），上限 9 防止超长草稿吞掉聊天区。单条超长行自身仍会
+    /// Wrap——光标对显式换行是行列精确的，对自动折行维持既有偏差。
+    #[must_use]
+    pub fn input_row_count(&self) -> u16 {
+        let lines = self.input.matches('\n').count() as u16 + 1;
+        (lines + 2).clamp(4, 9)
+    }
+
+    /// 当前视图应渲染的转录：旁路视图渲染 side_entries，主视图渲染主转录。
+    #[must_use]
+    pub(crate) fn visible_entries(&self) -> &Vec<ChatEntry> {
+        if self.side_view {
+            &self.side_entries
+        } else {
+            &self.entries
+        }
+    }
+
+    /// [`visible_entries`] 的可变版（/btw 的状态提示写进当前视图）。
+    pub(crate) fn visible_entries_mut(&mut self) -> &mut Vec<ChatEntry> {
+        if self.side_view {
+            &mut self.side_entries
+        } else {
+            &mut self.entries
+        }
+    }
+
+    /// Ctrl+/：主/旁路视图切换。旁路会话尚不存在（无任何旁路 turn）时返回
+    /// false，由调用方提示如何开启——空视图没有切换的意义。
+    pub(crate) fn toggle_side_view(&mut self) -> bool {
+        if !self.side_view && self.side_entries.is_empty() {
+            return false;
+        }
+        self.side_view = !self.side_view;
+        // 视图切换后滚动偏移属于另一条转录，回到底部避免错位。
+        self.chat_scroll = 0;
+        self.chat_scroll_limit = 0;
+        true
+    }
+
+    /// 丢弃旁路会话（/btw discard）：清转录、退出旁路视图。旁路 Agent 本体
+    /// 在 TuiRuntime，由调用方一并 Drop。
+    pub(crate) fn discard_side_session(&mut self) {
+        self.side_entries.clear();
+        self.side_view = false;
+    }
+
     pub fn new() -> Self {
         Self {
             entries: Vec::new(),
             input: String::new(),
             cursor_pos: 0,
             input_focused: true,
+            suggestion: None,
+            autopilot: false,
+            autopilot_turns: 0,
+            autopilot_max: AUTOPILOT_DEFAULT_MAX_TURNS,
+            input_history: Vec::new(),
+            input_history_project: None,
+            input_history_pos: None,
+            input_draft: String::new(),
+            side_entries: Vec::new(),
+            side_view: false,
             chat_scroll: 0,
             chat_scroll_limit: 0,
             should_quit: false,
@@ -930,6 +1203,9 @@ impl App {
             tokens_used: 0,
             active_tool: None,
             session_start: None,
+            show_status_shortcuts: true,
+            show_status_git: true,
+            show_status_tokens: true,
             thinking_at: None,
             git_branch: String::new(),
             yolo: false,
@@ -1174,5 +1450,74 @@ mod sidebar_tests {
 
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].2, "tests/sidebar.rs");
+    }
+}
+
+/// 输入历史按项目分文件（模块注释的 seed 语义）：纯函数面——slug 稳定性、
+/// 文件命名、单文件读取的降级/裁剪。注入路径的往返在 app/tests.rs。
+#[cfg(test)]
+mod history_scoping_tests {
+    use super::{history_file_name, history_slug, read_history_at, INPUT_HISTORY_CAP};
+
+    #[test]
+    fn slug_is_stable_and_project_distinct() {
+        let a = history_slug("D:/work/dtcode");
+        assert_eq!(a, history_slug("D:/work/dtcode"), "同项目稳定");
+        assert_eq!(a.len(), 16, "SHA-256 前 8 字节 = 16 hex");
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, history_slug("D:/work/other"), "不同项目不同 slug");
+    }
+
+    #[test]
+    fn file_name_scopes_by_project_and_falls_back_to_legacy() {
+        assert_eq!(
+            history_file_name(Some("D:/work/dtcode")),
+            std::path::PathBuf::from(format!(
+                "input_history_{}.json",
+                history_slug("D:/work/dtcode")
+            ))
+        );
+        assert_eq!(
+            history_file_name(None),
+            std::path::PathBuf::from("input_history.json"),
+            "无项目身份 → 旧全局文件"
+        );
+    }
+
+    #[test]
+    fn read_missing_and_corrupt_files_degrade_to_empty() {
+        let missing = std::env::temp_dir().join("tui-hist-nonexistent-文件.json");
+        assert_eq!(read_history_at(&missing), Vec::<String>::new());
+
+        let corrupt = std::env::temp_dir().join("tui-hist-corrupt-scoping.json");
+        std::fs::write(&corrupt, "][ not json ][").unwrap();
+        let loaded = read_history_at(&corrupt);
+        let _ = std::fs::remove_file(&corrupt);
+        assert_eq!(loaded, Vec::<String>::new());
+    }
+
+    #[test]
+    fn read_trims_to_cap_and_drops_empty_entries() {
+        let path = std::env::temp_dir().join("tui-hist-cap-scoping.json");
+        // 150 条（每 5 条混 1 条空）：裁剪与过滤都要被触发。
+        let many: Vec<String> = (0..150)
+            .map(|i| {
+                if i % 5 == 0 {
+                    String::new()
+                } else {
+                    format!("第{i}条")
+                }
+            })
+            .collect();
+        std::fs::write(&path, serde_json::to_string(&many).unwrap()).unwrap();
+
+        let loaded = read_history_at(&path);
+        let _ = std::fs::remove_file(&path);
+
+        // 先裁剪到最近 100（含空条），再过滤空条：50..149 里每 5 条 1 空
+        // （50,55,…,145 共 20 条）→ 100 − 20 = 80。
+        assert_eq!(loaded.len(), INPUT_HISTORY_CAP - 20);
+        assert!(loaded.iter().all(|s| !s.is_empty()));
+        assert_eq!(loaded.last().map(String::as_str), Some("第149条"));
     }
 }

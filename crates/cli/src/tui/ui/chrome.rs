@@ -314,8 +314,8 @@ pub(super) fn render_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
         Style::default().fg(mode_color).add_modifier(Modifier::BOLD),
     ));
 
-    // Git 分支
-    if !app.git_branch.is_empty() {
+    // Git 分支（[ui].status_git 可关；分支为空 = 非工作树，本就不显示）
+    if app.show_status_git && !app.git_branch.is_empty() {
         left.push(pipe.clone());
         left.push(Span::styled(
             format!("⎇ {}", app.git_branch),
@@ -335,38 +335,69 @@ pub(super) fn render_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
         ));
     }
 
-    // ── 快捷键栏 (VS Code 风格) ──
-    let shortcuts = [
-        ("Tab", "Mode"),
-        ("^B", "Explorer"),
-        ("^J", "Panel"),
-        ("^O", "Changes"),
-        ("^H", "Help"),
-        ("^T", "Theme"),
-        ("^V", "Paste"),
-    ];
-    let dim_hint = Style::default().fg(theme::dim());
-    let key_style = Style::default()
-        .fg(theme::dim())
-        .add_modifier(Modifier::BOLD);
-
-    left.push(pipe.clone());
-    for (i, (key, label)) in shortcuts.iter().enumerate() {
-        if i > 0 {
-            left.push(Span::styled(" ", dim_hint));
-        }
-        left.push(Span::styled(*key, key_style));
-        left.push(Span::styled(format!(" {label}"), dim_hint));
+    // 自动驾驶激活标记（/autopilot）：让「轮次会自动接续 + 自动 push」这件事
+    // 常驻可见，避免后台轮次悄悄烧 token。
+    if app.autopilot {
+        left.push(pipe.clone());
+        left.push(Span::styled(
+            "♾ 自动驾驶",
+            Style::default()
+                .fg(theme::sys_accent())
+                .add_modifier(Modifier::BOLD),
+        ));
     }
 
-    // 右侧: tokens + 耗时
+    // 旁路视图标记（/btw）：与主转录区分，提示当前输入走向旁路会话。
+    if app.side_view {
+        left.push(pipe.clone());
+        left.push(Span::styled(
+            "旁路问答 · Ctrl+/ 回主线",
+            Style::default().fg(theme::sys_accent()),
+        ));
+    }
+
+    let dim_hint = Style::default().fg(theme::dim());
+
+    // ── 快捷键栏 (VS Code 风格) ──
+    // [ui].status_shortcuts = false 时整段隐藏（给分支名 / 长路径腾空间）。
+    if app.show_status_shortcuts {
+        let shortcuts = [
+            ("Tab", "Mode"),
+            ("^B", "Explorer"),
+            ("^J", "Panel"),
+            ("^O", "Changes"),
+            ("^H", "Help"),
+            ("^T", "Theme"),
+            ("^V", "Paste"),
+        ];
+        let key_style = Style::default()
+            .fg(theme::dim())
+            .add_modifier(Modifier::BOLD);
+
+        left.push(pipe.clone());
+        for (i, (key, label)) in shortcuts.iter().enumerate() {
+            if i > 0 {
+                left.push(Span::styled(" ", dim_hint));
+            }
+            left.push(Span::styled(*key, key_style));
+            left.push(Span::styled(format!(" {label}"), dim_hint));
+        }
+    }
+
+    // 右侧: tokens + 耗时（[ui].status_tokens 可关；两段皆关 → 右侧留空）
     let mut right_parts: Vec<String> = Vec::new();
-    right_parts.push(format!("tokens {}", fmt_tokens(app.tokens_used)));
-    if let Some(start) = app.session_start {
-        right_parts.push(fmt_duration(start.elapsed()));
+    if app.show_status_tokens {
+        right_parts.push(format!("tokens {}", fmt_tokens(app.tokens_used)));
+        if let Some(start) = app.session_start {
+            right_parts.push(fmt_duration(start.elapsed()));
+        }
     }
     let right_text = right_parts.join(" · ");
-    let right_w = UnicodeWidthStr::width(right_text.as_str()) + 2;
+    let right_w = if right_text.is_empty() {
+        0
+    } else {
+        UnicodeWidthStr::width(right_text.as_str()) + 2
+    };
     let left_w: usize = left
         .iter()
         .map(|s| UnicodeWidthStr::width(&*s.content))
@@ -374,7 +405,9 @@ pub(super) fn render_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
     let fill = (area.width as usize).saturating_sub(left_w + right_w);
 
     left.push(Span::styled(" ".repeat(fill), dim_hint));
-    left.push(Span::styled(format!(" {right_text} "), dim_hint));
+    if !right_text.is_empty() {
+        left.push(Span::styled(format!(" {right_text} "), dim_hint));
+    }
 
     let bg = if app.theme == Theme::Light {
         Color::White

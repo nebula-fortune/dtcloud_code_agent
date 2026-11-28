@@ -201,16 +201,37 @@ impl App {
 
         match key.code {
             KeyCode::Enter => {
+                // Shift+Enter / Ctrl+Enter — 换行继续输入（多行草稿；终端需
+                // 支持修饰 Enter 的上报，如 Windows Terminal / kitty 协议）。
+                // 多行对齐 Aider / Codex CLI 的 composer 行为。
+                if key.modifiers.intersects(
+                    crossterm::event::KeyModifiers::SHIFT | crossterm::event::KeyModifiers::CONTROL,
+                ) {
+                    self.exit_history_browsing();
+                    self.invalidate_suggestion();
+                    self.input.insert(self.cursor_pos, '\n');
+                    self.cursor_pos += 1;
+                    return None;
+                }
                 let input = self.input.trim().to_string();
                 if !input.is_empty() {
+                    self.record_history(&input);
                     self.entries.push(ChatEntry::user(input.clone()));
                     self.input.clear();
                     self.cursor_pos = 0;
+                    // 提交即开启新 turn：旧建议作废（execute_turn 入口还会
+                    // 再清一次，覆盖 /skill 等不经过此处的提交路径）。
+                    self.invalidate_suggestion();
                     return Some(input);
                 }
                 None
             }
             KeyCode::Char(c) => {
+                // 打字即失效「下一步建议」——建议只在空输入时展示，但用户
+                // 删回空格后不应看到被自己无视过的旧建议（对齐上游语义）。
+                self.invalidate_suggestion();
+                // 编辑输入即退出历史浏览态（当前文本转为草稿）。
+                self.exit_history_browsing();
                 if matches!(c, '@' | '#') {
                     self.input.insert(self.cursor_pos, c);
                     self.cursor_pos += c.len_utf8();
@@ -233,6 +254,8 @@ impl App {
                 None
             }
             KeyCode::Backspace => {
+                self.invalidate_suggestion();
+                self.exit_history_browsing();
                 if self.cursor_pos > 0 {
                     // Delete the whole char (1-4 bytes) before the cursor.
                     let prev_len = self.input[..self.cursor_pos]
@@ -246,6 +269,8 @@ impl App {
                 None
             }
             KeyCode::Delete => {
+                self.invalidate_suggestion();
+                self.exit_history_browsing();
                 if self.cursor_pos < self.input.len() {
                     self.input.remove(self.cursor_pos);
                 }
@@ -283,6 +308,17 @@ impl App {
                 self.cursor_pos = self.input.len();
                 None
             }
+            // ↑/↓ — 输入历史浏览（readline 惯例：Up 从最近一条往回翻，进入
+            // 浏览态时保存草稿；Down 回到底恢复草稿）。文件浏览器聚焦时该键
+            // 在更早的分支已被消费，不会到这里。
+            KeyCode::Up => {
+                self.history_prev();
+                None
+            }
+            KeyCode::Down => {
+                self.history_next();
+                None
+            }
             // PgUp/PgDn 回看聊天记录；↑/↓ 仍归文件浏览器或输入光标。
             KeyCode::PageUp => {
                 self.scroll_chat_up(CHAT_SCROLL_PAGE_LINES);
@@ -293,6 +329,17 @@ impl App {
                 None
             }
             KeyCode::Tab => {
+                // 上下文 Tab：建议可见（空输入 + 有建议）时 Tab = 整句填入
+                // （对标 MiniMax Code；机制同 @/# 选择器的 Tab 接受）；
+                // 否则保持原语义——切换 Plan/Build 模式。旁路视图不吃主线
+                // 建议：建议属于主线状态，旁路会话里 Tab 保持模式切换。
+                if self.input.is_empty() && !self.side_view {
+                    if let Some(suggestion) = self.suggestion.take() {
+                        self.input = suggestion;
+                        self.cursor_pos = self.input.len();
+                        return None;
+                    }
+                }
                 self.mode = match self.mode {
                     Mode::Plan => Mode::Build,
                     Mode::Build => Mode::Plan,
@@ -533,6 +580,8 @@ impl App {
             self.input.insert_str(self.cursor_pos, replacement);
             self.cursor_pos += replacement.len();
         }
+        // 输入被编辑：未填入的建议作废。
+        self.invalidate_suggestion();
         self.file_picker.active = false;
         self.file_picker.query.clear();
         self.file_picker.matches.clear();

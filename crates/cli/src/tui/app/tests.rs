@@ -360,3 +360,468 @@ mod quit_key_tests {
         assert!(app.last_esc_at.is_some());
     }
 }
+
+/// 「下一步建议」的键位行为（[chat].prompt_suggestions 的交互面；规则本体
+/// 在 suggestion.rs 的单测）。
+#[cfg(test)]
+mod prompt_suggestion_keys_tests {
+    use crate::tui::state::{App, Mode};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn tab_accepts_the_suggestion_into_the_input() {
+        let mut app = App::new();
+        app.suggestion = Some("运行测试，验证以上修改".to_string());
+
+        app.handle_key(key(KeyCode::Tab));
+
+        assert_eq!(app.input, "运行测试，验证以上修改");
+        assert_eq!(app.cursor_pos, app.input.len(), "光标停在句尾");
+        assert_eq!(app.suggestion, None, "接受后建议清空");
+        assert_eq!(app.mode, Mode::Build, "Tab 被建议接管，模式不变");
+        assert!(
+            !app.entries.iter().any(
+                |e| matches!(e, crate::tui::state::ChatEntry::System(s) if s.contains("模式"))
+            ),
+            "不产生模式切换的系统消息"
+        );
+    }
+
+    #[test]
+    fn tab_without_a_suggestion_still_toggles_the_mode() {
+        let mut app = App::new();
+
+        app.handle_key(key(KeyCode::Tab));
+
+        assert_eq!(app.mode, Mode::Plan, "无建议时 Tab 保持原语义");
+        assert_eq!(app.input, "");
+    }
+
+    #[test]
+    fn tab_with_a_non_empty_input_toggles_the_mode_even_if_a_suggestion_exists() {
+        let mut app = App::new();
+        app.suggestion = Some("运行测试，验证以上修改".to_string());
+        app.input = "帮我看一下".to_string();
+        app.cursor_pos = app.input.len();
+
+        app.handle_key(key(KeyCode::Tab));
+
+        assert_eq!(app.mode, Mode::Plan);
+        assert_eq!(app.input, "帮我看一下", "输入不受影响");
+    }
+
+    #[test]
+    fn side_view_tab_does_not_consume_the_main_suggestion() {
+        let mut app = App::new();
+        app.suggestion = Some("运行测试，验证以上修改".to_string());
+        app.side_entries
+            .push(crate::tui::state::ChatEntry::System("旁路回答".into()));
+        app.side_view = true;
+
+        app.handle_key(key(KeyCode::Tab));
+
+        assert_eq!(app.mode, Mode::Plan, "旁路视图里 Tab 保持模式切换语义");
+        assert_eq!(app.input, "", "主线建议不被填进旁路输入");
+        assert!(app.suggestion.is_some(), "建议属于主线状态，旁路视图不消费");
+    }
+
+    #[test]
+    fn typing_invalidates_the_suggestion() {
+        let mut app = App::new();
+        app.suggestion = Some("运行测试，验证以上修改".to_string());
+
+        app.handle_key(key(KeyCode::Char('a')));
+
+        assert_eq!(app.suggestion, None, "打字即失效");
+        assert_eq!(app.input, "a");
+    }
+
+    #[test]
+    fn backspace_invalidates_the_suggestion() {
+        let mut app = App::new();
+        app.input = "ab".to_string();
+        app.cursor_pos = app.input.len();
+        app.suggestion = Some("运行测试，验证以上修改".to_string());
+
+        app.handle_key(key(KeyCode::Backspace));
+
+        assert_eq!(app.suggestion, None);
+    }
+
+    #[test]
+    fn submitting_clears_the_suggestion() {
+        let mut app = App::new();
+        app.suggestion = Some("运行测试，验证以上修改".to_string());
+        app.input = "hi".to_string();
+
+        let submitted = app.handle_key(key(KeyCode::Enter));
+
+        assert_eq!(submitted.as_deref(), Some("hi"));
+        assert_eq!(app.suggestion, None, "提交即作废旧建议");
+        assert_eq!(app.input, "");
+    }
+}
+
+/// 自动驾驶状态字段与开关（命令入口 /autopilot；链决策矩阵在 autopilot.rs）。
+#[cfg(test)]
+mod autopilot_state_tests {
+    use crate::tui::state::{App, AUTOPILOT_DEFAULT_MAX_TURNS};
+
+    #[test]
+    fn defaults_are_off_with_a_ten_turn_cap() {
+        let app = App::new();
+        assert!(!app.autopilot);
+        assert_eq!(app.autopilot_turns, 0);
+        assert_eq!(app.autopilot_max, AUTOPILOT_DEFAULT_MAX_TURNS);
+        assert_eq!(app.autopilot_max, 10);
+    }
+}
+
+/// 多行输入（Shift/Ctrl+Enter 换行）与输入历史（↑↓ 浏览、草稿保留）。
+#[cfg(test)]
+mod multiline_history_tests {
+    use crate::tui::state::App;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(code, modifiers)
+    }
+
+    #[test]
+    fn shift_enter_inserts_a_newline_instead_of_submitting() {
+        let mut app = App::new();
+        app.input = "第一行".into();
+        app.cursor_pos = app.input.len();
+
+        app.handle_key(key(KeyCode::Enter, KeyModifiers::SHIFT));
+
+        assert!(app.input.ends_with('\n'), "换行已插入");
+        assert_eq!(app.cursor_pos, app.input.len());
+        // 无提交：会话里没有新的 user entry。
+        assert!(app
+            .entries
+            .iter()
+            .all(|e| !matches!(e, crate::tui::state::ChatEntry::User { .. })));
+    }
+
+    #[test]
+    fn ctrl_enter_also_inserts_a_newline() {
+        let mut app = App::new();
+        app.handle_key(key(KeyCode::Enter, KeyModifiers::CONTROL));
+        assert_eq!(app.input, "\n");
+    }
+
+    #[test]
+    fn plain_enter_submits_the_whole_multiline_draft() {
+        let mut app = App::new();
+        app.input = "第一行\n第二行".into();
+
+        let submitted = app.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert_eq!(submitted.as_deref(), Some("第一行\n第二行"));
+        assert_eq!(
+            app.input_history.last().map(String::as_str),
+            Some("第一行\n第二行"),
+            "多行草稿整条进历史"
+        );
+    }
+
+    #[test]
+    fn input_box_grows_with_explicit_newlines_and_clamps() {
+        let mut app = App::new();
+        assert_eq!(app.input_row_count(), 4, "空输入维持现状高度");
+        // 两行在现状 4 行框（内容 2 行）里正好放下：高度不变。
+        app.input = "a\nb".into();
+        assert_eq!(app.input_row_count(), 4);
+        // 第 3 行起增高。
+        app.input = "a\nb\nc".into();
+        assert_eq!(app.input_row_count(), 5);
+        let many = "\n".repeat(50);
+        app.input = many;
+        assert_eq!(app.input_row_count(), 9, "上限钳制");
+    }
+
+    #[test]
+    fn up_down_browse_history_with_draft_roundtrip() {
+        let mut app = App::new();
+        app.record_history("第一条");
+        app.record_history("第二条");
+        app.input = "草稿".into();
+
+        // ↑ 进入浏览态：存草稿，先看到最近一条。
+        app.handle_key(key(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.input, "第二条");
+        assert_eq!(app.input_draft, "草稿");
+
+        // 再 ↑：更旧一条。
+        app.handle_key(key(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.input, "第一条");
+
+        // ↓ 回到最近一条，再 ↓ 恢复草稿并退出浏览态。
+        app.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.input, "第二条");
+        app.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.input, "草稿");
+        assert_eq!(app.input_history_pos, None);
+    }
+
+    #[test]
+    fn editing_while_browsing_exits_browse_mode() {
+        let mut app = App::new();
+        app.record_history("第一条");
+        app.record_history("第二条");
+        app.handle_key(key(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.input_history_pos, Some(1));
+
+        app.handle_key(key(KeyCode::Char('x'), KeyModifiers::NONE));
+
+        assert_eq!(app.input_history_pos, None, "编辑即退出浏览态");
+        assert_eq!(app.input, "第二条x");
+        // 再 ↑ 重新进入浏览态：先保存当前文本为草稿。
+        app.handle_key(key(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.input_draft, "第二条x");
+        assert_eq!(app.input, "第二条");
+    }
+
+    #[test]
+    fn history_dedupes_consecutive_and_caps_at_100() {
+        let mut app = App::new();
+        app.record_history("同一条");
+        app.record_history("同一条");
+        app.record_history("另一条");
+        app.record_history("另一条");
+        assert_eq!(
+            app.input_history,
+            vec!["同一条".to_string(), "另一条".to_string()]
+        );
+
+        for i in 0..150 {
+            app.record_history(&format!("第{i}条"));
+        }
+        assert_eq!(
+            app.input_history.len(),
+            crate::tui::state::INPUT_HISTORY_CAP
+        );
+        assert_eq!(
+            app.input_history.last().map(String::as_str),
+            Some("第149条"),
+            "超限丢最旧"
+        );
+    }
+
+    #[test]
+    fn up_is_a_noop_without_history() {
+        let mut app = App::new();
+        app.handle_key(key(KeyCode::Up, KeyModifiers::NONE));
+        assert!(app.input.is_empty());
+        assert_eq!(app.input_history_pos, None);
+    }
+}
+
+/// 输入历史跨会话持久化（~/.dtcloud-code/input_history.json）：
+/// 保存/加载往返、损坏降级、上限裁剪、空条目过滤、父目录创建。
+#[cfg(test)]
+mod history_persistence_tests {
+    use crate::tui::state::{
+        load_history_from_disk, set_test_history_path, App, INPUT_HISTORY_CAP,
+    };
+    use std::path::PathBuf;
+
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_dir(tag: &str) -> TempDir {
+        let dir = std::env::temp_dir().join(format!(
+            "tui-hist-test-{}-{}-{tag}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+
+    #[test]
+    fn save_then_load_roundtrips_across_app_instances() {
+        let dir = temp_dir("roundtrip");
+        set_test_history_path(Some(dir.0.join("input_history.json")));
+
+        let mut app = App::new();
+        assert!(
+            app.input_history.is_empty(),
+            "无历史文件时启动为空（不读真实用户数据）"
+        );
+        app.record_history("第一条");
+        app.record_history("第二条");
+
+        let mut next = App::new();
+        next.input_history = load_history_from_disk(None);
+        assert_eq!(
+            next.input_history,
+            vec!["第一条".to_string(), "第二条".to_string()]
+        );
+    }
+
+    #[test]
+    fn corrupted_history_file_degrades_to_empty() {
+        let dir = temp_dir("corrupt");
+        let path = dir.0.join("input_history.json");
+        std::fs::write(&path, "][ not json ][").unwrap();
+        set_test_history_path(Some(path));
+
+        assert_eq!(load_history_from_disk(None), Vec::<String>::new());
+    }
+
+    #[test]
+    fn load_trims_to_the_most_recent_cap() {
+        let dir = temp_dir("cap");
+        let path = dir.0.join("input_history.json");
+        let many: Vec<String> = (0..150).map(|i| format!("第{i}条")).collect();
+        std::fs::write(&path, serde_json::to_string(&many).unwrap()).unwrap();
+        set_test_history_path(Some(path));
+
+        let loaded = load_history_from_disk(None);
+        assert_eq!(loaded.len(), INPUT_HISTORY_CAP);
+        assert_eq!(loaded.first().map(String::as_str), Some("第50条"));
+        assert_eq!(loaded.last().map(String::as_str), Some("第149条"));
+    }
+
+    #[test]
+    fn empty_entries_are_dropped_on_load() {
+        let dir = temp_dir("empty-entries");
+        let path = dir.0.join("input_history.json");
+        std::fs::write(&path, r#"["ok", "", "也是有效"]"#).unwrap();
+        set_test_history_path(Some(path));
+
+        assert_eq!(
+            load_history_from_disk(None),
+            vec!["ok".to_string(), "也是有效".to_string()]
+        );
+    }
+
+    #[test]
+    fn missing_parent_dir_is_created_on_save() {
+        let dir = temp_dir("mkdir");
+        let path = dir.0.join("deep/nested/input_history.json");
+        set_test_history_path(Some(path.clone()));
+
+        let mut app = App::new();
+        app.record_history("落盘");
+        assert!(path.exists(), "父目录已创建且文件落盘");
+    }
+}
+
+/// 旁路会话（/btw）：双转录数据源与视图切换（turn 执行在 runtime，无法
+/// headless 驱动——见 execute_side_turn；命令解析语义见下）。
+#[cfg(test)]
+mod btw_side_session_tests {
+    use crate::tui::state::{App, ChatEntry};
+
+    #[test]
+    fn visible_entries_follows_the_view() {
+        let mut app = App::new();
+        app.entries.push(ChatEntry::System("主线消息".into()));
+
+        assert!(matches!(
+            app.visible_entries().first(),
+            Some(ChatEntry::System(s)) if s == "主线消息"
+        ));
+
+        app.side_entries.push(ChatEntry::System("旁路消息".into()));
+        app.side_view = true;
+        assert!(matches!(
+            app.visible_entries().first(),
+            Some(ChatEntry::System(s)) if s == "旁路消息"
+        ));
+        // 主转录不受影响。
+        assert!(matches!(
+            app.entries.first(),
+            Some(ChatEntry::System(s)) if s == "主线消息"
+        ));
+    }
+
+    #[test]
+    fn toggle_requires_an_existing_side_session() {
+        let mut app = App::new();
+        assert!(!app.toggle_side_view(), "空旁路会话不给切换");
+        assert!(!app.side_view);
+
+        app.side_entries.push(ChatEntry::System("旁路".into()));
+        assert!(app.toggle_side_view());
+        assert!(app.side_view);
+        assert!(app.toggle_side_view());
+        assert!(!app.side_view);
+    }
+
+    #[test]
+    fn discard_clears_transcript_and_exits_the_view() {
+        let mut app = App::new();
+        app.side_entries.push(ChatEntry::System("旁路".into()));
+        app.side_view = true;
+
+        app.discard_side_session();
+
+        assert!(app.side_entries.is_empty());
+        assert!(!app.side_view);
+    }
+
+    #[test]
+    fn view_switch_resets_scroll_offset() {
+        let mut app = App::new();
+        app.chat_scroll = 5;
+        app.side_entries.push(ChatEntry::System("旁路".into()));
+
+        app.toggle_side_view();
+
+        assert_eq!(app.chat_scroll, 0, "切换视图回到底部");
+        assert_eq!(app.chat_scroll_limit, 0);
+    }
+}
+
+/// /btw 命令解析（cmd_btw 的纯逻辑面；turn 执行在 runtime）。
+#[cfg(test)]
+mod btw_command_tests {
+    use crate::tui::app::commands::parse_btw;
+
+    #[test]
+    fn parses_ask_discard_and_help() {
+        assert!(
+            matches!(parse_btw("/btw 这个错误怎么回事"), crate::tui::app::commands::BtwAction::Ask(p) if p == "这个错误怎么回事")
+        );
+        assert!(
+            matches!(parse_btw("/btw   带空格的问题  "), crate::tui::app::commands::BtwAction::Ask(p) if p == "带空格的问题")
+        );
+        assert!(matches!(
+            parse_btw("/btw discard"),
+            crate::tui::app::commands::BtwAction::Discard
+        ));
+        assert!(matches!(
+            parse_btw("/btw"),
+            crate::tui::app::commands::BtwAction::Help
+        ));
+        assert!(matches!(
+            parse_btw("/btw help"),
+            crate::tui::app::commands::BtwAction::Help
+        ));
+    }
+
+    #[test]
+    fn bare_discard_prefix_is_not_a_question() {
+        // "/btw discarded" 这类以 discard 为前缀的词按提问处理（trim 后
+        // 精确匹配才算子命令）。
+        assert!(matches!(
+            parse_btw("/btw discard this later"),
+            crate::tui::app::commands::BtwAction::Ask(p) if p == "discard this later"
+        ));
+    }
+}

@@ -56,6 +56,30 @@ enabled = false
 tools  = ["read_file", "ls", "glob", "grep"]   # 只接受 registry 中的只读工具
 include_mcp = false   # true 时 MCP 按需披露目录的工具也挂进沙箱(切片 4)
 
+# Chat 输入交互（[chat] 段）。TUI「下一步建议」：turn 结束且输入为空时，
+# 输入框灰色推荐一条「可能想说的下一句」（如「运行测试，验证以上修改」），
+# Tab 整句填入；任意打字即失效。规则本地推导，零成本零延迟。默认开。
+[chat]
+prompt_suggestions = true
+# 模型生成建议（默认关）：在规则建议之上，turn 结束后后台用当前模型生成
+# 「下一个可能的输入」异步回传（8s 超时；只做占位，不进自动驾驶链）。
+# 开启后每轮多一次轻量模型调用，成本需知情评估。
+model_suggestions = false
+
+# 任务级恢复点（[checkpoint] 段）。auto：turn 结束有文件改动时自动打本地
+# git tag（dtcloud/cp-*，不随 push 上远端），可用 /checkpoint restore 回滚。
+[checkpoint]
+auto = true
+
+# TUI 界面（[ui] 段）：状态栏「信息展示」段逐段开关（交互反馈段——turn
+# 状态、模式、活动标记——常驻不可关）。全部默认开。
+# status_shortcuts：快捷键提示栏（Tab Mode · ^B Explorer · …）。
+# status_git：Git 分支段（⎇ branch）。status_tokens：右侧 tokens+耗时。
+[ui]
+status_shortcuts = true
+status_git       = true
+status_tokens    = true
+
 [permissions]
 mode  = "ask"                 # ask|allow|deny
 deny  = ["Bash(rm -rf*)", "Bash(git push*)"]
