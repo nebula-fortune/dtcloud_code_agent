@@ -291,6 +291,23 @@ impl Default for GuardianConfig {
     }
 }
 
+/// TUI 界面配置（`[ui]` 段）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiConfig {
+    /// 状态栏快捷键提示栏（`Tab Mode · ^B Explorer · …`）。关掉可给
+    /// 分支名 / 长路径 / 自动驾驶标记腾出空间。
+    #[serde(default = "default_true")]
+    pub status_shortcuts: bool,
+}
+
+impl Default for UiConfig {
+    fn default() -> Self {
+        Self {
+            status_shortcuts: true,
+        }
+    }
+}
+
 /// Goal Mode configuration (MiMo Goal/Stop Condition verification).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GoalConfig {

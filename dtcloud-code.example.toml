@@ -56,6 +56,11 @@ enabled = false
 tools  = ["read_file", "ls", "glob", "grep"]   # 只接受 registry 中的只读工具
 include_mcp = false   # true 时 MCP 按需披露目录的工具也挂进沙箱(切片 4)
 
+# TUI 界面（[ui] 段）。status_shortcuts：状态栏快捷键提示栏
+# （Tab Mode · ^B Explorer · …）；关掉可给分支名/长路径腾出空间。
+[ui]
+status_shortcuts = true
+
 [permissions]
 mode  = "ask"                 # ask|allow|deny
 deny  = ["Bash(rm -rf*)", "Bash(git push*)"]

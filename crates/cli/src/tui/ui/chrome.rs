@@ -335,28 +335,32 @@ pub(super) fn render_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
         ));
     }
 
-    // ── 快捷键栏 (VS Code 风格) ──
-    let shortcuts = [
-        ("Tab", "Mode"),
-        ("^B", "Explorer"),
-        ("^J", "Panel"),
-        ("^O", "Changes"),
-        ("^H", "Help"),
-        ("^T", "Theme"),
-        ("^V", "Paste"),
-    ];
     let dim_hint = Style::default().fg(theme::dim());
-    let key_style = Style::default()
-        .fg(theme::dim())
-        .add_modifier(Modifier::BOLD);
 
-    left.push(pipe.clone());
-    for (i, (key, label)) in shortcuts.iter().enumerate() {
-        if i > 0 {
-            left.push(Span::styled(" ", dim_hint));
+    // ── 快捷键栏 (VS Code 风格) ──
+    // [ui].status_shortcuts = false 时整段隐藏（给分支名 / 长路径腾空间）。
+    if app.show_status_shortcuts {
+        let shortcuts = [
+            ("Tab", "Mode"),
+            ("^B", "Explorer"),
+            ("^J", "Panel"),
+            ("^O", "Changes"),
+            ("^H", "Help"),
+            ("^T", "Theme"),
+            ("^V", "Paste"),
+        ];
+        let key_style = Style::default()
+            .fg(theme::dim())
+            .add_modifier(Modifier::BOLD);
+
+        left.push(pipe.clone());
+        for (i, (key, label)) in shortcuts.iter().enumerate() {
+            if i > 0 {
+                left.push(Span::styled(" ", dim_hint));
+            }
+            left.push(Span::styled(*key, key_style));
+            left.push(Span::styled(format!(" {label}"), dim_hint));
         }
-        left.push(Span::styled(*key, key_style));
-        left.push(Span::styled(format!(" {label}"), dim_hint));
     }
 
     // 右侧: tokens + 耗时

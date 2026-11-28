@@ -577,6 +577,11 @@ fn merge_into(base: &mut Config, overlay: Config) {
     if overlay.goal.judge_enabled || !overlay.goal.judge_model.is_empty() {
         base.goal = overlay.goal;
     }
+    // [ui]：任一字段偏离默认即整体覆盖（status_shortcuts 默认开）。新增
+    // config 段必须在此补合并规则，否则加载层静默丢弃（!148 实爆教训）。
+    if overlay.ui != crate::types::UiConfig::default() {
+        base.ui = overlay.ui;
+    }
     if !overlay.plugins.is_empty() {
         base.plugins = overlay.plugins;
     }
@@ -850,6 +855,25 @@ mod tests {
         assert!(base.telemetry.enabled);
         assert_eq!(base.telemetry.otlp_endpoint, "http://127.0.0.1:4318");
         assert_eq!(base.telemetry.export_interval_secs, 60);
+    }
+
+    #[test]
+    fn test_merge_into_ui_only_when_deviating() {
+        // [ui].status_shortcuts 默认开：默认段零动作；显式关闭才整体覆盖。
+        let mut base = Config {
+            ui: crate::types::UiConfig {
+                status_shortcuts: true,
+            },
+            ..Default::default()
+        };
+        merge_into(&mut base, Config::default());
+        assert!(base.ui.status_shortcuts);
+
+        let mut overlay = Config::default();
+        overlay.ui.status_shortcuts = false;
+        let mut base = Config::default();
+        merge_into(&mut base, overlay);
+        assert!(!base.ui.status_shortcuts);
     }
 
     fn unique_tmp_dir(label: &str) -> std::path::PathBuf {

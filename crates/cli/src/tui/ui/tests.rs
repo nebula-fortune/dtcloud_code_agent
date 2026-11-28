@@ -188,3 +188,51 @@ mod sidebar_render_tests {
         assert!(!screen.contains("READY"), "{screen}");
     }
 }
+
+/// [ui].status_shortcuts：快捷键提示栏可整体隐藏（给分支名/长路径腾空间）。
+#[cfg(test)]
+mod status_shortcuts_tests {
+    use super::super::render;
+    use crate::tui::state::{App, SidebarMode};
+    use ratatui::{backend::TestBackend, Terminal};
+
+    fn render_text(width: u16, height: u16, app: &mut App) -> String {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|frame| render(frame, app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|row| {
+                (0..width)
+                    .map(|col| buffer[(col, row)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn shortcuts_bar_is_visible_by_default() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+
+        let screen = render_text(100, 24, &mut app);
+
+        assert!(screen.contains("Mode"), "{screen}");
+        assert!(screen.contains("Explorer"), "{screen}");
+    }
+
+    #[test]
+    fn shortcuts_bar_hides_when_disabled() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.show_status_shortcuts = false;
+
+        let screen = render_text(100, 24, &mut app);
+
+        assert!(!screen.contains("Explorer"), "{screen}");
+        assert!(!screen.contains("Theme"), "{screen}");
+        // 右侧字段不受影响。
+        assert!(screen.contains("tokens"), "{screen}");
+    }
+}

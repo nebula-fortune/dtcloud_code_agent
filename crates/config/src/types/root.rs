@@ -69,6 +69,10 @@ pub struct Config {
     #[serde(default)]
     pub goal: GoalConfig,
 
+    /// TUI 界面设置（`[ui]` 段，见 [`UiConfig`]）：状态栏构成等。
+    #[serde(default)]
+    pub ui: UiConfig,
+
     /// Auto-distill settings (session-start trigger, 对标 MiMo
     /// `auto-dream.ts`). Manual `/distill` is unaffected.
     #[serde(default)]

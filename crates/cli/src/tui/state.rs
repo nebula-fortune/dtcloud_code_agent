@@ -773,6 +773,9 @@ pub struct App {
     pub active_tool: Option<(String, std::time::Instant)>,
     /// Session start instant, for the elapsed-time field.
     pub session_start: Option<std::time::Instant>,
+    /// 状态栏快捷键提示栏（`[ui].status_shortcuts`，默认开）。关掉可给
+    /// 分支名 / 长路径腾出空间。
+    pub show_status_shortcuts: bool,
     /// Optional thinking start time (when the agent is processing). Set before
     /// `run_agent_turn`, cleared after. Used to render the "🤔 思考中..." indicator
     /// with a live elapsed-time clock.
@@ -930,6 +933,7 @@ impl App {
             tokens_used: 0,
             active_tool: None,
             session_start: None,
+            show_status_shortcuts: true,
             thinking_at: None,
             git_branch: String::new(),
             yolo: false,
