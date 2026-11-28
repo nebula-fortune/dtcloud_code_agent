@@ -683,6 +683,22 @@ mod history_persistence_tests {
     }
 
     #[test]
+    fn without_an_injected_path_nothing_is_persisted_or_read() {
+        // 单测里没有注入路径：既不写真实数据目录，也不读。此前
+        // history_dedupes_consecutive_and_caps_at_100 这类用例会把夹具写进
+        // 真实的 ~/.dtcloud-code/input_history.json。
+        set_test_history_path(None);
+        let mut app = App::new();
+        app.record_history("不该落到任何地方的输入");
+
+        assert!(app.input_history.len() == 1, "内存历史照常工作");
+        assert!(
+            load_history_from_disk(None).is_empty(),
+            "没有注入路径就没有落盘"
+        );
+    }
+
+    #[test]
     fn load_trims_to_the_most_recent_cap() {
         let dir = temp_dir("cap");
         let path = dir.0.join("input_history.json");
@@ -823,5 +839,56 @@ mod btw_command_tests {
             parse_btw("/btw discard this later"),
             crate::tui::app::commands::BtwAction::Ask(p) if p == "discard this later"
         ));
+    }
+}
+
+/// Ctrl+/ 切换键在不同终端下的到达形态（`keys::is_side_view_toggle`）。
+/// 形态本身来自 2026-11-28 的 ConPTY 实测与 crossterm 各平台后端的源码，
+/// 见该函数文档。
+#[cfg(test)]
+mod side_view_toggle_key_tests {
+    use crate::tui::app::keys::is_side_view_toggle;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(code, modifiers)
+    }
+
+    #[test]
+    fn windows_arrival_forms_toggle_the_view() {
+        // Windows 传统控制台窗口
+        assert!(is_side_view_toggle(&key(
+            KeyCode::Char('/'),
+            KeyModifiers::CONTROL
+        )));
+        // Windows 伪终端（Windows Terminal / VS Code 等 ConPTY 宿主）
+        assert!(is_side_view_toggle(&key(
+            KeyCode::Char('-'),
+            KeyModifiers::SHIFT | KeyModifiers::CONTROL
+        )));
+    }
+
+    #[test]
+    fn unix_form_follows_the_platform() {
+        // Unix 上 crossterm 把 0x1F 解成 Char('7') + CONTROL，要认；Windows 上
+        // Ctrl+7 是字面字符，不是控制码，不能被劫持。
+        let seven = key(KeyCode::Char('7'), KeyModifiers::CONTROL);
+        assert_eq!(is_side_view_toggle(&seven), cfg!(unix));
+    }
+
+    #[test]
+    fn lookalikes_do_not_toggle() {
+        for (code, modifiers) in [
+            (KeyCode::Char('/'), KeyModifiers::NONE),
+            (KeyCode::Char('/'), KeyModifiers::SHIFT),
+            (KeyCode::Char('-'), KeyModifiers::CONTROL),
+            (KeyCode::Char('-'), KeyModifiers::SHIFT),
+            (KeyCode::Char('_'), KeyModifiers::CONTROL),
+        ] {
+            assert!(
+                !is_side_view_toggle(&key(code, modifiers)),
+                "{code:?} {modifiers:?}"
+            );
+        }
     }
 }

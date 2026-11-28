@@ -773,14 +773,19 @@ fn read_history_at(path: &std::path::Path) -> Vec<String> {
 }
 
 fn history_path(project: Option<&str>) -> Option<std::path::PathBuf> {
+    #[cfg(not(test))]
+    {
+        dtcloud_code_core::util::dtcloud_data_dir().map(|d| d.join(history_file_name(project)))
+    }
+    // 测试里只有显式注入的路径才会落盘：没有注入就不碰任何文件，更不会碰
+    // 真实的 ~/.dtcloud-code（AGENTS.md：测试不得读写真实用户数据）。此前
+    // record_history 的单测没有注入路径，每跑一次测试套件就把真实数据目录
+    // 下的输入历史覆盖成测试夹具。
     #[cfg(test)]
     {
-        let injected = TEST_HISTORY_PATH.with(|p| p.borrow().clone());
-        if let Some(path) = injected {
-            return Some(path);
-        }
+        let _ = project;
+        TEST_HISTORY_PATH.with(|p| p.borrow().clone())
     }
-    dtcloud_code_core::util::dtcloud_data_dir().map(|d| d.join(history_file_name(project)))
 }
 
 /// 启动加载（阻塞小文件读，同 `load_sidebar_mode_from_disk` 惯例）。
@@ -788,23 +793,25 @@ fn history_path(project: Option<&str>) -> Option<std::path::PathBuf> {
 /// 见模块注释）；两者皆缺 / 损坏 → 空历史。
 #[must_use]
 pub(crate) fn load_history_from_disk(project: Option<&str>) -> Vec<String> {
+    #[cfg(not(test))]
+    {
+        dtcloud_code_core::util::dtcloud_data_dir().map_or_else(Vec::new, |dir| {
+            let per_project = project.map(|p| dir.join(history_file_name(Some(p))));
+            match per_project.filter(|path| path.exists()) {
+                Some(path) => read_history_at(&path),
+                None => read_history_at(&dir.join(history_file_name(None))),
+            }
+        })
+    }
+    // 测试：只读显式注入的路径；没有注入就是「没有历史文件」，不读真实
+    // 数据目录。
     #[cfg(test)]
     {
-        let injected = TEST_HISTORY_PATH.with(|p| p.borrow().clone());
-        if let Some(path) = injected {
-            return read_history_at(&path);
-        }
+        let _ = project;
+        TEST_HISTORY_PATH
+            .with(|p| p.borrow().clone())
+            .map_or_else(Vec::new, |path| read_history_at(&path))
     }
-    let Some(dir) = dtcloud_code_core::util::dtcloud_data_dir() else {
-        return Vec::new();
-    };
-    if let Some(p) = project {
-        let per_project = dir.join(history_file_name(Some(p)));
-        if per_project.exists() {
-            return read_history_at(&per_project);
-        }
-    }
-    read_history_at(&dir.join(history_file_name(None)))
 }
 
 /// Application state.

@@ -1,13 +1,39 @@
 //! `impl App`：键盘事件处理（主输入 / picker / skill / help 面板）。
 
 use crate::tui::state::{App, BottomPanelTab, ChatEntry, Mode};
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// PgUp/PgDn 在聊天记录中的滚动步长（与 changes 面板的 10 行对齐）。
 const CHAT_SCROLL_PAGE_LINES: usize = 10;
 
 /// Esc 双击退出的时间窗，与 runtime 空闲 Ctrl+C 的 2 秒判定保持一致。
 const ESC_QUIT_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Ctrl+/——主/旁路视图切换键（MiniMax side conversations 的 /side 键位）。
+///
+/// 用户按的是同一个键，到达 TUI 时却有三种形态：它们在终端里都是同一个
+/// 控制码 0x1F，由各平台的 crossterm 后端各自反推出来。
+/// - Windows 传统控制台窗口：`Char('/')` + CONTROL（按键记录里带着真实的
+///   虚拟键）；
+/// - Windows 伪终端（Windows Terminal、VS Code 集成终端等 ConPTY 宿主）：
+///   conhost 把 0x1F 合成为 `Shift+Ctrl+-`，解出来是 `Char('-')` +
+///   SHIFT | CONTROL（2026-11-28 在 ConPTY 下实测；只认第一种形态时，这些
+///   终端里 Ctrl+/ 完全不触发，旁路视图也就切不回来）；
+/// - Unix：crossterm 把 0x1C..=0x1F 映射成 `Char('4'..='7')` + CONTROL。
+///   这一条只在 Unix 认——Windows 上 Ctrl+7 是字面的 `Char('7')`，不是
+///   控制码。
+pub(crate) fn is_side_view_toggle(key: &KeyEvent) -> bool {
+    if !key.modifiers.contains(KeyModifiers::CONTROL) {
+        return false;
+    }
+    match key.code {
+        KeyCode::Char('/') => true,
+        KeyCode::Char('-') => key.modifiers.contains(KeyModifiers::SHIFT),
+        #[cfg(unix)]
+        KeyCode::Char('7') => true,
+        _ => false,
+    }
+}
 
 impl App {
     /// Handle a key event. Returns `Some(input)` when the user submits a message.

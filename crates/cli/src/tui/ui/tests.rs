@@ -425,3 +425,100 @@ mod side_view_render_tests {
         assert!(!screen.contains("旁路消息"), "{screen}");
     }
 }
+
+/// 系统消息的渲染：SGR 转义解析成样式、按换行分行。
+///
+/// 这两个都是 2026-11-28 在伪终端里跑真实 TUI 才暴露的老问题——转义码被
+/// 当成普通字符逐格排版时，终端把它们吃掉不占宽度，其后的文字就凭空多出
+/// 一段空隙；消息里的换行被当成空白，多行帮助糊成一行。
+#[cfg(test)]
+mod system_message_render_tests {
+    use super::super::render;
+    use crate::tui::state::{App, ChatEntry, SidebarMode};
+    use ratatui::{backend::TestBackend, Terminal};
+
+    fn render_text(width: u16, height: u16, app: &mut App) -> String {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|frame| render(frame, app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|row| {
+                (0..width)
+                    .map(|col| buffer[(col, row)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// CJK 宽字符在 buffer 里每格占两列、逐格拼接时会插入空格；断言前去空白。
+    fn flat(screen: &str) -> String {
+        screen.chars().filter(|c| !c.is_whitespace()).collect()
+    }
+
+    #[test]
+    fn ansi_codes_become_style_not_stray_cells() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.entries.push(ChatEntry::System(
+            "自动驾驶: \x1b[33m关闭\x1b[0m（本轮链 0/10 轮）".into(),
+        ));
+
+        let screen = flat(&render_text(100, 20, &mut app));
+
+        assert!(screen.contains("自动驾驶:关闭（本轮链0/10轮）"), "{screen}");
+        assert!(
+            !screen.contains("33m"),
+            "转义码的字符不能出现在屏幕上：{screen}"
+        );
+        assert!(!screen.contains("[0m"), "{screen}");
+    }
+
+    #[test]
+    fn multi_line_system_message_keeps_its_line_breaks() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.entries.push(ChatEntry::System(
+            "\x1b[1m/btw — 旁路问答\x1b[0m\n  /btw discard   丢弃旁路会话".into(),
+        ));
+
+        let screen = render_text(100, 20, &mut app);
+        let rows: Vec<String> = screen.lines().map(flat).collect();
+        let first = rows
+            .iter()
+            .position(|row| row.contains("旁路问答"))
+            .expect("首行");
+        let second = rows
+            .iter()
+            .position(|row| row.contains("丢弃"))
+            .expect("续行");
+
+        assert_eq!(second, first + 1, "续行紧跟首行，各占一行：{screen}");
+        // 首行带 ▌ 标记，续行用缩进挂在同一条消息下。
+        assert!(rows[first].contains('▌'), "{}", rows[first]);
+        assert!(!rows[second].contains('▌'), "{}", rows[second]);
+        assert!(
+            rows[second].contains("/btwdiscard丢弃旁路会话"),
+            "{}",
+            rows[second]
+        );
+    }
+
+    #[test]
+    fn words_keep_their_spaces_on_screen() {
+        let mut app = App::new();
+        app.sidebar_mode = SidebarMode::Hidden;
+        app.entries.push(ChatEntry::User {
+            content: "what does the budget gate do".to_string(),
+            ts: "17:21".to_string(),
+        });
+
+        let screen = render_text(100, 20, &mut app);
+
+        assert!(
+            screen.contains("what does the budget gate do"),
+            "词间空格必须保留：{screen}"
+        );
+    }
+}

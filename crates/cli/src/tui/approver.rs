@@ -116,6 +116,11 @@ fn prompt_blocking(tool_name: &str, subject: &str, read_only: bool) -> Approval 
     loop {
         if crossterm::event::poll(std::time::Duration::from_millis(200)).unwrap_or(false) {
             if let Ok(crossterm::event::Event::Key(k)) = crossterm::event::read() {
+                // 只认按下：否则这次按键的松开事件会留在队列里，浮层关闭后被
+                // 主循环当成又敲了一次（Windows 上每个键都有松开事件）。
+                if !super::event::is_key_press(&k) {
+                    continue;
+                }
                 use crossterm::event::KeyCode::*;
                 // Enter defaults to "allow once" (matches the original
                 // `read_line` prompt's `[1]` default).
