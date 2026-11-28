@@ -86,6 +86,18 @@ fn repo_root(cwd: &Path) -> Result<PathBuf, String> {
     Ok(PathBuf::from(top.trim()))
 }
 
+/// 自动打点的摘要推导：取 prompt 首行、trim、截 60 字符（字符边界）加省略号。
+/// turn 结束自动打点（TUI）与手动 `/checkpoint` 的摘要共用这一条口径。
+#[must_use]
+pub fn summary_from_prompt(prompt: &str) -> String {
+    let first_line = prompt.lines().next().unwrap_or_default().trim();
+    let mut text: String = first_line.chars().take(60).collect();
+    if first_line.chars().count() > 60 {
+        text.push('…');
+    }
+    text
+}
+
 /// 创建恢复点：打 tag + 追加元数据。返回条目。
 pub fn create_checkpoint(cwd: &Path, summary: &str) -> Result<CheckpointEntry, String> {
     let root = repo_root(cwd)?;
@@ -276,5 +288,35 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let err = create_checkpoint(tmp.path(), "x").unwrap_err();
         assert!(err.contains("git"), "got: {err}");
+    }
+}
+
+#[cfg(test)]
+mod summary_from_prompt_tests {
+    use super::summary_from_prompt;
+
+    #[test]
+    fn takes_the_first_line_and_trims() {
+        assert_eq!(
+            summary_from_prompt("修复登录 bug\n\n详细描述……"),
+            "修复登录 bug"
+        );
+        assert_eq!(summary_from_prompt("  前后有空白  \n第二行"), "前后有空白");
+    }
+
+    #[test]
+    fn truncates_at_sixty_chars_on_char_boundaries() {
+        let long = "测".repeat(80);
+        let summary = summary_from_prompt(&long);
+        assert_eq!(summary.chars().count(), 61, "60 字 + 省略号");
+        assert!(summary.ends_with('…'));
+        let exact = "测".repeat(60);
+        assert_eq!(summary_from_prompt(&exact), exact, "恰好 60 字不截断");
+    }
+
+    #[test]
+    fn empty_prompt_yields_an_empty_summary() {
+        assert_eq!(summary_from_prompt(""), "");
+        assert_eq!(summary_from_prompt("\n\n  "), "");
     }
 }

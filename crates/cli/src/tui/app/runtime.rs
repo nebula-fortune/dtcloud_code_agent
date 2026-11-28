@@ -669,6 +669,34 @@ impl TuiRuntime {
             self.app.suggestion = super::suggestion::next_suggestion(&outcome);
         }
 
+        // ── turn 结束自动 checkpoint（[checkpoint].auto）──
+        // 有文件改动即打本地 tag（dtcloud/cp-*，不随 push 上远端），可
+        // /checkpoint restore 跨多步回滚——自动提交只保单步（/undo），两者互补。
+        // 非git 目录每轮都会失败：错误只进日志，绝不刷会话。
+        if self.config.checkpoint.auto {
+            if let Some(summary) = self.app.turn_summary.as_ref() {
+                if !summary.files_changed.is_empty() {
+                    let cwd =
+                        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+                    // 摘要 = 本轮任务的首行（截 60 字符），对齐 /checkpoint 手动打点
+                    // 的「命令参数」语义。
+                    let text = dtcloud_code_core::checkpoint::summary_from_prompt(user_input);
+                    let result = tokio::task::spawn_blocking(move || {
+                        dtcloud_code_core::checkpoint::create_checkpoint(&cwd, &text)
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(format!("checkpoint task failed: {e}")));
+                    match result {
+                        Ok(entry) => self.app.entries.push(ChatEntry::System(format!(
+                            "⚑ 已自动创建检查点 {}（/checkpoint restore {} 可回滚）",
+                            entry.id, entry.id
+                        ))),
+                        Err(e) => tracing::debug!(error = %e, "auto-checkpoint skipped"),
+                    }
+                }
+            }
+        }
+
         // ── End thinking ──
         // Remove the now-stale Thinking entry.
         self.app

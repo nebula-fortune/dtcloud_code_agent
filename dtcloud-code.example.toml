@@ -62,6 +62,11 @@ include_mcp = false   # true 时 MCP 按需披露目录的工具也挂进沙箱(
 [chat]
 prompt_suggestions = true
 
+# 任务级恢复点（[checkpoint] 段）。auto：turn 结束有文件改动时自动打本地
+# git tag（dtcloud/cp-*，不随 push 上远端），可用 /checkpoint restore 回滚。
+[checkpoint]
+auto = true
+
 [permissions]
 mode  = "ask"                 # ask|allow|deny
 deny  = ["Bash(rm -rf*)", "Bash(git push*)"]

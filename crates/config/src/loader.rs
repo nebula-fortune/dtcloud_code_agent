@@ -583,6 +583,10 @@ fn merge_into(base: &mut Config, overlay: Config) {
     if !overlay.chat.prompt_suggestions {
         base.chat = overlay.chat;
     }
+    // [checkpoint]：同 [chat] 惯例——auto 默认开，显式关闭才整体覆盖。
+    if !overlay.checkpoint.auto {
+        base.checkpoint = overlay.checkpoint;
+    }
     if !overlay.plugins.is_empty() {
         base.plugins = overlay.plugins;
     }
@@ -876,6 +880,23 @@ mod tests {
         let mut base = Config::default();
         merge_into(&mut base, overlay);
         assert!(!base.chat.prompt_suggestions);
+    }
+
+    #[test]
+    fn test_merge_into_checkpoint_only_when_deviating() {
+        // [checkpoint].auto 默认开：默认段零动作；显式关闭才整体覆盖。
+        let mut base = Config {
+            checkpoint: crate::types::CheckpointConfig { auto: true },
+            ..Default::default()
+        };
+        merge_into(&mut base, Config::default());
+        assert!(base.checkpoint.auto);
+
+        let mut overlay = Config::default();
+        overlay.checkpoint.auto = false;
+        let mut base = Config::default();
+        merge_into(&mut base, overlay);
+        assert!(!base.checkpoint.auto);
     }
 
     fn unique_tmp_dir(label: &str) -> std::path::PathBuf {

@@ -315,7 +315,7 @@ pub struct GoalConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatConfig {
     /// TUI「下一步建议」（对标 MiniMax Code `promptSuggestion`）：turn 结束
-    /// 且输入框为空时，灰色推荐一条「可能想说的下一句」，Tab 整句填入；
+    /// 且输入为空时，灰色推荐一条「可能想说的下一句」，Tab 整句填入；
     /// 任意打字即失效。规则引擎本地生成，零成本零延迟。
     #[serde(default = "default_true")]
     pub prompt_suggestions: bool,
@@ -326,6 +326,22 @@ impl Default for ChatConfig {
         Self {
             prompt_suggestions: true,
         }
+    }
+}
+
+/// 任务级恢复点配置（`[checkpoint]` 段，见 `core::checkpoint`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckpointConfig {
+    /// turn 结束自动打点（本地 git tag `dtcloud/cp-*`，不随 push 上远端）：
+    /// 有文件改动且 turn 有终态时打点，可 `/checkpoint restore` 回滚。
+    /// 默认开；tag 只进本地仓库，嫌多可关。
+    #[serde(default = "default_true")]
+    pub auto: bool,
+}
+
+impl Default for CheckpointConfig {
+    fn default() -> Self {
+        Self { auto: true }
     }
 }
 

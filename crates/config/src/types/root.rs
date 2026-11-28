@@ -74,6 +74,10 @@ pub struct Config {
     #[serde(default)]
     pub chat: ChatConfig,
 
+    /// 任务级恢复点设置（`[checkpoint]` 段，见 [`CheckpointConfig`]）。
+    #[serde(default)]
+    pub checkpoint: CheckpointConfig,
+
     /// Auto-distill settings (session-start trigger, 对标 MiMo
     /// `auto-dream.ts`). Manual `/distill` is unaffected.
     #[serde(default)]
