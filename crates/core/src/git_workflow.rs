@@ -603,6 +603,13 @@ pub fn summarize_from(model_text: &str) -> String {
         let mut chars = first_line.char_indices().peekable();
         let mut boundary_end: Option<usize> = None;
         while let Some((idx, c)) = chars.next() {
+            // 全角终止符（。！？）遇到即是句子边界：中文句子之间不加空格，
+            // 下面「后面必须是空白」的规则对它永远不成立；不单独处理的话，
+            // 整个首行都会被当成标题，再被补一个 ASCII 句点（「……文件。.」）。
+            if matches!(c, '。' | '！' | '？') {
+                boundary_end = Some(idx + c.len_utf8());
+                break;
+            }
             if matches!(c, '.' | '!' | '?') {
                 // Consume any consecutive terminators (cluster: "!!!", "?!", "...").
                 let mut end = idx + c.len_utf8();
@@ -642,7 +649,7 @@ pub fn summarize_from(model_text: &str) -> String {
     let ends_with_punct = trimmed
         .chars()
         .next_back()
-        .is_some_and(|c| matches!(c, '.' | '!' | '?'));
+        .is_some_and(|c| matches!(c, '.' | '!' | '?') || matches!(c, '。' | '！' | '？'));
     let with_punct = if ends_with_punct {
         trimmed.to_string()
     } else {
@@ -1029,5 +1036,40 @@ mod push_auto_tests {
             Ok(PushOutcome::Failed(msg)) => assert!(!msg.is_empty()),
             other => panic!("expected Failed, got {other:?}"),
         }
+    }
+}
+
+/// 提交摘要对中文的识别（`summarize_from`）。
+#[cfg(test)]
+mod summarize_tests {
+    use super::summarize_from;
+
+    #[test]
+    fn cjk_full_width_terminators_end_the_sentence() {
+        // 以前只认 ASCII 的 . ! ?：中文句子既切不出第一句，又会在句尾再补
+        // 一个「.」（「……问候文件。.」）。
+        assert_eq!(
+            summarize_from("我来创建一个问候文件。"),
+            "我来创建一个问候文件。"
+        );
+        assert_eq!(
+            summarize_from("我创建了文件。接下来运行测试。"),
+            "我创建了文件。"
+        );
+        assert_eq!(summarize_from("搞定了！后面还有话"), "搞定了！");
+        assert_eq!(summarize_from("要不要重启？随便"), "要不要重启？");
+    }
+
+    #[test]
+    fn ascii_rules_are_unchanged() {
+        assert_eq!(
+            summarize_from("Add the greeting file. Then test it."),
+            "Add the greeting file."
+        );
+        assert_eq!(
+            summarize_from("touch hello.txt and stop"),
+            "touch hello.txt and stop."
+        );
+        assert_eq!(summarize_from("   "), "");
     }
 }
