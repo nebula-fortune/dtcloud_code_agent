@@ -7,6 +7,7 @@ import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { useChat } from "../../hooks/useChat";
 import { branchSession } from "../../lib/api";
+import { useNextStepSuggestion } from "@dtcloud/shared-ui/hooks/useNextStepSuggestion";
 import type { ChangeView } from "@dtcloud/shared-ui/components/chat/ChatPanel";
 
 interface Props {
@@ -48,6 +49,8 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
   const { t } = useTranslation();
   const chat = useChat(sessionId);
   const { send } = chat;
+  // 下一步建议（[chat] 规则引擎 TS 镜像）：turn 落定后占位推荐，Tab 填入。
+  const { suggestion, consumeSuggestion } = useNextStepSuggestion(chat);
   const [branchingSeq, setBranchingSeq] = useState<number | null>(null);
   const branchingSeqRef = useRef<number | null>(null);
   const [branchError, setBranchError] = useState<string | null>(null);
@@ -151,7 +154,10 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
       queuePreviewPosition="below-input"
       input={
         <InputArea
-          onSend={send}
+          onSend={(text) => {
+            consumeSuggestion();
+            send(text);
+          }}
           onStop={chat.stop}
           streaming={chat.streaming}
           draftRequest={draftRequest}
@@ -159,6 +165,8 @@ export function ChatPanel({ sessionId, onNewSession, onSessionBranched, draftReq
           queuedCount={chat.pendingQueue.length}
           commands={COMMANDS}
           searchFiles={searchFiles}
+          suggestion={suggestion}
+          onSuggestionConsumed={consumeSuggestion}
         />
       }
     />

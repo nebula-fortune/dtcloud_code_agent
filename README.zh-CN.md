@@ -18,6 +18,7 @@
 - **Prompt 缓存断点(Anthropic)。** Claude 类 provider 在三个稳定边界注入 `cache_control: ephemeral` 断点——system、最后一个工具(工具只增不减)、最后一条消息——稳定前缀跨轮保活(写入 1.25×、命中 0.1×)。兼容代理不认该字段时:`[providers.<name>.extra] disable_cache_control = true`。
 - **权限与沙箱。** 每次调用门控：拒绝 > 询问 > 允许 > 回退。文件写入限制、禁止读取、Bash 安全。
 - **桌面 GUI。** Tauri v2 + React + Tailwind CSS，VSCode 风格界面（TitleBar/ActivityBar/面板系统）。
+- **下一步建议（桌面/WebUI）。** turn 结束且输入为空时，聊天输入框占位灰显一条「可能想说的下一句」（本地规则从本轮结果推导——改动未验证推荐跑测试、命令失败推荐修复、任务被取消推荐继续），Tab 整句填入，打字即失效；建议仅在占位层，不会自动发送。
 - **多 Provider 管理。** 同时管理多个模型提供商（DeepSeek/GLM/Qwen/Claude/通义等），per-provider 模型选择与切换。
 - **内置技能。** 8 个预装技能（DTCloud 与 dt_frame 各三个：模块开发、开发服务器管理、环境搭建；另有代码审查、安全审查），Skills 引擎支持自定义扩展。
 - **空闲缓存预热(Anthropic)。** `[agent] cache_warming = true`(默认关)后,turn 结束的空闲期每 4 分钟以同前缀 `max_tokens=1` 请求触碰缓存——每次约 0.1× 读价(TTL 过期后重建则要 1.25× 写价);新 turn 开始或空闲约 32 分钟后自动停止;extended thinking 开启时跳过。
