@@ -58,11 +58,15 @@ pub(super) fn render_input(f: &mut Frame, app: &App, area: Rect) {
 
     // Place cursor. `cursor_pos` is a BYTE offset (String's native unit, used
     // for insert/remove in app.rs), but the terminal cursor moves by DISPLAY
-    // COLUMNS. For multibyte chars (中文/emoji) byte count > column count, so
-    // we must convert via the Unicode display width of the text before the
-    // cursor — otherwise the cursor drifts ahead of the typed text.
+    // ROW+COLUMN. Multi-line drafts (Shift/Ctrl+Enter / multi-line paste):
+    // row = newlines before the cursor; col = display width of the current
+    // line's prefix (multibyte 中文/emoji handled via width). NOTE: a single
+    // line wider than the box still wraps and drifts the hardware cursor
+    // (pre-existing limitation).
     let cursor_pos = app.cursor_pos.min(app.input.len());
     let prefix = &app.input[..cursor_pos];
-    let cursor_col = UnicodeWidthStr::width(prefix);
-    f.set_cursor_position((area.x + 1 + cursor_col as u16, area.y + 1));
+    let cursor_row = prefix.matches('\n').count() as u16;
+    let line_start = prefix.rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let cursor_col = UnicodeWidthStr::width(&prefix[line_start..]);
+    f.set_cursor_position((area.x + 1 + cursor_col as u16, area.y + 1 + cursor_row));
 }

@@ -1,5 +1,6 @@
 //! TUI application: key handling, event loop, and agent integration.
 
+mod autopilot;
 mod commands;
 mod helpers;
 mod keys;

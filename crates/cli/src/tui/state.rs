@@ -13,6 +13,9 @@ fn now_ts() -> String {
     Local::now().format("%H:%M").to_string()
 }
 
+/// 输入历史上限（条）。会话内存级，超限丢最旧。
+pub(crate) const INPUT_HISTORY_CAP: usize = 100;
+
 /// Cross-process task status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskStatus {
@@ -713,6 +716,10 @@ impl Default for HelpPanel {
     }
 }
 
+/// 自动驾驶链的默认轮数上限（`/autopilot max <N>` 可调）。每轮 turn 是完整
+/// 的 agent 运行（含工具调用），上限防失控烧 token；比 /loop 的 100 收紧。
+pub(crate) const AUTOPILOT_DEFAULT_MAX_TURNS: u32 = 10;
+
 /// Application state.
 pub struct App {
     pub entries: Vec<ChatEntry>,
@@ -724,6 +731,23 @@ pub struct App {
     /// （[`App::invalidate_suggestion`]）——用户删回空格也不该再看到被自己
     /// 无视过的旧建议。
     pub suggestion: Option<String>,
+    /// 自动驾驶模式（`/autopilot`）：开启时 turn 结束的推荐**不再等 Tab**，
+    /// 直接作为下一轮输入执行；每轮落定后把本轮自动提交推上远端
+    /// （master/main 拒推），直到无建议 / 失败 / 取消 / 轮数上限。
+    pub autopilot: bool,
+    /// 本条自动驾驶链已执行的轮数（链从用户提交开始计；达上限停链）。
+    pub autopilot_turns: u32,
+    /// 本条链的轮数上限（`/autopilot max <N>` 可调）。每轮 turn 是完整的
+    /// agent 运行，上限防失控烧 token；同 /loop 的默认轮数思想，收紧到 10。
+    pub autopilot_max: u32,
+    /// 已提交输入的历史（会话内存级，最新在后；上限 [`INPUT_HISTORY_CAP`]，
+    /// 连续去重）。↑↓ 浏览，不落盘（MiniMax 的跨会话草稿恢复是后续项）。
+    pub input_history: Vec<String>,
+    /// 历史浏览态：`Some(i)` = 正在查看 `input_history[i]`；`None` = 输入的
+    /// 是草稿。
+    pub input_history_pos: Option<usize>,
+    /// 进入历史浏览态前的草稿（Down 回到底时恢复）。
+    pub input_draft: String,
     /// Vertical scroll offset of the chat transcript (0 = tail / newest).
     /// Increases as the user scrolls up through history (mouse wheel / PgUp).
     pub chat_scroll: usize,
@@ -917,6 +941,77 @@ impl App {
         self.suggestion = None;
     }
 
+    /// 提交成功后记录历史（`input` 为 trim 后的提交文本）：连续去重，
+    /// 超上限丢最旧；退出浏览态。
+    pub(crate) fn record_history(&mut self, input: &str) {
+        if input.is_empty() {
+            return;
+        }
+        if self.input_history.last().is_some_and(|last| last == input) {
+            self.input_history_pos = None;
+            self.input_draft.clear();
+            return;
+        }
+        self.input_history.push(input.to_string());
+        if self.input_history.len() > INPUT_HISTORY_CAP {
+            self.input_history.remove(0);
+        }
+        self.input_history_pos = None;
+        self.input_draft.clear();
+    }
+
+    /// ↑：往回翻历史。首次进入浏览态时把当前草稿存起来。
+    pub(crate) fn history_prev(&mut self) {
+        if self.input_history.is_empty() {
+            return;
+        }
+        let new_pos = match self.input_history_pos {
+            // 不在浏览态：存草稿，跳到最近一条。
+            None => {
+                self.input_draft = std::mem::take(&mut self.input);
+                self.input_history.len() - 1
+            }
+            Some(pos) if pos > 0 => pos - 1,
+            Some(_) => return, // 已是最旧一条
+        };
+        self.input_history_pos = Some(new_pos);
+        self.input = self.input_history[new_pos].clone();
+        self.cursor_pos = self.input.len();
+        self.invalidate_suggestion();
+    }
+
+    /// ↓：往前翻；翻过最近一条时恢复草稿、退出浏览态。
+    pub(crate) fn history_next(&mut self) {
+        let Some(pos) = self.input_history_pos else {
+            return;
+        };
+        if pos + 1 >= self.input_history.len() {
+            self.input_history_pos = None;
+            self.input = std::mem::take(&mut self.input_draft);
+        } else {
+            self.input_history_pos = Some(pos + 1);
+            self.input = self.input_history[pos + 1].clone();
+        }
+        self.cursor_pos = self.input.len();
+        self.invalidate_suggestion();
+    }
+
+    /// 任何对输入的直接编辑（打字 / 删除 / 粘贴）退出历史浏览态：当前文本
+    /// 留在输入框作为草稿，浏览游标清掉（下次 Up 重新存草稿）。
+    pub(crate) fn exit_history_browsing(&mut self) {
+        self.input_history_pos = None;
+        self.input_draft.clear();
+    }
+
+    /// 输入区建议高度（行）：内容行数（显式换行数 + 1）+ 边框 2 行，下限 4
+    /// （现状高度），上限 9 防止超长草稿吞掉聊天区。单条超长行自身仍会
+    /// Wrap——光标对显式换行是行列精确的，对自动折行维持既有偏差。
+    #[must_use]
+    pub fn input_row_count(&self) -> u16 {
+        let lines = self.input.matches('\n').count() as u16 + 1;
+        (lines + 2).clamp(4, 9)
+    }
+
     pub fn new() -> Self {
         Self {
             entries: Vec::new(),
@@ -924,6 +1019,12 @@ impl App {
             cursor_pos: 0,
             input_focused: true,
             suggestion: None,
+            autopilot: false,
+            autopilot_turns: 0,
+            autopilot_max: AUTOPILOT_DEFAULT_MAX_TURNS,
+            input_history: Vec::new(),
+            input_history_pos: None,
+            input_draft: String::new(),
             chat_scroll: 0,
             chat_scroll_limit: 0,
             should_quit: false,

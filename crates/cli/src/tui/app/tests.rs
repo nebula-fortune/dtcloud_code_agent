@@ -450,3 +450,159 @@ mod prompt_suggestion_keys_tests {
         assert_eq!(app.input, "");
     }
 }
+
+/// 自动驾驶状态字段与开关（命令入口 /autopilot；链决策矩阵在 autopilot.rs）。
+#[cfg(test)]
+mod autopilot_state_tests {
+    use crate::tui::state::{App, AUTOPILOT_DEFAULT_MAX_TURNS};
+
+    #[test]
+    fn defaults_are_off_with_a_ten_turn_cap() {
+        let app = App::new();
+        assert!(!app.autopilot);
+        assert_eq!(app.autopilot_turns, 0);
+        assert_eq!(app.autopilot_max, AUTOPILOT_DEFAULT_MAX_TURNS);
+        assert_eq!(app.autopilot_max, 10);
+    }
+}
+
+/// 多行输入（Shift/Ctrl+Enter 换行）与输入历史（↑↓ 浏览、草稿保留）。
+#[cfg(test)]
+mod multiline_history_tests {
+    use crate::tui::state::App;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(code, modifiers)
+    }
+
+    #[test]
+    fn shift_enter_inserts_a_newline_instead_of_submitting() {
+        let mut app = App::new();
+        app.input = "第一行".into();
+        app.cursor_pos = app.input.len();
+
+        app.handle_key(key(KeyCode::Enter, KeyModifiers::SHIFT));
+
+        assert!(app.input.ends_with('\n'), "换行已插入");
+        assert_eq!(app.cursor_pos, app.input.len());
+        // 无提交：会话里没有新的 user entry。
+        assert!(app
+            .entries
+            .iter()
+            .all(|e| !matches!(e, crate::tui::state::ChatEntry::User { .. })));
+    }
+
+    #[test]
+    fn ctrl_enter_also_inserts_a_newline() {
+        let mut app = App::new();
+        app.handle_key(key(KeyCode::Enter, KeyModifiers::CONTROL));
+        assert_eq!(app.input, "\n");
+    }
+
+    #[test]
+    fn plain_enter_submits_the_whole_multiline_draft() {
+        let mut app = App::new();
+        app.input = "第一行\n第二行".into();
+
+        let submitted = app.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert_eq!(submitted.as_deref(), Some("第一行\n第二行"));
+        assert_eq!(
+            app.input_history.last().map(String::as_str),
+            Some("第一行\n第二行"),
+            "多行草稿整条进历史"
+        );
+    }
+
+    #[test]
+    fn input_box_grows_with_explicit_newlines_and_clamps() {
+        let mut app = App::new();
+        assert_eq!(app.input_row_count(), 4, "空输入维持现状高度");
+        // 两行在现状 4 行框（内容 2 行）里正好放下：高度不变。
+        app.input = "a\nb".into();
+        assert_eq!(app.input_row_count(), 4);
+        // 第 3 行起增高。
+        app.input = "a\nb\nc".into();
+        assert_eq!(app.input_row_count(), 5);
+        let many = "\n".repeat(50);
+        app.input = many;
+        assert_eq!(app.input_row_count(), 9, "上限钳制");
+    }
+
+    #[test]
+    fn up_down_browse_history_with_draft_roundtrip() {
+        let mut app = App::new();
+        app.record_history("第一条");
+        app.record_history("第二条");
+        app.input = "草稿".into();
+
+        // ↑ 进入浏览态：存草稿，先看到最近一条。
+        app.handle_key(key(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.input, "第二条");
+        assert_eq!(app.input_draft, "草稿");
+
+        // 再 ↑：更旧一条。
+        app.handle_key(key(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.input, "第一条");
+
+        // ↓ 回到最近一条，再 ↓ 恢复草稿并退出浏览态。
+        app.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.input, "第二条");
+        app.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.input, "草稿");
+        assert_eq!(app.input_history_pos, None);
+    }
+
+    #[test]
+    fn editing_while_browsing_exits_browse_mode() {
+        let mut app = App::new();
+        app.record_history("第一条");
+        app.record_history("第二条");
+        app.handle_key(key(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.input_history_pos, Some(1));
+
+        app.handle_key(key(KeyCode::Char('x'), KeyModifiers::NONE));
+
+        assert_eq!(app.input_history_pos, None, "编辑即退出浏览态");
+        assert_eq!(app.input, "第二条x");
+        // 再 ↑ 重新进入浏览态：先保存当前文本为草稿。
+        app.handle_key(key(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.input_draft, "第二条x");
+        assert_eq!(app.input, "第二条");
+    }
+
+    #[test]
+    fn history_dedupes_consecutive_and_caps_at_100() {
+        let mut app = App::new();
+        app.record_history("同一条");
+        app.record_history("同一条");
+        app.record_history("另一条");
+        app.record_history("另一条");
+        assert_eq!(
+            app.input_history,
+            vec!["同一条".to_string(), "另一条".to_string()]
+        );
+
+        for i in 0..150 {
+            app.record_history(&format!("第{i}条"));
+        }
+        assert_eq!(
+            app.input_history.len(),
+            crate::tui::state::INPUT_HISTORY_CAP
+        );
+        assert_eq!(
+            app.input_history.last().map(String::as_str),
+            Some("第149条"),
+            "超限丢最旧"
+        );
+    }
+
+    #[test]
+    fn up_is_a_noop_without_history() {
+        let mut app = App::new();
+        app.handle_key(key(KeyCode::Up, KeyModifiers::NONE));
+        assert!(app.input.is_empty());
+        assert_eq!(app.input_history_pos, None);
+    }
+}

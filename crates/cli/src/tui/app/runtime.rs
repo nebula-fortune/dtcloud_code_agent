@@ -282,7 +282,10 @@ impl TuiRuntime {
             match self.dispatch_user_input(&user_input).await? {
                 super::commands::InputFlow::Handled => Ok(LoopFlow::Continue),
                 super::commands::InputFlow::AgentTurn => {
+                    // 用户提交 = 新一条自动驾驶链（auto 轮数从 0 起计）。
+                    self.app.autopilot_turns = 0;
                     self.execute_turn(&user_input).await?;
+                    self.run_autopilot().await?;
                     Ok(LoopFlow::CheckQuit)
                 }
             }
@@ -351,8 +354,9 @@ impl TuiRuntime {
     }
 
     fn paste_from_clipboard(&mut self) {
-        // 输入被编辑：未填入的建议作废。
+        // 输入被编辑：未填入的建议作废；退出历史浏览态。
         self.app.invalidate_suggestion();
+        self.app.exit_history_browsing();
         // 先尝试粘贴图片（截屏等二进制内容）
         if let Some(image_path) = try_paste_clipboard_image() {
             self.app
@@ -826,5 +830,87 @@ same language as the conversation, no quotes, no explanation, no list.";
         // Refresh task chain tree from registry after each turn.
         self.app.refresh_task_tree();
         Ok(())
+    }
+
+    /// 自动驾驶链（`/autopilot on`）：刚落定的 turn 先推送其自动提交，然后
+    /// 把建议直接作为下一轮输入执行，循环到停止条件（见 `app/autopilot.rs`
+    /// 模块文档：无建议 / 失败 / 取消 / 轮数上限 / 斜杠建议）。
+    ///
+    /// 链内 Esc / Ctrl-C 会取消当前 turn（`run_turn_with_ui` 的 select 路径），
+    /// `Cancelled` 终态在循环顶被识别并停链——用户永远可以用 Esc 叫停。
+    async fn run_autopilot(&mut self) -> anyhow::Result<()> {
+        if !self.app.autopilot {
+            return Ok(());
+        }
+        // 刚落定的这一轮（用户提交的）也可能产生了自动提交——先推。
+        self.push_after_turn().await;
+        loop {
+            let status = self
+                .app
+                .turn_status
+                .unwrap_or(dtcloud_code_core::agent::TurnStatus::Completed);
+            let suggestion = self.app.suggestion.clone();
+            match super::autopilot::autopilot_next(
+                status,
+                suggestion.as_deref(),
+                self.app.autopilot_turns,
+                self.app.autopilot_max,
+            ) {
+                super::autopilot::AutoAction::Stop(note) => {
+                    match note {
+                        // 斜杠建议不自动执行：填回输入框待用户确认。
+                        None => {
+                            if let Some(s) = suggestion {
+                                self.app.input = s;
+                                self.app.cursor_pos = self.app.input.len();
+                            }
+                            self.app.entries.push(ChatEntry::System(
+                                "♾ 建议是斜杠命令，已填入输入框待你确认；自动驾驶停止。".into(),
+                            ));
+                        }
+                        Some(message) => {
+                            self.app.suggestion = None;
+                            self.app
+                                .entries
+                                .push(ChatEntry::System(message.to_string()));
+                        }
+                    }
+                    break;
+                }
+                super::autopilot::AutoAction::Run(suggestion) => {
+                    self.app.suggestion = None;
+                    self.app.autopilot_turns += 1;
+                    self.app.entries.push(ChatEntry::System(format!(
+                        "♾ 自动驾驶 #{}：{suggestion}",
+                        self.app.autopilot_turns
+                    )));
+                    self.execute_turn(&suggestion).await?;
+                    self.push_after_turn().await;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 把本轮的自动提交推上远端（`GitWorkflow::push_auto`，阻塞子进程调用 →
+    /// `spawn_blocking`）。结果只在有意义时打进会话（`autopilot::push_note`）；
+    /// 任何失败都不打断链。
+    async fn push_after_turn(&mut self) {
+        let Some(status) = self.app.turn_status else {
+            return;
+        };
+        if !super::autopilot::should_push_after(status, self.app.turn_summary.as_ref()) {
+            return;
+        }
+        let Some(wf) = self.agent.git_workflow.clone() else {
+            return;
+        };
+        let outcome = tokio::task::spawn_blocking(move || wf.push_auto())
+            .await
+            .unwrap_or_else(|e| Err(format!("push task failed: {e}")))
+            .unwrap_or_else(dtcloud_code_core::git_workflow::PushOutcome::Failed);
+        if let Some(note) = super::autopilot::push_note(&outcome) {
+            self.app.entries.push(ChatEntry::System(note));
+        }
     }
 }
