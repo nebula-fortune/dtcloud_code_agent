@@ -34,6 +34,35 @@ pub(crate) fn build_background_agent(
     dtcloud_code_core::agent::Agent::new(provider, registry, cfg).with_quota_log(quota_log)
 }
 
+/// 旁路会话（/btw）系统提示：快速答疑、简短直接、不执行任务。
+pub(crate) const SIDE_SYSTEM_PROMPT: &str = "你是一个临时旁路会话中的快速答疑助手。开发者正在主线任务进行中提出简短问题——回答保持简短直接（优先几句话，必要时给一小段代码或一个文件引用），不要主动执行写操作或长任务。";
+
+/// 构建旁路会话的临时 Agent（/btw）。
+///
+/// 与 [`build_background_agent`] 同族但有三点不同：**ReadOnly 工具集**
+/// （plan_registry——旁路问答不写作，写需求回主线）；同样的空 session id
+/// （不落 sessions.db / 不标 pending，退出即丢）；独立的旁路系统提示。
+pub(crate) fn build_side_agent(
+    provider: Arc<dyn dtcloud_code_core::provider::Provider>,
+    plan_registry: Arc<dtcloud_code_core::tool::Registry>,
+    quota_config: Arc<dtcloud_code_config::quota::QuotaConfig>,
+    quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
+) -> dtcloud_code_core::agent::Agent {
+    let cfg = dtcloud_code_core::agent::AgentConfig {
+        max_steps: 10,
+        system_prompt: SIDE_SYSTEM_PROMPT.to_string(),
+        session_id: String::new(),
+        max_subagent_depth: 1,
+        context_window: 0,
+        auto_mode: false,
+        cache_warming: false,
+        quota: (*quota_config).clone(),
+        guardian: Default::default(),
+        verify: Default::default(),
+    };
+    dtcloud_code_core::agent::Agent::new(provider, plan_registry, cfg).with_quota_log(quota_log)
+}
+
 pub(crate) fn build_tui_config(
     cfg: TuiConfig,
     shared_terminal: Arc<Mutex<Terminal<CrosstermBackend<std::io::Stdout>>>>,

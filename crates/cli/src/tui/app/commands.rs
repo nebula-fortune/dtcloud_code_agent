@@ -24,6 +24,26 @@ fn is_git_command(user_input: &str) -> bool {
         || user_input.starts_with("/discard ")
 }
 
+/// `/btw` 子命令解析结果（cmd_btw 的纯逻辑面，可测）。
+pub(crate) enum BtwAction {
+    /// 旁路提问（trim 后的问题文本）。
+    Ask(String),
+    /// 丢弃旁路会话。
+    Discard,
+    /// 帮助 / 空参。
+    Help,
+}
+
+/// 解析 `/btw ...`：`discard` / `help` 为精确子命令（trim 后），其余整体作为提问。
+pub(crate) fn parse_btw(s: &str) -> BtwAction {
+    let args = s.strip_prefix("/btw").unwrap_or("").trim();
+    match args {
+        "" | "help" => BtwAction::Help,
+        "discard" => BtwAction::Discard,
+        _ => BtwAction::Ask(args.to_string()),
+    }
+}
+
 /// 通用 slash 命令块的守卫条件，与原巨型函数中的排除列表完全一致。
 fn is_generic_slash_command(user_input: &str) -> bool {
     user_input.starts_with('/')
@@ -73,6 +93,16 @@ impl TuiRuntime {
         if user_input == "/autopilot" || user_input.starts_with("/autopilot ") {
             let message = self.cmd_autopilot(user_input);
             self.app.entries.push(ChatEntry::System(message));
+            return Ok(InputFlow::Handled);
+        }
+
+        // `/btw` — 旁路会话（RFC btw_side_session_rfc；停止条件见
+        // execute_side_turn / RFC 拍板点 D4）。
+        if user_input == "/btw" || user_input.starts_with("/btw ") {
+            let message = self.cmd_btw(user_input).await;
+            self.app
+                .visible_entries_mut()
+                .push(ChatEntry::System(message));
             return Ok(InputFlow::Handled);
         }
 
@@ -774,6 +804,42 @@ impl TuiRuntime {
         }
     }
 
+    /// `/btw [help|discard|<问题>]` — 旁路问答。核心语义（RFC
+    /// btw_side_session_rfc）：独立临时 Agent（ReadOnly 工具集、不落库、
+    /// TUI 退出即丢），主线主线上下文零污染。提问自动切到旁路视图；
+    /// 主 turn 进行中拒绝（v1 串行）。
+    async fn cmd_btw(&mut self, s: &str) -> String {
+        match parse_btw(s) {
+            BtwAction::Help => {
+                "\u{1b}[1m/btw \u{2014} 旁路问答\u{1b}[0m\n  /btw <问题>        旁路提问（自动切到旁路视图；不进主线上下文、不落库）\n  /btw discard       丢弃旁路会话\n  Ctrl+/             主/旁路视图切换\n旁路会话为只读工具集（不写作）；主任务进行中无法旁路提问。"
+                    .to_string()
+            }
+            BtwAction::Discard => {
+                let existed = self.side_agent.take().is_some();
+                self.app.discard_side_session();
+                if existed {
+                    "旁路会话已丢弃。".to_string()
+                } else {
+                    "没有进行中的旁路会话。".to_string()
+                }
+            }
+            BtwAction::Ask(prompt) => {
+                if self
+                    .app
+                    .turn_status
+                    .as_ref()
+                    .is_some_and(|st| st.is_active())
+                {
+                    return "主任务进行中——旁路提问等主任务结束后再试。".to_string();
+                }
+                self.app.side_view = true;
+                match self.execute_side_turn(&prompt).await {
+                    Ok(()) => "（旁路回答已生成——Ctrl+/ 切换视图，/btw discard 丢弃。）".to_string(),
+                    Err(e) => format!("旁路提问失败：{e}"),
+                }
+            }
+        }
+    }
     fn cmd_route(&mut self, s: &str) -> String {
         let args = s.strip_prefix("/route").unwrap_or("").trim();
         match args {

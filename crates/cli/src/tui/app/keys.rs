@@ -331,8 +331,9 @@ impl App {
             KeyCode::Tab => {
                 // 上下文 Tab：建议可见（空输入 + 有建议）时 Tab = 整句填入
                 // （对标 MiniMax Code；机制同 @/# 选择器的 Tab 接受）；
-                // 否则保持原语义——切换 Plan/Build 模式。
-                if self.input.is_empty() {
+                // 否则保持原语义——切换 Plan/Build 模式。旁路视图不吃主线
+                // 建议：建议属于主线状态，旁路会话里 Tab 保持模式切换。
+                if self.input.is_empty() && !self.side_view {
                     if let Some(suggestion) = self.suggestion.take() {
                         self.input = suggestion;
                         self.cursor_pos = self.input.len();

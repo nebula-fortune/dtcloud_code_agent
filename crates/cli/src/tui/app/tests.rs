@@ -415,6 +415,21 @@ mod prompt_suggestion_keys_tests {
     }
 
     #[test]
+    fn side_view_tab_does_not_consume_the_main_suggestion() {
+        let mut app = App::new();
+        app.suggestion = Some("运行测试，验证以上修改".to_string());
+        app.side_entries
+            .push(crate::tui::state::ChatEntry::System("旁路回答".into()));
+        app.side_view = true;
+
+        app.handle_key(key(KeyCode::Tab));
+
+        assert_eq!(app.mode, Mode::Plan, "旁路视图里 Tab 保持模式切换语义");
+        assert_eq!(app.input, "", "主线建议不被填进旁路输入");
+        assert!(app.suggestion.is_some(), "建议属于主线状态，旁路视图不消费");
+    }
+
+    #[test]
     fn typing_invalidates_the_suggestion() {
         let mut app = App::new();
         app.suggestion = Some("运行测试，验证以上修改".to_string());
@@ -703,5 +718,110 @@ mod history_persistence_tests {
         let mut app = App::new();
         app.record_history("落盘");
         assert!(path.exists(), "父目录已创建且文件落盘");
+    }
+}
+
+/// 旁路会话（/btw）：双转录数据源与视图切换（turn 执行在 runtime，无法
+/// headless 驱动——见 execute_side_turn；命令解析语义见下）。
+#[cfg(test)]
+mod btw_side_session_tests {
+    use crate::tui::state::{App, ChatEntry};
+
+    #[test]
+    fn visible_entries_follows_the_view() {
+        let mut app = App::new();
+        app.entries.push(ChatEntry::System("主线消息".into()));
+
+        assert!(matches!(
+            app.visible_entries().first(),
+            Some(ChatEntry::System(s)) if s == "主线消息"
+        ));
+
+        app.side_entries.push(ChatEntry::System("旁路消息".into()));
+        app.side_view = true;
+        assert!(matches!(
+            app.visible_entries().first(),
+            Some(ChatEntry::System(s)) if s == "旁路消息"
+        ));
+        // 主转录不受影响。
+        assert!(matches!(
+            app.entries.first(),
+            Some(ChatEntry::System(s)) if s == "主线消息"
+        ));
+    }
+
+    #[test]
+    fn toggle_requires_an_existing_side_session() {
+        let mut app = App::new();
+        assert!(!app.toggle_side_view(), "空旁路会话不给切换");
+        assert!(!app.side_view);
+
+        app.side_entries.push(ChatEntry::System("旁路".into()));
+        assert!(app.toggle_side_view());
+        assert!(app.side_view);
+        assert!(app.toggle_side_view());
+        assert!(!app.side_view);
+    }
+
+    #[test]
+    fn discard_clears_transcript_and_exits_the_view() {
+        let mut app = App::new();
+        app.side_entries.push(ChatEntry::System("旁路".into()));
+        app.side_view = true;
+
+        app.discard_side_session();
+
+        assert!(app.side_entries.is_empty());
+        assert!(!app.side_view);
+    }
+
+    #[test]
+    fn view_switch_resets_scroll_offset() {
+        let mut app = App::new();
+        app.chat_scroll = 5;
+        app.side_entries.push(ChatEntry::System("旁路".into()));
+
+        app.toggle_side_view();
+
+        assert_eq!(app.chat_scroll, 0, "切换视图回到底部");
+        assert_eq!(app.chat_scroll_limit, 0);
+    }
+}
+
+/// /btw 命令解析（cmd_btw 的纯逻辑面；turn 执行在 runtime）。
+#[cfg(test)]
+mod btw_command_tests {
+    use crate::tui::app::commands::parse_btw;
+
+    #[test]
+    fn parses_ask_discard_and_help() {
+        assert!(
+            matches!(parse_btw("/btw 这个错误怎么回事"), crate::tui::app::commands::BtwAction::Ask(p) if p == "这个错误怎么回事")
+        );
+        assert!(
+            matches!(parse_btw("/btw   带空格的问题  "), crate::tui::app::commands::BtwAction::Ask(p) if p == "带空格的问题")
+        );
+        assert!(matches!(
+            parse_btw("/btw discard"),
+            crate::tui::app::commands::BtwAction::Discard
+        ));
+        assert!(matches!(
+            parse_btw("/btw"),
+            crate::tui::app::commands::BtwAction::Help
+        ));
+        assert!(matches!(
+            parse_btw("/btw help"),
+            crate::tui::app::commands::BtwAction::Help
+        ));
+    }
+
+    #[test]
+    fn bare_discard_prefix_is_not_a_question() {
+        // "/btw discarded" 这类以 discard 为前缀的词按提问处理（trim 后
+        // 精确匹配才算子命令）。
+        assert!(matches!(
+            parse_btw("/btw discard this later"),
+            crate::tui::app::commands::BtwAction::Ask(p) if p == "discard this later"
+        ));
     }
 }

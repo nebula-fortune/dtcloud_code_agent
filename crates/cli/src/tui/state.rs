@@ -794,6 +794,12 @@ pub struct App {
     pub input_history_pos: Option<usize>,
     /// 进入历史浏览态前的草稿（Down 回到底时恢复）。
     pub input_draft: String,
+    /// 旁路会话（`/btw`，RFC btw_side_session_rfc）：临时 Q&A 转录——独立
+    /// 临时 Agent（空 session id = 不落库），主线上下文零污染；TUI 退出即丢。
+    pub side_entries: Vec<ChatEntry>,
+    /// 旁路视图激活（Ctrl+/ 切换）：聊天区渲染 side_entries，输入直接进
+    /// 旁路会话。
+    pub side_view: bool,
     /// Vertical scroll offset of the chat transcript (0 = tail / newest).
     /// Increases as the user scrolls up through history (mouse wheel / PgUp).
     pub chat_scroll: usize,
@@ -1073,6 +1079,45 @@ impl App {
         (lines + 2).clamp(4, 9)
     }
 
+    /// 当前视图应渲染的转录：旁路视图渲染 side_entries，主视图渲染主转录。
+    #[must_use]
+    pub(crate) fn visible_entries(&self) -> &Vec<ChatEntry> {
+        if self.side_view {
+            &self.side_entries
+        } else {
+            &self.entries
+        }
+    }
+
+    /// [`visible_entries`] 的可变版（/btw 的状态提示写进当前视图）。
+    pub(crate) fn visible_entries_mut(&mut self) -> &mut Vec<ChatEntry> {
+        if self.side_view {
+            &mut self.side_entries
+        } else {
+            &mut self.entries
+        }
+    }
+
+    /// Ctrl+/：主/旁路视图切换。旁路会话尚不存在（无任何旁路 turn）时返回
+    /// false，由调用方提示如何开启——空视图没有切换的意义。
+    pub(crate) fn toggle_side_view(&mut self) -> bool {
+        if !self.side_view && self.side_entries.is_empty() {
+            return false;
+        }
+        self.side_view = !self.side_view;
+        // 视图切换后滚动偏移属于另一条转录，回到底部避免错位。
+        self.chat_scroll = 0;
+        self.chat_scroll_limit = 0;
+        true
+    }
+
+    /// 丢弃旁路会话（/btw discard）：清转录、退出旁路视图。旁路 Agent 本体
+    /// 在 TuiRuntime，由调用方一并 Drop。
+    pub(crate) fn discard_side_session(&mut self) {
+        self.side_entries.clear();
+        self.side_view = false;
+    }
+
     pub fn new() -> Self {
         Self {
             entries: Vec::new(),
@@ -1086,6 +1131,8 @@ impl App {
             input_history: Vec::new(),
             input_history_pos: None,
             input_draft: String::new(),
+            side_entries: Vec::new(),
+            side_view: false,
             chat_scroll: 0,
             chat_scroll_limit: 0,
             should_quit: false,

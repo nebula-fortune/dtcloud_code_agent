@@ -347,6 +347,15 @@ pub(super) fn render_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
         ));
     }
 
+    // 旁路视图标记（/btw）：与主转录区分，提示当前输入走向旁路会话。
+    if app.side_view {
+        left.push(pipe.clone());
+        left.push(Span::styled(
+            "旁路问答 · Ctrl+/ 回主线",
+            Style::default().fg(theme::sys_accent()),
+        ));
+    }
+
     let dim_hint = Style::default().fg(theme::dim());
 
     // ── 快捷键栏 (VS Code 风格) ──

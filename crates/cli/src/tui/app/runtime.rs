@@ -54,6 +54,11 @@ pub(crate) struct TuiRuntime {
     pub(crate) webui_max_subagent_depth: u32,
     pub(crate) webui_context_window: u32,
     pub(crate) agent: dtcloud_code_core::agent::Agent,
+    /// 旁路会话（/btw）的临时 Agent：空 session id = 不落库；ReadOnly 工具
+    /// 集（plan_registry）；None = 尚未开启。随 /btw discard 或 TUI 退出丢弃。
+    pub(crate) side_agent: Option<dtcloud_code_core::agent::Agent>,
+    /// 旁路 turn 进行中（串行互斥：主/旁路 turn 不并发）。
+    pub(crate) side_busy: bool,
     pub(crate) project_key: String,
     pub(crate) extra_dirs: Vec<std::path::PathBuf>,
     pub(crate) current_sandbox_mode: dtcloud_code_permission::SandboxMode,
@@ -116,6 +121,8 @@ impl TuiRuntime {
             webui_max_subagent_depth,
             webui_context_window,
             agent,
+            side_agent: None,
+            side_busy: false,
             project_key,
             extra_dirs,
             current_sandbox_mode,
@@ -271,6 +278,27 @@ impl TuiRuntime {
             return Ok(LoopFlow::Continue);
         }
 
+        // Ctrl+/ — 主/旁路视图切换（MiniMax side conversations 的 /side
+        // 键位）。旁路会话尚不存在时给出开启提示。
+        if key.code == KeyCode::Char('/') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            if self.app.toggle_side_view() {
+                let target = if self.app.side_view {
+                    "旁路会话"
+                } else {
+                    "主会话"
+                };
+                self.app
+                    .visible_entries_mut()
+                    .push(ChatEntry::System(format!("已切换到{target}视图。")));
+            } else {
+                self.app.entries.push(ChatEntry::System(
+                    "没有旁路会话——用 /btw <问题> 开启临时旁路问答。".into(),
+                ));
+            }
+            self.draw_strict()?;
+            return Ok(LoopFlow::Continue);
+        }
+
         if let Some(user_input) = self.app.handle_key(key) {
             // New turn: snap the transcript back to the tail so
             // fresh output is visible rather than staying parked
@@ -278,6 +306,22 @@ impl TuiRuntime {
             self.app.chat_scroll = 0;
             if self.app.should_quit {
                 return Ok(LoopFlow::Break);
+            }
+            // 旁路视图：文本直接进旁路会话（v1 串行）；斜杠命令不旁路——
+            // 回主视图执行（/btw 自身除外，走主分发以复用其 discard/帮助语义）。
+            if self.app.side_view {
+                if !user_input.starts_with('/') {
+                    self.execute_side_turn(&user_input).await?;
+                    return Ok(LoopFlow::CheckQuit);
+                }
+                if !user_input.starts_with("/btw") {
+                    self.app.input = user_input;
+                    self.app.cursor_pos = self.app.input.len();
+                    self.app.side_entries.push(ChatEntry::System(
+                        "旁路会话不支持斜杠命令——回主视图（Ctrl+/）执行，或继续旁路提问。".into(),
+                    ));
+                    return Ok(LoopFlow::Continue);
+                }
             }
             match self.dispatch_user_input(&user_input).await? {
                 super::commands::InputFlow::Handled => Ok(LoopFlow::Continue),
@@ -829,6 +873,104 @@ same language as the conversation, no quotes, no explanation, no list.";
         refresh_git_branch(&mut self.app);
         // Refresh task chain tree from registry after each turn.
         self.app.refresh_task_tree();
+        Ok(())
+    }
+
+    /// 旁路会话的一轮 turn（/btw）：在临时 Agent（ReadOnly 工具集、不落库）
+    /// 上执行一轮问答，流式重绘旁路转录。串行互斥：主 turn 期间按键本就不
+    /// 消费、旁路 turn 期间 `side_busy` 拦截新的 /btw——两侧永不并发。
+    /// Esc / Ctrl-C 取消当前旁路回答（对话上下文保留，可继续追问）。
+    pub(crate) async fn execute_side_turn(&mut self, prompt: &str) -> anyhow::Result<()> {
+        if self.side_busy {
+            anyhow::bail!("side turn already in flight");
+        }
+        let agent = self.side_agent.get_or_insert_with(|| {
+            crate::tui::app_config::build_side_agent(
+                std::sync::Arc::clone(&self.provider),
+                std::sync::Arc::clone(&self.plan_registry),
+                std::sync::Arc::clone(&self.quota_config),
+                std::sync::Arc::clone(&self.quota_log),
+            )
+        });
+        agent.reset_cancel_token();
+        let side_cancel = agent.cancel_token();
+        let esc_closes_panel = self.app.show_changes;
+        self.app
+            .side_entries
+            .push(ChatEntry::user(prompt.to_string()));
+        self.app.side_entries.push(ChatEntry::Thinking {
+            start_time: std::time::Instant::now(),
+        });
+        self.side_busy = true;
+
+        // 字段级拆分借用：turn future 持有 &mut side_agent 与 &mut app（经
+        // Box::pin 存活），select 的另一分支借 self.rx / self.pause——不相交
+        // 字段，编译器允许。Esc 分支经 cancel token 触发取消。
+        let mut turn = {
+            let app = &mut self.app;
+            let shared_terminal = &self.shared_terminal;
+            Box::pin(run_agent_turn(agent, prompt, move |event| {
+                const STREAM_DRAW_INTERVAL: std::time::Duration =
+                    std::time::Duration::from_millis(50);
+                thread_local! {
+                    static LAST_DRAW: std::cell::Cell<Option<std::time::Instant>> =
+                        const { std::cell::Cell::new(None) };
+                }
+                let now = std::time::Instant::now();
+                let coalesce = matches!(
+                    event,
+                    dtcloud_code_core::agent::StreamEvent::TextDelta(_)
+                        | dtcloud_code_core::agent::StreamEvent::ReasoningDelta(_)
+                );
+                if coalesce
+                    && LAST_DRAW.with(|t| {
+                        t.get()
+                            .is_some_and(|prev| now.duration_since(prev) < STREAM_DRAW_INTERVAL)
+                    })
+                {
+                    return;
+                }
+                LAST_DRAW.with(|t| t.set(Some(now)));
+                shared_terminal
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .draw(|f| ui::render(f, app))
+                    .ok();
+            }))
+        };
+        let mut rx_open = true;
+        let result = loop {
+            tokio::select! {
+                r = &mut turn => break r,
+                maybe_ev = self.rx.recv(), if rx_open => {
+                    match maybe_ev {
+                        Some(Event::Key(key))
+                            if Self::is_cancel_key(&key, esc_closes_panel) =>
+                        {
+                            if !self.pause.load(std::sync::atomic::Ordering::SeqCst) {
+                                side_cancel.cancel();
+                            }
+                        }
+                        Some(_) => {}
+                        None => rx_open = false,
+                    }
+                }
+            }
+        };
+        self.side_busy = false;
+        // turn future 持有 &mut self.app / &mut side_agent——先 drop 掉再写
+        // 旁路转录（主路径在同作用域内不写，无此问题）。
+        drop(turn);
+        let turn_result = result.unwrap_or_else(|_| crate::tui::app_config::TurnRunResult {
+            entries: Vec::new(),
+            status: dtcloud_code_core::agent::TurnStatus::Failed,
+        });
+        self.app
+            .side_entries
+            .retain(|e| !matches!(e, ChatEntry::Thinking { .. }));
+        for entry in turn_result.entries {
+            self.app.side_entries.push(entry);
+        }
         Ok(())
     }
 
