@@ -1960,3 +1960,276 @@ fn set_max_steps_overrides_pooled_agent_config() {
     agent.set_max_steps(5);
     assert_eq!(agent.config.max_steps, 5);
 }
+
+// ── batch13：goal token 预算闸门在 turn 循环里的行为 ──
+// `set_budget_gate` 之后由真实 Agent 跑脚本 provider，断言送达 provider 的
+// 消息序列（带 tool_calls 的 assistant 消息后面必须紧跟 Tool 结果）、越界
+// 后工具是否执行、以及 turn 的最终结果。闸门本身的算术在 budget.rs。
+
+/// 执行次数可查的只读工具：越界后「不执行」靠它证明。
+struct CountingTool(std::sync::atomic::AtomicUsize);
+
+#[async_trait::async_trait]
+impl crate::tool::Tool for CountingTool {
+    fn name(&self) -> &str {
+        "count"
+    }
+    fn description(&self) -> &str {
+        "counts executions (budget gate tests)"
+    }
+    fn schema(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    async fn execute(&self, _args: serde_json::Value) -> crate::error::Result<String> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok("ran".into())
+    }
+}
+
+fn budget_usage(prompt: u32, completion: u32) -> crate::provider::Chunk {
+    crate::provider::Chunk::Usage {
+        prompt_tokens: prompt,
+        completion_tokens: completion,
+        cached_tokens: 0,
+    }
+}
+
+fn count_call(id: &str) -> crate::provider::Chunk {
+    crate::provider::Chunk::ToolCall(ToolCall {
+        id: id.into(),
+        name: "count".into(),
+        arguments: "{}".into(),
+    })
+}
+
+fn budgeted_agent(
+    provider: Arc<ScriptedProvider>,
+    tool: Arc<CountingTool>,
+    auto_mode: bool,
+) -> Agent {
+    let mut registry = Registry::new();
+    registry.register(tool);
+    Agent::new(
+        provider as Arc<dyn Provider>,
+        Arc::new(registry),
+        AgentConfig {
+            max_steps: 10,
+            auto_mode,
+            ..Default::default()
+        },
+    )
+}
+
+fn role_name(role: &crate::message::Role) -> &'static str {
+    match role {
+        crate::message::Role::System => "system",
+        crate::message::Role::User => "user",
+        crate::message::Role::Assistant => "assistant",
+        crate::message::Role::Tool => "tool",
+    }
+}
+
+fn request_roles(provider: &ScriptedProvider, round: usize) -> Vec<&'static str> {
+    provider.recorded_requests()[round]
+        .messages
+        .iter()
+        .map(|m| role_name(&m.role))
+        .collect()
+}
+
+/// 首次越界：待执行的工具调用不执行、补合成 Tool 结果、注入收尾 nudge；
+/// 收尾轮（不含工具调用）直接结束 turn——即使开着 auto-mode 也不再追加
+/// 自评轮。
+#[tokio::test]
+async fn budget_warn_skips_pending_tools_and_ends_on_the_wrap_up_round() {
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        vec![
+            crate::provider::Chunk::TextDelta("let me count".into()),
+            count_call("c1"),
+            budget_usage(900, 150),
+        ],
+        vec![
+            crate::provider::Chunk::TextDelta("handoff: did A, next B".into()),
+            budget_usage(950, 80),
+        ],
+    ]));
+    let tool = Arc::new(CountingTool(std::sync::atomic::AtomicUsize::new(0)));
+    let mut agent = budgeted_agent(Arc::clone(&provider), Arc::clone(&tool), true);
+    let gate = Arc::new(crate::budget::BudgetGate::new(
+        1_000,
+        0,
+        agent.token_usage(),
+    ));
+    agent.set_budget_gate(Some(Arc::clone(&gate)));
+
+    let result = agent.run("go").await;
+
+    assert!(result.is_ok(), "软收尾成功应正常结束：{result:?}");
+    assert_eq!(
+        tool.0.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "越界后的工具调用不得执行"
+    );
+    assert_eq!(
+        provider.recorded_requests().len(),
+        2,
+        "收尾轮之后不再有 auto-eval / verify 的系统追加轮"
+    );
+    assert!(gate.is_warned());
+
+    let wrap_up_request = provider.recorded_requests().swap_remove(1);
+    assert_eq!(
+        request_roles(&provider, 1),
+        vec!["system", "user", "assistant", "tool", "user"],
+        "带 tool_calls 的 assistant 后面必须紧跟 Tool 结果，再是收尾 nudge"
+    );
+    let skipped = &wrap_up_request.messages[3];
+    assert_eq!(skipped.tool_call_id.as_deref(), Some("c1"));
+    assert_eq!(skipped.is_error, Some(true));
+    assert!(
+        skipped.content.contains("NOT executed"),
+        "{}",
+        skipped.content
+    );
+    assert!(
+        wrap_up_request.messages[4]
+            .content
+            .contains("token budget is exhausted"),
+        "收尾 nudge 必须送达下一轮"
+    );
+
+    let last = agent
+        .session()
+        .messages()
+        .last()
+        .expect("final assistant message");
+    assert_eq!(last.role, crate::message::Role::Assistant);
+    assert_eq!(last.content, "handoff: did A, next B");
+}
+
+/// 收尾轮仍在要工具：不执行、补合成结果后以 BudgetExceeded 终止；会话
+/// 以成对的 assistant(tool_calls) → Tool 结尾，之后在同一会话续跑不会
+/// 带着悬空调用去请求 provider。
+#[tokio::test]
+async fn budget_exceeded_when_the_wrap_up_round_still_requests_tools() {
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        vec![count_call("c1"), budget_usage(900, 150)],
+        vec![
+            crate::provider::Chunk::TextDelta("ignoring the nudge".into()),
+            count_call("c2"),
+            budget_usage(950, 80),
+        ],
+    ]));
+    let tool = Arc::new(CountingTool(std::sync::atomic::AtomicUsize::new(0)));
+    let mut agent = budgeted_agent(Arc::clone(&provider), Arc::clone(&tool), false);
+    agent.set_budget_gate(Some(Arc::new(crate::budget::BudgetGate::new(
+        1_000,
+        0,
+        agent.token_usage(),
+    ))));
+
+    let result = agent.run("go").await;
+
+    assert!(
+        matches!(result, Err(CoreError::BudgetExceeded)),
+        "unexpected: {result:?}"
+    );
+    assert_eq!(
+        tool.0.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "两轮的工具调用都不得执行"
+    );
+    assert_eq!(provider.recorded_requests().len(), 2);
+    assert_eq!(
+        request_roles(&provider, 1),
+        vec!["system", "user", "assistant", "tool", "user"]
+    );
+
+    let messages = agent.session().messages();
+    let tail = &messages[messages.len() - 2..];
+    assert_eq!(tail[0].tool_calls.len(), 1);
+    assert_eq!(tail[0].tool_calls[0].id, "c2");
+    assert_eq!(tail[1].role, crate::message::Role::Tool);
+    assert_eq!(tail[1].tool_call_id.as_deref(), Some("c2"));
+    assert_eq!(tail[1].is_error, Some(true));
+}
+
+/// 未越界时挂着的闸门是透明的：两轮工具流程、真实工具结果、收尾消息
+/// 与不挂闸门完全一致。
+#[tokio::test]
+async fn budget_gate_under_limit_leaves_the_normal_flow_untouched() {
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        vec![
+            crate::provider::Chunk::TextDelta("working".into()),
+            count_call("c1"),
+            budget_usage(300, 50),
+        ],
+        vec![crate::provider::Chunk::TextDelta("all done".into())],
+    ]));
+    let tool = Arc::new(CountingTool(std::sync::atomic::AtomicUsize::new(0)));
+    let mut agent = budgeted_agent(Arc::clone(&provider), Arc::clone(&tool), false);
+    agent.set_budget_gate(Some(Arc::new(crate::budget::BudgetGate::new(
+        1_000,
+        0,
+        agent.token_usage(),
+    ))));
+
+    agent.run("go").await.expect("normal two-round turn");
+
+    assert_eq!(tool.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(
+        request_roles(&provider, 1),
+        vec!["system", "user", "assistant", "tool"],
+        "真实工具结果之后没有 nudge"
+    );
+    let tool_msg = &provider.recorded_requests()[1].messages[3];
+    assert_eq!(tool_msg.content, "ran");
+    assert_eq!(tool_msg.is_error, Some(false));
+    assert_eq!(
+        agent.session().messages().last().expect("final").content,
+        "all done"
+    );
+}
+
+/// `Agent::token_usage` 是生命周期累计：第二个 turn 挂闸门时，第一个 turn
+/// 花掉的 990 已经在 goals.db 的累计里，闸门必须只算基线之上的本轮用量
+/// （第二轮的 Usage chunk 是增量 50+20）。不做差的话这里会算成
+/// 990 + (1000+60) ≥ 2000，把工具错误地拦下。
+#[tokio::test]
+async fn budget_gate_rebases_lifetime_usage_across_turns() {
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        vec![
+            crate::provider::Chunk::TextDelta("earlier".into()),
+            budget_usage(950, 40),
+        ],
+        vec![count_call("c1"), budget_usage(50, 20)],
+        vec![crate::provider::Chunk::TextDelta("done".into())],
+    ]));
+    let tool = Arc::new(CountingTool(std::sync::atomic::AtomicUsize::new(0)));
+    let mut agent = budgeted_agent(Arc::clone(&provider), Arc::clone(&tool), false);
+
+    agent.run("first").await.expect("ungated first turn");
+    assert_eq!(agent.token_usage(), (950, 40));
+
+    // 模拟 coordinator：goals.db 已记下第一轮的 990，用当前读数挂闸。
+    // Usage chunk 报的是每轮增量，第二个 turn 的那一轮报 50+20。
+    let gate = Arc::new(crate::budget::BudgetGate::new(
+        2_000,
+        990,
+        agent.token_usage(),
+    ));
+    agent.set_budget_gate(Some(gate));
+    agent
+        .run("second")
+        .await
+        .expect("second turn stays under budget");
+
+    assert_eq!(
+        tool.0.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "本轮只花了 70（1060 < 2000），工具应照常执行"
+    );
+}

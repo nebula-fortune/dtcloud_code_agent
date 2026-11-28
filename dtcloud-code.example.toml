@@ -198,6 +198,11 @@ trash_rm         = true         # rewrite plain `rm` invocations into a move to 
 #                               # 防"乐观提前停止"（默认信任 agent 自判）
 # judge_model = ""              # 空 = 复用执行器 provider（省钱）；
 #                               # 生产建议配轻量模型避免主模型双倍成本
+# budget_tokens = 0             # goal token 预算封顶（batch13）：跨全部
+#                               # turn/resume 累计的 prompt+completion 上限。
+#                               # 耗尽软收尾（警告 + 一轮收尾机会）+ 生成
+#                               # handoff note + 目标转 Paused；续跑需
+#                               # --budget-reset 显式重算。0 = 不限。
 
 # Auto-distill（会话启动时自动提炼重复工作流为 skill）:
 # [distill]

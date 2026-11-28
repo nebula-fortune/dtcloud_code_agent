@@ -574,7 +574,10 @@ fn merge_into(base: &mut Config, overlay: Config) {
     {
         base.network = overlay.network;
     }
-    if overlay.goal.judge_enabled || !overlay.goal.judge_model.is_empty() {
+    if overlay.goal.judge_enabled
+        || !overlay.goal.judge_model.is_empty()
+        || overlay.goal.budget_tokens != 0
+    {
         base.goal = overlay.goal;
     }
     // [chat]：任一字段偏离默认即整体覆盖（prompt_suggestions 默认开、

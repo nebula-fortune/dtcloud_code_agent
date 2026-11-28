@@ -13,7 +13,7 @@
 - **插件驱动。** 外部工具通过 stdio JSON-RPC（MCP 兼容）以子进程运行；内置工具通过显式数组自注册。
 - **零摩擦分发。** 单一静态二进制（7MB）；`cargo build --release` 产出无运行时依赖的可执行文件。
 - **Rust 性能。** 内存安全、零成本抽象、tokio 异步 I/O、带背压的流式 SSE。
-- **双模型协作。** Planner + executor 独立会话，前缀缓存稳定。
+- **双模型协作。** Planner + executor 独立会话，前缀缓存稳定。Goal Mode（`--goal`）跨轮次/重启持久检查点，独立 judge 验证停止条件；`[goal].budget_tokens` 封顶单目标累计消耗——耗尽软收尾 + handoff note + 自动暂停（`--budget-reset` 重算续跑）。
 - **上下文压缩。** 上下文填满时自动摘要，用户对话原样保留。
 - **Prompt 缓存断点(Anthropic)。** Claude 类 provider 在三个稳定边界注入 `cache_control: ephemeral` 断点——system、最后一个工具(工具只增不减)、最后一条消息——稳定前缀跨轮保活(写入 1.25×、命中 0.1×)。兼容代理不认该字段时:`[providers.<name>.extra] disable_cache_control = true`。
 - **权限与沙箱。** 每次调用门控：拒绝 > 询问 > 允许 > 回退。文件写入限制、禁止读取、Bash 安全。

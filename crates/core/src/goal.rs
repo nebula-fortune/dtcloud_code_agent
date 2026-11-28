@@ -50,6 +50,12 @@ pub struct Goal {
     pub description: String,
     pub status: GoalStatus,
     pub created_at: String,
+    /// 该 goal 跨全部 turn/resume 累计消耗的 token（prompt + completion，
+    /// batch13 预算口径）。0 兼容 v1 旧行。
+    pub spent_tokens: u64,
+    /// 预算耗尽暂停时生成的交接 note（已完成/未完成/下一步/风险）；
+    /// resume 时经 [`render_goal_context`] 注入，续跑即接上。
+    pub handoff_note: Option<String>,
 }
 
 /// A progress snapshot for a goal, appended after each coordinator turn.
@@ -68,6 +74,10 @@ pub struct GoalInfo {
     pub status: GoalStatus,
     pub checkpoint_count: usize,
     pub last_activity: String,
+    /// 累计消耗（`--goal list` 显示 spent/budget）。
+    pub spent_tokens: u64,
+    /// 预算耗尽交接 note（有值 + Paused = 预算暂停）。
+    pub handoff_note: Option<String>,
 }
 
 // --- storage helpers (mirror session_store's pattern) ---
@@ -98,24 +108,45 @@ where
 {
     let conn =
         rusqlite::Connection::open(db_path()).map_err(|e| std::io::Error::other(e.to_string()))?;
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS goals (
-            id          TEXT PRIMARY KEY,
-            description TEXT NOT NULL,
-            status      TEXT NOT NULL DEFAULT 'active',
-            created_at  TEXT NOT NULL DEFAULT (datetime('now'))
-        );
-        CREATE TABLE IF NOT EXISTS goal_checkpoints (
-            goal_id     TEXT NOT NULL,
-            seq         INTEGER NOT NULL,
-            summary     TEXT NOT NULL,
-            created_at  TEXT NOT NULL DEFAULT (datetime('now')),
-            PRIMARY KEY (goal_id, seq)
-        );
-        CREATE INDEX IF NOT EXISTS idx_gc_goal ON goal_checkpoints(goal_id);",
-    )
-    .map_err(|e| std::io::Error::other(e.to_string()))?;
+    migrate(&conn).map_err(|e| std::io::Error::other(e.to_string()))?;
     f(&conn).map_err(|e| std::io::Error::other(e.to_string()))
+}
+
+/// 可重复执行的版本化迁移（automation_store 先例：`user_version` 只前进）。
+///
+/// - v1：基线建表（旧库隐式 v1——老代码只有 CREATE IF NOT EXISTS、没写过
+///   user_version，v0 但表已存在，走同一幂等批次补版本号）。
+/// - v2（batch13 预算）：`spent_tokens`（累计口径）+ `handoff_note`（交接）。
+///   旧行经 DEFAULT 0 / NULL 补齐，升级不丢数据。
+fn migrate(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version < 1 {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS goals (
+                id          TEXT PRIMARY KEY,
+                description TEXT NOT NULL,
+                status      TEXT NOT NULL DEFAULT 'active',
+                created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE IF NOT EXISTS goal_checkpoints (
+                goal_id     TEXT NOT NULL,
+                seq         INTEGER NOT NULL,
+                summary     TEXT NOT NULL,
+                created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (goal_id, seq)
+            );
+            CREATE INDEX IF NOT EXISTS idx_gc_goal ON goal_checkpoints(goal_id);",
+        )?;
+        conn.pragma_update(None, "user_version", 1)?;
+    }
+    if version < 2 {
+        conn.execute_batch(
+            "ALTER TABLE goals ADD COLUMN spent_tokens INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE goals ADD COLUMN handoff_note TEXT;",
+        )?;
+        conn.pragma_update(None, "user_version", 2)?;
+    }
+    Ok(())
 }
 
 /// Mint a goal ID. Same shape as `session_store::new_session_id` so goals and
@@ -151,8 +182,11 @@ pub fn create_goal(description: &str) -> std::io::Result<String> {
 #[must_use]
 pub fn load_goal(id: &str) -> Option<Goal> {
     with_db(|conn| {
-        let mut stmt =
-            conn.prepare("SELECT id, description, status, created_at FROM goals WHERE id = ?1")?;
+        let mut stmt = conn.prepare(
+            "SELECT id, description, status, created_at,
+                    spent_tokens, handoff_note
+             FROM goals WHERE id = ?1",
+        )?;
         Ok(stmt
             .query_row(rusqlite::params![id], |row| {
                 let status_str: String = row.get(2)?;
@@ -161,6 +195,8 @@ pub fn load_goal(id: &str) -> Option<Goal> {
                     description: row.get(1)?,
                     status: GoalStatus::parse(&status_str).unwrap_or(GoalStatus::Active),
                     created_at: row.get(3)?,
+                    spent_tokens: row.get::<_, i64>(4).unwrap_or(0).max(0) as u64,
+                    handoff_note: row.get(5)?,
                 })
             })
             .ok())
@@ -176,7 +212,8 @@ pub fn list_goals(status: Option<GoalStatus>) -> Vec<GoalInfo> {
         let mut stmt = conn.prepare(
             "SELECT g.id, g.description, g.status, g.created_at,
                     (SELECT COUNT(*) FROM goal_checkpoints WHERE goal_id = g.id) AS ck,
-                    COALESCE((SELECT MAX(created_at) FROM goal_checkpoints WHERE goal_id = g.id), g.created_at) AS last
+                    COALESCE((SELECT MAX(created_at) FROM goal_checkpoints WHERE goal_id = g.id), g.created_at) AS last,
+                    g.spent_tokens, g.handoff_note
              FROM goals g
              WHERE (?1 = '' OR g.status = ?1)
              ORDER BY last DESC",
@@ -191,6 +228,8 @@ pub fn list_goals(status: Option<GoalStatus>) -> Vec<GoalInfo> {
                     status: GoalStatus::parse(&status_str).unwrap_or(GoalStatus::Active),
                     checkpoint_count: row.get::<_, i64>(4)? as usize,
                     last_activity: row.get(5)?,
+                    spent_tokens: row.get::<_, i64>(6).unwrap_or(0).max(0) as u64,
+                    handoff_note: row.get(7)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<GoalInfo>>>()
@@ -206,6 +245,48 @@ pub fn set_goal_status(id: &str, status: GoalStatus) -> std::io::Result<()> {
         conn.execute(
             "UPDATE goals SET status = ?1 WHERE id = ?2",
             rusqlite::params![status.as_str(), id],
+        )
+    })?;
+    Ok(())
+}
+
+/// 累加 goal 的 token 消耗（batch13 预算记账），返回累加后的新总额。
+/// 跨 turn/resume 持久（存 goals.db，不随会话 compaction 失忆）。
+pub fn add_spent_tokens(id: &str, delta: u64) -> std::io::Result<u64> {
+    let new_total: i64 = with_db(|conn| {
+        conn.query_row(
+            "UPDATE goals SET spent_tokens = spent_tokens + ?1 WHERE id = ?2
+             RETURNING spent_tokens",
+            rusqlite::params![delta as i64, id],
+            |row| row.get(0),
+        )
+    })?;
+    Ok(new_total.max(0) as u64)
+}
+
+/// 写入/清除（`None`）预算耗尽交接 note。
+pub fn set_handoff_note(id: &str, note: Option<&str>) -> std::io::Result<()> {
+    with_db(|conn| {
+        conn.execute(
+            "UPDATE goals SET handoff_note = ?1 WHERE id = ?2",
+            rusqlite::params![note, id],
+        )
+    })?;
+    Ok(())
+}
+
+/// 显式预算重算（`--budget-reset`，RFC D5）：清零累计与 note。预算暂停
+/// （Paused）的目标回到 Active；其它状态原样保留——用户只是重置预算，
+/// 没要求复活一个已 Done 的目标。
+pub fn reset_budget(id: &str) -> std::io::Result<()> {
+    with_db(|conn| {
+        conn.execute(
+            "UPDATE goals
+             SET spent_tokens = 0,
+                 handoff_note = NULL,
+                 status = CASE WHEN status = 'paused' THEN 'active' ELSE status END
+             WHERE id = ?1",
+            rusqlite::params![id],
         )
     })?;
     Ok(())
@@ -274,8 +355,28 @@ pub fn render_goal_context(goal: &Goal, checkpoints: &[Checkpoint]) -> String {
             out.push_str(&format!("\n{}. [{}] {}", ck.seq, ck.created_at, ck.summary));
         }
     }
+    // batch13：预算耗尽交接 note（handoff）随上下文注入——续跑的第一轮
+    // 就能读到「下一步怎么接」，不丢交接语义。
+    if let Some(note) = &goal.handoff_note {
+        if !note.trim().is_empty() {
+            out.push_str(&format!(
+                "\n\n## Handoff note from the previous budget-exhausted pause\n\
+                 The previous run paused on token budget. Honour this handoff:\n{note}"
+            ));
+        }
+    }
     out
 }
+
+/// goals.db 测试隔离面的 crate 内出口：coordinator 的预算端到端测试也要写
+/// goals.db，必须共用同一把锁与同一个 RAII 助手——`DTCLOUD_CODE_HOME` 是
+/// 进程级环境变量，两处各自加锁等于没加。其它模块的 goal 相关测试经
+/// [`ScopedGoalHome::new`] 进入。
+///
+/// 注意保持下方测试模块是「顶格 `#[cfg(test)]` + 下一行顶格 `mod `」的
+/// 形态：`scripts/check-ratchet.mjs` 只认这一种来剔除测试代码。
+#[cfg(test)]
+pub(crate) use tests::ScopedGoalHome;
 
 #[cfg(test)]
 mod tests {
@@ -287,20 +388,22 @@ mod tests {
     /// running in parallel would clobber each other's override. The lock
     /// ensures only one goal test mutates the env at a time. (Same pattern as
     /// memory_tools / project_instructions / config test suites.)
-    static GOAL_TEST_LOCK: Mutex<()> = Mutex::new(());
+    pub(crate) static GOAL_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     /// RAII helper: point `DTCLOUD_CODE_HOME` at a unique temp dir for the
     /// duration of the test, restoring it on drop. We deliberately do NOT
     /// mutate `HOME` — that would race with other core-crate tests
     /// (`session_store`, `worktree`) that read the real `~/.dtcloud-code`.
-    struct ScopedGoalHome {
+    /// 持有期间独占 [`GOAL_TEST_LOCK`]；`crate` 内其它模块的 goal 相关
+    /// 测试一律经 [`ScopedGoalHome::new`] 进入。
+    pub(crate) struct ScopedGoalHome {
         prev: Option<String>,
         _guard: std::sync::MutexGuard<'static, ()>,
         path: PathBuf,
     }
 
     impl ScopedGoalHome {
-        fn new(label: &str) -> Self {
+        pub(crate) fn new(label: &str) -> Self {
             let guard = GOAL_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
             let mut p = std::env::temp_dir();
             p.push(format!(
@@ -437,6 +540,8 @@ mod tests {
             description: "fix all clippy lints".into(),
             status: GoalStatus::Active,
             created_at: "2026-07-04 00:00:00".into(),
+            spent_tokens: 0,
+            handoff_note: None,
         };
 
         let empty = render_goal_context(&goal, &[]);
@@ -459,5 +564,91 @@ mod tests {
         assert!(with.contains("Do NOT redo completed work"));
         assert!(with.contains("1. [2026-07-04 01:00:00] fixed crate A"));
         assert!(with.contains("2. [2026-07-04 02:00:00] fixed crate B"));
+
+        // batch13：handoff note 注入 resume 上下文（预算暂停后续跑的第一
+        // 轮读得到「下一步怎么接」）。
+        let mut paused = goal.clone();
+        paused.handoff_note = Some("已完成: A\n下一步: B".into());
+        let resumed = render_goal_context(&paused, &cks);
+        assert!(resumed.contains("budget-exhausted pause"), "{resumed}");
+        assert!(resumed.contains("下一步: B"), "{resumed}");
+    }
+
+    #[test]
+    fn migration_v1_to_v2_preserves_rows_and_adds_budget_columns() {
+        let _h = ScopedGoalHome::new("migrate");
+        // 手工造 v1 旧库（老代码形状：无新列、无 user_version），再经
+        // with_db 触发迁移——旧行必须无损保留且新列按默认补齐。
+        let conn = rusqlite::Connection::open(db_path()).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS goals (
+                id          TEXT PRIMARY KEY,
+                description TEXT NOT NULL,
+                status      TEXT NOT NULL DEFAULT 'active',
+                created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            INSERT INTO goals (id, description) VALUES ('goal-old', '旧目标');",
+        )
+        .unwrap();
+        drop(conn);
+
+        let g = load_goal("goal-old").expect("旧行迁移后仍可读");
+        assert_eq!(g.description, "旧目标");
+        assert_eq!(g.spent_tokens, 0, "旧行默认零消耗");
+        assert_eq!(g.handoff_note, None);
+
+        let version: i64 =
+            with_db(|conn| conn.query_row("PRAGMA user_version", [], |r| r.get(0))).unwrap();
+        assert_eq!(version, 2, "迁移后 user_version=2");
+    }
+
+    #[test]
+    fn spent_tokens_accumulate_across_calls() {
+        let _h = ScopedGoalHome::new("spent");
+        let id = create_goal("budgeted").unwrap();
+        assert_eq!(add_spent_tokens(&id, 100).unwrap(), 100);
+        assert_eq!(add_spent_tokens(&id, 250).unwrap(), 350);
+        assert_eq!(load_goal(&id).unwrap().spent_tokens, 350);
+    }
+
+    #[test]
+    fn handoff_note_set_clear_and_reset_budget() {
+        let _h = ScopedGoalHome::new("note");
+        let id = create_goal("paused").unwrap();
+        add_spent_tokens(&id, 5_000).unwrap();
+        set_handoff_note(&id, Some("已完成: 规划\n下一步: 执行")).unwrap();
+        set_goal_status(&id, GoalStatus::Paused).unwrap();
+
+        let g = load_goal(&id).unwrap();
+        assert_eq!(
+            g.handoff_note.as_deref(),
+            Some("已完成: 规划\n下一步: 执行")
+        );
+        assert_eq!(g.status, GoalStatus::Paused);
+
+        // 显式预算重算（--budget-reset）：清零 + 预算暂停态回 Active + 清 note。
+        reset_budget(&id).unwrap();
+        let g = load_goal(&id).unwrap();
+        assert_eq!(g.spent_tokens, 0);
+        assert_eq!(g.handoff_note, None);
+        assert_eq!(g.status, GoalStatus::Active);
+    }
+
+    #[test]
+    fn budget_reset_does_not_revive_a_done_goal() {
+        let _h = ScopedGoalHome::new("reset-done");
+        let id = create_goal("finished").unwrap();
+        add_spent_tokens(&id, 5_000).unwrap();
+        set_goal_status(&id, GoalStatus::Done).unwrap();
+
+        reset_budget(&id).unwrap();
+
+        let g = load_goal(&id).unwrap();
+        assert_eq!(g.spent_tokens, 0, "累计照常清零");
+        assert_eq!(
+            g.status,
+            GoalStatus::Done,
+            "Done 只归 judge，reset 不改状态"
+        );
     }
 }

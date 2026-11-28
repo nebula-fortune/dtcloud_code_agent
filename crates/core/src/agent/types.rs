@@ -493,6 +493,11 @@ pub struct Agent {
     /// default, or anywhere tests choose via `UsageLog::open`.
     pub(crate) quota_log: Option<std::sync::Arc<crate::quota_log::UsageLog>>,
     pub(crate) quota_enforcer: Option<crate::quota_log::QuotaEnforcer>,
+    /// Goal token 预算闸门（batch13）：goal turn 的 executor 在每个工具轮次
+    /// 边界查一次，软收尾语义见 [`crate::budget::BudgetGate`]。None = 不设
+    /// 预算（普通 chat / planner 不挂）。由 coordinator 每个 goal turn 入口
+    /// 经 `set_budget_gate` 注入（spent_before 是该 turn 的快照）。
+    pub(crate) budget_gate: Option<std::sync::Arc<crate::budget::BudgetGate>>,
     /// Schema 灰度打点（切片 3c，RFC §4.5）：tools_snapshot 每次装配
     /// 请求级目录时追加一行。None = 不打点（测试/未接线路径）。
     pub(crate) schema_log: Option<std::sync::Arc<crate::schema_metrics::SchemaMetricsLog>>,

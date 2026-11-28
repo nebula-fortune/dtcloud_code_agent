@@ -122,6 +122,12 @@ struct Cli {
     #[arg(long, global = true)]
     resume: Option<String>,
 
+    /// 显式清零 goal 的 token 预算累计并重新激活（batch13 RFC D5）：预算
+    /// 耗尽的目标默认拦下并展示 handoff note，带上本旗标才放行续跑。
+    /// 配合 `--resume <goal-id>` 使用；对新建 goal 无意义。
+    #[arg(long, global = true)]
+    budget_reset: bool,
+
     /// Headless 输出格式（仅 `dtcode run` / 裸 prompt 路径生效）：
     /// text=默认人类可读；json=结束后单个结果对象（result/session_id/usage…，
     /// 适合 `jq` 消费与 CI 判定）；stream-json=JSONL 事件流
@@ -580,13 +586,31 @@ async fn main() -> anyhow::Result<()> {
                 "No goals yet. Start one with: dtcode --goal \"<objective>\" \"<first prompt>\""
             );
         } else {
+            // 预算（[goal].budget_tokens）只影响显示；读不到配置就不显示
+            // budget 段（spent 仍显示——goals.db 是事实源）。
+            let budget = dtcloud_code_config::load(None, None)
+                .ok()
+                .map(|c| c.goal.budget_tokens)
+                .unwrap_or(0);
             eprintln!("Goals (newest activity first):");
             for gi in &goals {
+                let spent_disp = if budget > 0 {
+                    format!("spent={}/{}", gi.spent_tokens, budget)
+                } else {
+                    format!("spent={}", gi.spent_tokens)
+                };
+                let paused_marker = if gi.handoff_note.is_some() {
+                    "  ⛔budget-paused (--budget-reset to resume)"
+                } else {
+                    ""
+                };
                 eprintln!(
-                    "  {}  [{}]  ckpt={}  {:<60}",
+                    "  {}  [{}]  ckpt={}  {}{:>8}  {:<60}",
                     gi.id,
                     gi.status.as_str(),
                     gi.checkpoint_count,
+                    spent_disp,
+                    paused_marker,
                     gi.description.chars().take(60).collect::<String>()
                 );
             }
@@ -616,6 +640,7 @@ async fn main() -> anyhow::Result<()> {
                     sandbox_mode,
                     approval_policy,
                     goal: goal_from_global.clone(),
+                    budget_reset: cli.budget_reset,
                     output_format: cli.output_format,
                     resume_session: cli.session.as_deref(),
                     continue_session: cli.continue_session,
@@ -690,6 +715,7 @@ async fn main() -> anyhow::Result<()> {
                         sandbox_mode,
                         approval_policy,
                         goal: sub_goal,
+                        budget_reset: cli.budget_reset,
                         output_format: cli.output_format,
                         resume_session: cli.session.as_deref(),
                         continue_session: cli.continue_session,

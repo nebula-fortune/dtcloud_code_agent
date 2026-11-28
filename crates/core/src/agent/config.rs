@@ -29,6 +29,13 @@ impl Agent {
         self
     }
 
+    /// 换/摘 goal token 预算闸门（batch13）。运行期方法而非 builder：goal
+    /// turn 的 `spent_before` 快照每个 turn 都不同，由 coordinator 在 turn
+    /// 入口注入；`None` 摘除（非 goal 路径不查）。
+    pub fn set_budget_gate(&mut self, gate: Option<std::sync::Arc<crate::budget::BudgetGate>>) {
+        self.budget_gate = gate;
+    }
+
     /// Attach a hook executor (gates every tool call + user-message boundary).
     /// Mirrors `with_permission_gate` / `with_sandbox` pattern. 对标参仓
     /// `hook/executor.rs`. None = no hooks (no-op).
