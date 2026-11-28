@@ -56,11 +56,11 @@ pub fn render(f: &mut Frame, app: &mut App) {
         0
     };
 
-    // ── 主纵向分割: 标题(1) + 主体(min) + 输入(4) + 底部面板(可选) + 状态(1) ──
+    // ── 主纵向分割: 标题(1) + 主体(min) + 输入(随草稿增高) + 底部面板(可选) + 状态(1) ──
     let mut constraints = vec![
-        Constraint::Length(1), // title bar
-        Constraint::Min(3),    // body (chat ± sidebar)
-        Constraint::Length(4), // input area (taller for multi-line)
+        Constraint::Length(1),                     // title bar
+        Constraint::Min(3),                        // body (chat ± sidebar)
+        Constraint::Length(app.input_row_count()), // input area (grows with multi-line drafts)
     ];
 
     // Bottom panel (when visible)
