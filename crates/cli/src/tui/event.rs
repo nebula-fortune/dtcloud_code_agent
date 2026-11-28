@@ -10,6 +10,9 @@ use tokio::sync::mpsc;
 pub enum Event {
     Key(KeyEvent),
     Mouse(MouseEvent),
+    /// 模型生成的「下一步建议」到达（后台任务 → UI；见
+    /// `app/suggestion.rs::parse_model_suggestion` 与 runtime 的生成挂点）。
+    Suggestion(String),
 }
 
 /// Spawn a task that polls crossterm events and sends them to a channel.

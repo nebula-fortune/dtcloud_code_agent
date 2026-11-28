@@ -61,6 +61,10 @@ include_mcp = false   # true 时 MCP 按需披露目录的工具也挂进沙箱(
 # Tab 整句填入；任意打字即失效。规则本地推导，零成本零延迟。默认开。
 [chat]
 prompt_suggestions = true
+# 模型生成建议（默认关）：在规则建议之上，turn 结束后后台用当前模型生成
+# 「下一个可能的输入」异步回传（8s 超时；只做占位，不进自动驾驶链）。
+# 开启后每轮多一次轻量模型调用，成本需知情评估。
+model_suggestions = false
 
 [permissions]
 mode  = "ask"                 # ask|allow|deny

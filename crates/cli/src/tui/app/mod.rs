@@ -60,6 +60,9 @@ pub(crate) struct TuiSetup {
     pub(crate) shared_terminal: Arc<Mutex<Terminal<CrosstermBackend<std::io::Stdout>>>>,
     pub(crate) app: App,
     pub(crate) rx: mpsc::UnboundedReceiver<Event>,
+    /// 事件发送端克隆：模型生成建议的后台任务经它回传
+    /// [`Event::Suggestion`]（主循环消费后落到 `App.suggestion`）。
+    pub(crate) suggestion_tx: mpsc::UnboundedSender<Event>,
     pub(crate) pause: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(crate) base_system_prompt: String,
     pub(crate) plan_registry: Arc<dtcloud_code_core::tool::Registry>,

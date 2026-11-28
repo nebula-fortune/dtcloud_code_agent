@@ -84,13 +84,51 @@ pub(crate) fn next_suggestion(outcome: &TurnOutcome<'_>) -> Option<String> {
 }
 
 /// 按字符边界截断到 [`MAX_SUGGESTION_CHARS`]，超限加 `…`。
-fn truncate_chars(text: &str) -> String {
+pub(crate) fn truncate_chars(text: &str) -> String {
     if text.chars().count() <= MAX_SUGGESTION_CHARS {
         return text.to_string();
     }
     let mut head: String = text.chars().take(MAX_SUGGESTION_CHARS).collect();
     head.push('…');
     head
+}
+
+/// 解析模型生成的建议文本（`[chat].model_suggestions` 的宽松解析，与
+/// goal_judge 的「容忍围栏 / 前后散文」同款哲学）：
+/// - 逐行找第一条非空、非代码围栏的候选；
+/// - 去掉行内代码围栏、首尾成对引号与「建议：」类前缀；
+/// - 截到 [`MAX_SUGGESTION_CHARS`]；空文本返回 `None`。
+#[must_use]
+pub(crate) fn parse_model_suggestion(text: &str) -> Option<String> {
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("```") {
+            continue;
+        }
+        // 去行内代码围栏。
+        let mut candidate = line.trim_matches('`').trim();
+        // 去常见引导前缀（模型偶发写成「建议：xxx」）。
+        for prefix in ["建议：", "建议:", "Suggestion:", "Suggestion: "] {
+            if let Some(rest) = candidate.strip_prefix(prefix) {
+                candidate = rest.trim();
+            }
+        }
+        // 去首尾成对引号（"…"、「…」）。
+        let candidate = candidate
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .or_else(|| {
+                candidate
+                    .strip_prefix('「')
+                    .and_then(|s| s.strip_suffix('」'))
+            })
+            .unwrap_or(candidate);
+        if candidate.is_empty() {
+            continue;
+        }
+        return Some(truncate_chars(candidate));
+    }
+    None
 }
 
 #[cfg(test)]
@@ -253,5 +291,52 @@ mod tests {
             suggestion.chars().count() <= MAX_SUGGESTION_CHARS,
             "{suggestion}"
         );
+    }
+}
+
+#[cfg(test)]
+mod parse_model_suggestion_tests {
+    use super::*;
+
+    #[test]
+    fn takes_the_first_meaningful_line() {
+        assert_eq!(
+            parse_model_suggestion("运行测试，验证以上修改").as_deref(),
+            Some("运行测试，验证以上修改")
+        );
+        assert_eq!(
+            parse_model_suggestion("\n\n运行测试\n忽略这行不算——是第二行"),
+            Some("运行测试".to_string())
+        );
+    }
+
+    #[test]
+    fn strips_fences_quotes_and_lead_in_prefixes() {
+        assert_eq!(
+            parse_model_suggestion("```\n「先跑一遍测试」\n```").as_deref(),
+            Some("先跑一遍测试")
+        );
+        assert_eq!(
+            parse_model_suggestion("建议：更新 README 的安装段").as_deref(),
+            Some("更新 README 的安装段")
+        );
+        assert_eq!(
+            parse_model_suggestion("Suggestion: run the tests").as_deref(),
+            Some("run the tests")
+        );
+        assert_eq!(
+            parse_model_suggestion("\"补充错误处理\"").as_deref(),
+            Some("补充错误处理")
+        );
+    }
+
+    #[test]
+    fn caps_length_and_returns_none_for_empty_text() {
+        let long = "测".repeat(100);
+        let parsed = parse_model_suggestion(&long).expect("non-empty input");
+        assert_eq!(parsed.chars().count(), MAX_SUGGESTION_CHARS + 1);
+        assert!(parsed.ends_with('…'));
+        assert_eq!(parse_model_suggestion("```\n```"), None);
+        assert_eq!(parse_model_suggestion(""), None);
     }
 }
