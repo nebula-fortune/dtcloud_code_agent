@@ -83,8 +83,15 @@ pub(crate) fn build_tui_config(
 
     let mut app = App::new();
     app.load_project_files();
-    // 输入历史跨会话持久化：阻塞小文件读，同 ui-state.json 惯例。
-    app.input_history = crate::tui::state::load_history_from_disk();
+    // 项目身份（规范化 cwd）：输入历史按项目分文件 + 会话恢复共用同一次
+    // 解析。规范化失败（如 cwd 被删）→ 无项目身份，历史落旧全局文件。
+    let canonical_project = std::env::current_dir()
+        .ok()
+        .and_then(|p| p.canonicalize().ok());
+    // 输入历史跨会话持久化（按项目分文件）：阻塞小文件读，同 ui-state.json 惯例。
+    app.input_history_project = canonical_project.as_ref().map(|p| p.display().to_string());
+    app.input_history =
+        crate::tui::state::load_history_from_disk(app.input_history_project.as_deref());
     app.input.clear();
     app.cursor_pos = 0;
     app.model_name = provider.model().to_string();
@@ -145,9 +152,8 @@ pub(crate) fn build_tui_config(
         },
     );
 
-    let project_key = std::env::current_dir()
-        .ok()
-        .and_then(|p| p.canonicalize().ok())
+    let project_key = canonical_project
+        .clone()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| ".".to_string());
     let _ = agent.restore_session();

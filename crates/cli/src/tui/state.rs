@@ -719,10 +719,13 @@ impl Default for HelpPanel {
 /// 自动驾驶链的默认轮数上限（`/autopilot max <N>` 可调）。每轮 turn 是完整
 /// 的 agent 运行（含工具调用），上限防失控烧 token；比 /loop 的 100 收紧。
 pub(crate) const AUTOPILOT_DEFAULT_MAX_TURNS: u32 = 10;
-// ── 输入历史持久化（~/.dtcloud-code/input_history.json）──
+// ── 输入历史持久化（~/.dtcloud-code/input_history[_<项目>].json）──
 // 同 ui-state.json 惯例：小 JSON、同步读写、失败静默（历史丢失不影响会话）。
 // 启动加载一次（build_tui_config），提交后覆盖写一次（record_history）。
-// 测试经线程局部注入临时路径，不碰真实用户数据。
+// 历史按项目分文件（规范化 cwd 的 SHA-256 前 16 hex 作后缀），项目间互不
+// 串味；项目文件缺失时回落旧全局 input_history.json（一次性 seed，该项目
+// 首次保存后即分叉——不自动删旧文件）。测试经线程局部注入临时路径，不碰
+// 真实用户数据。
 
 #[cfg(test)]
 thread_local! {
@@ -735,25 +738,28 @@ pub(crate) fn set_test_history_path(path: Option<std::path::PathBuf>) {
     TEST_HISTORY_PATH.with(|p| *p.borrow_mut() = path);
 }
 
-fn history_path() -> Option<std::path::PathBuf> {
-    #[cfg(test)]
-    {
-        let injected = TEST_HISTORY_PATH.with(|p| p.borrow().clone());
-        if let Some(path) = injected {
-            return Some(path);
-        }
-    }
-    dtcloud_code_core::util::dtcloud_data_dir().map(|d| d.join("input_history.json"))
+/// 项目标识 → 历史文件名后缀：规范化路径的 SHA-256 前 16 hex。稳定跨进程
+/// （同项目每次启动同一文件），且不把文件系统路径直接暴露进文件名。
+#[must_use]
+fn history_slug(project: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(project.as_bytes());
+    digest[..8].iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// 启动加载（阻塞小文件读，同 `load_sidebar_mode_from_disk` 惯例）。
-/// 缺失 / 损坏 → 空历史；超限裁剪到最近 [`INPUT_HISTORY_CAP`] 条。
+/// 历史文件名（data dir 内）：有项目身份 → 按项目分文件；无 → 旧全局文件。
 #[must_use]
-pub(crate) fn load_history_from_disk() -> Vec<String> {
-    let Some(path) = history_path() else {
-        return Vec::new();
-    };
-    let Ok(body) = std::fs::read_to_string(&path) else {
+fn history_file_name(project: Option<&str>) -> std::path::PathBuf {
+    match project {
+        Some(p) => std::path::PathBuf::from(format!("input_history_{}.json", history_slug(p))),
+        None => std::path::PathBuf::from("input_history.json"),
+    }
+}
+
+/// 读取单个历史文件（阻塞小文件读）。缺失 / 损坏 → 空历史；超限裁剪到
+/// 最近 [`INPUT_HISTORY_CAP`] 条，过滤空条目。
+fn read_history_at(path: &std::path::Path) -> Vec<String> {
+    let Ok(body) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
     let Ok(list) = serde_json::from_str::<Vec<String>>(&body) else {
@@ -764,6 +770,41 @@ pub(crate) fn load_history_from_disk() -> Vec<String> {
         .skip(start)
         .filter(|s| !s.is_empty())
         .collect()
+}
+
+fn history_path(project: Option<&str>) -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    {
+        let injected = TEST_HISTORY_PATH.with(|p| p.borrow().clone());
+        if let Some(path) = injected {
+            return Some(path);
+        }
+    }
+    dtcloud_code_core::util::dtcloud_data_dir().map(|d| d.join(history_file_name(project)))
+}
+
+/// 启动加载（阻塞小文件读，同 `load_sidebar_mode_from_disk` 惯例）。
+/// 有项目身份时优先读项目文件；项目文件缺失回落旧全局文件（seed 语义，
+/// 见模块注释）；两者皆缺 / 损坏 → 空历史。
+#[must_use]
+pub(crate) fn load_history_from_disk(project: Option<&str>) -> Vec<String> {
+    #[cfg(test)]
+    {
+        let injected = TEST_HISTORY_PATH.with(|p| p.borrow().clone());
+        if let Some(path) = injected {
+            return read_history_at(&path);
+        }
+    }
+    let Some(dir) = dtcloud_code_core::util::dtcloud_data_dir() else {
+        return Vec::new();
+    };
+    if let Some(p) = project {
+        let per_project = dir.join(history_file_name(Some(p)));
+        if per_project.exists() {
+            return read_history_at(&per_project);
+        }
+    }
+    read_history_at(&dir.join(history_file_name(None)))
 }
 
 /// Application state.
@@ -786,9 +827,12 @@ pub struct App {
     /// 本条链的轮数上限（`/autopilot max <N>` 可调）。每轮 turn 是完整的
     /// agent 运行，上限防失控烧 token；同 /loop 的默认轮数思想，收紧到 10。
     pub autopilot_max: u32,
-    /// 已提交输入的历史（会话内存级，最新在后；上限 [`INPUT_HISTORY_CAP`]，
-    /// 连续去重）。↑↓ 浏览，不落盘（MiniMax 的跨会话草稿恢复是后续项）。
+    /// 已提交输入的历史（最新在后；上限 [`INPUT_HISTORY_CAP`]，连续去重）。
+    /// ↑↓ 浏览；落盘持久化见模块注释（按项目分文件）。
     pub input_history: Vec<String>,
+    /// 输入历史的项目身份（规范化 cwd）：落盘文件按其分文件；`None` =
+    /// 无项目身份（规范化失败）→ 旧全局文件。由 build_tui_config 注入。
+    pub(crate) input_history_project: Option<String>,
     /// 历史浏览态：`Some(i)` = 正在查看 `input_history[i]`；`None` = 输入的
     /// 是草稿。
     pub input_history_pos: Option<usize>,
@@ -1016,7 +1060,7 @@ impl App {
 
     /// 提交后落盘（覆盖写）。写失败静默——内存态仍生效。
     pub(crate) fn save_history_to_disk(&self) {
-        let Some(path) = history_path() else {
+        let Some(path) = history_path(self.input_history_project.as_deref()) else {
             return;
         };
         if let Some(parent) = path.parent() {
@@ -1129,6 +1173,7 @@ impl App {
             autopilot_turns: 0,
             autopilot_max: AUTOPILOT_DEFAULT_MAX_TURNS,
             input_history: Vec::new(),
+            input_history_project: None,
             input_history_pos: None,
             input_draft: String::new(),
             side_entries: Vec::new(),
@@ -1399,5 +1444,74 @@ mod sidebar_tests {
 
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].2, "tests/sidebar.rs");
+    }
+}
+
+/// 输入历史按项目分文件（模块注释的 seed 语义）：纯函数面——slug 稳定性、
+/// 文件命名、单文件读取的降级/裁剪。注入路径的往返在 app/tests.rs。
+#[cfg(test)]
+mod history_scoping_tests {
+    use super::{history_file_name, history_slug, read_history_at, INPUT_HISTORY_CAP};
+
+    #[test]
+    fn slug_is_stable_and_project_distinct() {
+        let a = history_slug("D:/work/dtcode");
+        assert_eq!(a, history_slug("D:/work/dtcode"), "同项目稳定");
+        assert_eq!(a.len(), 16, "SHA-256 前 8 字节 = 16 hex");
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, history_slug("D:/work/other"), "不同项目不同 slug");
+    }
+
+    #[test]
+    fn file_name_scopes_by_project_and_falls_back_to_legacy() {
+        assert_eq!(
+            history_file_name(Some("D:/work/dtcode")),
+            std::path::PathBuf::from(format!(
+                "input_history_{}.json",
+                history_slug("D:/work/dtcode")
+            ))
+        );
+        assert_eq!(
+            history_file_name(None),
+            std::path::PathBuf::from("input_history.json"),
+            "无项目身份 → 旧全局文件"
+        );
+    }
+
+    #[test]
+    fn read_missing_and_corrupt_files_degrade_to_empty() {
+        let missing = std::env::temp_dir().join("tui-hist-nonexistent-文件.json");
+        assert_eq!(read_history_at(&missing), Vec::<String>::new());
+
+        let corrupt = std::env::temp_dir().join("tui-hist-corrupt-scoping.json");
+        std::fs::write(&corrupt, "][ not json ][").unwrap();
+        let loaded = read_history_at(&corrupt);
+        let _ = std::fs::remove_file(&corrupt);
+        assert_eq!(loaded, Vec::<String>::new());
+    }
+
+    #[test]
+    fn read_trims_to_cap_and_drops_empty_entries() {
+        let path = std::env::temp_dir().join("tui-hist-cap-scoping.json");
+        // 150 条（每 5 条混 1 条空）：裁剪与过滤都要被触发。
+        let many: Vec<String> = (0..150)
+            .map(|i| {
+                if i % 5 == 0 {
+                    String::new()
+                } else {
+                    format!("第{i}条")
+                }
+            })
+            .collect();
+        std::fs::write(&path, serde_json::to_string(&many).unwrap()).unwrap();
+
+        let loaded = read_history_at(&path);
+        let _ = std::fs::remove_file(&path);
+
+        // 先裁剪到最近 100（含空条），再过滤空条：50..149 里每 5 条 1 空
+        // （50,55,…,145 共 20 条）→ 100 − 20 = 80。
+        assert_eq!(loaded.len(), INPUT_HISTORY_CAP - 20);
+        assert!(loaded.iter().all(|s| !s.is_empty()));
+        assert_eq!(loaded.last().map(String::as_str), Some("第149条"));
     }
 }

@@ -665,7 +665,7 @@ mod history_persistence_tests {
         app.record_history("第二条");
 
         let mut next = App::new();
-        next.input_history = load_history_from_disk();
+        next.input_history = load_history_from_disk(None);
         assert_eq!(
             next.input_history,
             vec!["第一条".to_string(), "第二条".to_string()]
@@ -679,7 +679,7 @@ mod history_persistence_tests {
         std::fs::write(&path, "][ not json ][").unwrap();
         set_test_history_path(Some(path));
 
-        assert_eq!(load_history_from_disk(), Vec::<String>::new());
+        assert_eq!(load_history_from_disk(None), Vec::<String>::new());
     }
 
     #[test]
@@ -690,7 +690,7 @@ mod history_persistence_tests {
         std::fs::write(&path, serde_json::to_string(&many).unwrap()).unwrap();
         set_test_history_path(Some(path));
 
-        let loaded = load_history_from_disk();
+        let loaded = load_history_from_disk(None);
         assert_eq!(loaded.len(), INPUT_HISTORY_CAP);
         assert_eq!(loaded.first().map(String::as_str), Some("第50条"));
         assert_eq!(loaded.last().map(String::as_str), Some("第149条"));
@@ -704,7 +704,7 @@ mod history_persistence_tests {
         set_test_history_path(Some(path));
 
         assert_eq!(
-            load_history_from_disk(),
+            load_history_from_disk(None),
             vec!["ok".to_string(), "也是有效".to_string()]
         );
     }
