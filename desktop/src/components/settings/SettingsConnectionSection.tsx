@@ -6,14 +6,20 @@ import {
   type DaemonConnectionMode,
 } from "@dtcloud/shared-ui/types/daemon";
 import {
+  isDaemonAutostartState,
+  tauriGetDaemonAutostart,
   tauriGetDaemonConnectionMode,
+  tauriGetProjectPath,
+  tauriSetDaemonAutostart,
   tauriSetDaemonConnectionMode,
+  type DaemonAutostartState,
 } from "../../lib/tauri";
 import { useSessions } from "../../hooks/useSessions";
 
 /**
  * daemon 连接设置（M4，RFC §D3 Desktop 行）：连接模式（本进程 / 共享
- * daemon）+ 当前会话列表预览（chat 流、session 列表两条打通路径的可见面）。
+ * daemon）+ 登录自启开关（平台矩阵缺口 G1）+ 当前会话列表预览（chat 流、
+ * session 列表两条打通路径的可见面）。
  * 默认 `in_process`——现状行为不变（D6-1：切换是用户显式动作，不隐式拉起
  * daemon；shared 模式 daemon 未运行时显示启动指引）。
  */
@@ -25,6 +31,50 @@ export function SettingsConnectionSection() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState(0);
   const { sessions, loading, error, refresh } = useSessions();
+
+  // 登录自启：状态以 OS 启动项为准（后端读登记处，不读配置）。读取失败时开关
+  // 保持禁用并显示原因——不能让用户对一个未知状态的登记项做切换。
+  const [autostart, setAutostart] = useState<DaemonAutostartState>("disabled");
+  const [autostartLoaded, setAutostartLoaded] = useState(false);
+  const [autostartSaving, setAutostartSaving] = useState(false);
+  const [autostartError, setAutostartError] = useState<string | null>(null);
+  const [autostartProject, setAutostartProject] = useState("");
+
+  useEffect(() => {
+    let mounted = true;
+    tauriGetDaemonAutostart()
+      .then((value) => {
+        if (!mounted) return;
+        setAutostart(isDaemonAutostartState(value) ? value : "unsupported");
+        setAutostartLoaded(true);
+      })
+      .catch((e) => {
+        if (!mounted) return;
+        setAutostartError(e instanceof Error ? e.message : String(e));
+        setAutostartLoaded(true);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const changeAutostart = async (next: boolean) => {
+    if (autostartSaving) return;
+    setAutostartSaving(true);
+    setAutostartError(null);
+    try {
+      // 开启时把当前项目登记为 daemon 的工作区（daemon 是单工作区的）；没有
+      // 项目时后端返回 [no_project] 前缀，照原样显示。
+      const projectPath = next ? (await tauriGetProjectPath()) || null : null;
+      await tauriSetDaemonAutostart(next, projectPath);
+      setAutostart(next ? "enabled" : "disabled");
+      if (next && projectPath) setAutostartProject(projectPath);
+    } catch (e) {
+      setAutostartError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAutostartSaving(false);
+    }
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -112,6 +162,42 @@ export function SettingsConnectionSection() {
           {t("settings.daemon.restartHint")}
         </p>
       )}
+
+      <div className="rounded border border-border bg-surface-2 p-3">
+        <label className="flex cursor-pointer items-start gap-3 text-sm">
+          <input
+            type="checkbox"
+            name="daemon-autostart"
+            className="mt-1 h-4 w-4 accent-[var(--color-primary)]"
+            checked={autostart === "enabled"}
+            disabled={!autostartLoaded || autostartSaving || autostart === "unsupported"}
+            onChange={(e) => void changeAutostart(e.target.checked)}
+          />
+          <span className="min-w-0">
+            <span className="font-medium">
+              {t("settings.daemon.autostartLabel")}
+            </span>
+            <span className="mt-0.5 block text-xs text-muted">
+              {t("settings.daemon.autostartHint")}
+            </span>
+          </span>
+        </label>
+        {autostart === "unsupported" && (
+          <p className="mt-2 text-xs text-muted">
+            {t("settings.daemon.autostartUnsupported")}
+          </p>
+        )}
+        {autostartError && (
+          <p role="alert" className="mt-2 break-words text-xs text-error">
+            {autostartError}
+          </p>
+        )}
+        {autostart === "enabled" && !autostartError && autostartProject && (
+          <p className="mt-2 break-all text-xs text-muted">
+            {t("settings.daemon.autostartEnabledHint", { path: autostartProject })}
+          </p>
+        )}
+      </div>
 
       <div className="rounded border border-border bg-surface-2 p-3">
         <div className="flex items-center justify-between gap-3">

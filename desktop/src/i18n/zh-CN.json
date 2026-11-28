@@ -168,7 +168,11 @@
       "sessionsTitle": "会话列表",
       "sessionsRefresh": "刷新",
       "sessionsLoading": "加载中…",
-      "sessionsEmpty": "暂无会话"
+      "sessionsEmpty": "暂无会话",
+      "autostartLabel": "登录时自动启动 daemon",
+      "autostartHint": "为当前项目登记登录启动项：登录时在后台为它启动 daemon。这是当前用户的启动项，不是系统服务；需要已安装 dtcode CLI 并在 PATH 中。只登记，不会立即启动。",
+      "autostartUnsupported": "当前平台不支持登录自启",
+      "autostartEnabledHint": "已登记：登录时将在后台为 {{path}} 启动 daemon。更换项目后请重新开关一次。"
     },
     "about": {
       "title": "关于",

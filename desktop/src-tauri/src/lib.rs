@@ -80,6 +80,9 @@ pub fn run() {
             commands::get_daemon_connection_mode,
             commands::set_daemon_connection_mode,
             commands::list_sessions,
+            // daemon 登录自启（平台矩阵缺口 G1；登记当前项目为工作区）
+            commands::get_daemon_autostart,
+            commands::set_daemon_autostart,
             // 模型配置
             commands::get_model_config,
             commands::set_model_config,

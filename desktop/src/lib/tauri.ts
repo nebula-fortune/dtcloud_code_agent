@@ -101,6 +101,27 @@ export const tauriSetDaemonConnectionMode = (mode: string) =>
 export const tauriListSessions = () =>
   invoke<{ sessions: { id: string; task_summary: string; status: string; model: string; updated_at: string; message_count: number; turn_count: number; recovery_point: string }[] }>("list_sessions");
 
+// ── Daemon 登录自启（平台矩阵缺口 G1）──
+/** `get_daemon_autostart` 的取值；以 OS 启动项为准，不读配置。 */
+export type DaemonAutostartState = "enabled" | "disabled" | "unsupported";
+
+const DAEMON_AUTOSTART_STATES: readonly DaemonAutostartState[] = ["enabled", "disabled", "unsupported"];
+
+/** 后端枚举是契约源；未知值按「不支持」处理（开关禁用，不猜测）。 */
+export function isDaemonAutostartState(value: string): value is DaemonAutostartState {
+  return (DAEMON_AUTOSTART_STATES as readonly string[]).includes(value);
+}
+
+export const tauriGetDaemonAutostart = () =>
+  invoke<string>("get_daemon_autostart");
+
+/**
+ * 开 / 关登录自启。开启时把 `projectPath` 登记为 daemon 的工作区（daemon 是
+ * 单工作区的，自启项必须钉住一个）；只登记、不启动。
+ */
+export const tauriSetDaemonAutostart = (enabled: boolean, projectPath: string | null) =>
+  invoke<void>("set_daemon_autostart", { enabled, projectPath });
+
 // ── Terminal ──
 export const tauriTerminalCreate = (cwd?: string) =>
   invoke<number>("terminal_create", { cwd: cwd ?? null });

@@ -262,7 +262,8 @@ enum Commands {
         #[arg(long)]
         allow_public_bind: bool,
     },
-    /// Opt-in resident host (batch 7.2): start/stop/status control plane.
+    /// Opt-in resident host (batch 7.2): start/stop/status/restart control
+    /// plane, plus opt-in login autostart (`daemon autostart`).
     Daemon {
         #[command(subcommand)]
         command: commands::daemon::DaemonCommands,

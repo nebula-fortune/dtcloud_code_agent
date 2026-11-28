@@ -15,6 +15,7 @@ pub mod agents;
 pub mod auth;
 pub mod automation;
 pub mod automation_store;
+pub mod autostart;
 mod batch_drain;
 pub mod bg_session;
 pub mod budget;

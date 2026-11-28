@@ -168,7 +168,11 @@
       "sessionsTitle": "Sessions",
       "sessionsRefresh": "Refresh",
       "sessionsLoading": "Loading…",
-      "sessionsEmpty": "No sessions yet"
+      "sessionsEmpty": "No sessions yet",
+      "autostartLabel": "Start the daemon at login",
+      "autostartHint": "Registers a login startup entry for the current project: the daemon starts in the background for it at login. This is a per-user startup entry, not a system service; the dtcode CLI must be installed and on PATH. Registering does not start it now.",
+      "autostartUnsupported": "Login autostart is not supported on this platform",
+      "autostartEnabledHint": "Registered: the daemon will start in the background for {{path}} at login. Toggle it again after switching projects."
     },
     "about": {
       "title": "About",
