@@ -144,7 +144,7 @@ dtcode daemon restart
 
 | 维度 | Windows | Unix（Linux/macOS） |
 |---|---|---|
-| IPC | named pipe（`tokio::net::windows::named_pipe`）；默认 DACL 仅当前用户，连接前校验对端 user（拒绝提权下的跨用户连接） | UDS；目录 700 + socket 600；可选 `SO_PEERCRED` 留作后续硬化 |
+| IPC | named pipe（`tokio::net::windows::named_pipe`）；~~默认 DACL 仅当前用户~~（**更正（2026-11-27）**：默认 DACL 实测并不仅限当前用户，见 §4「IPC 访问边界加固」）→ 现为**显式 DACL `D:P(A;;GA;;;<用户 SID>)` + 连接时对端主令牌 SID 校验** | UDS；目录 700 + socket 600；可选 `SO_PEERCRED` 留作后续硬化 |
 | 单实例 | pipe 创建权即锁 | socket bind 即锁 + 陈旧 socket 清理（§D1） |
 | 事件适配先例 | 项目已有 notify/ReadDirectoryChangesW 的 rename 事件适配经验（task_dispatcher.rs:57-64、80），daemon 无文件 watcher 需求，此坑不重现 | inotify |
 | 自启（opt-in） | 用户级「启动」文件夹快捷方式或 schtasks（**非服务**，不引 SYSTEM） | macOS launchd LaunchAgent 模板 / Linux systemd **user** unit 模板；均由 `dtcode daemon enable-autostart` 显式生成，`disable-autostart` 移除 |
@@ -232,6 +232,26 @@ GET  /daemon/automation/:id/runs
 - **踩坑**：① daemon 的「新建」在侧栏 complementary 里，main 区同名按钮是对话的新会话；② `/daemon/automation` TCP 面有 require_session（D7 鉴权已落地），无 cookie 401；③ daemon 重启后旧 storageState cookie 全失效（session 在进程内存），必须与 token 一起清。
 - **门禁**：全套 playwright 23 passed（旧 21 + 新 2，35s）；workspace lib 测试失败项=环境基线（bash 28 + config device 2）零新增；clippy 根+tauri、fmt、ratchet 83、npm test/lint/build 全绿。
 - **安全补齐（同轮顺带）**：e2e 落地过程中证实 `/daemon/whoami|status|stop` 在 TCP 面无鉴权（automation 路由有，daemon_routes 没有）——stop 是有副作用的危险路由（同机任意进程可 DoS daemon）。修复：`daemon_routes(tcp_face)` 拆层，TCP 面 stop 叠 `require_session`（与 automation 同范式），IPC 面不变（OS DACL 保护）；whoami/status 是只读低危保持公开（无凭据就绪探测依赖；会话数据本体在 /api/* 下仍受 cookie 保护）。daemon.rs +2 单测（TCP 面 401/cookie 放行、IPC 面直通），e2e 补 stop 401 回归断言。
+- **IPC 访问边界加固（平台矩阵缺口 G3，2026-11-27）**：本 RFC D7 与缺口复查
+  原文都写「默认 DACL 仅当前用户」——**实测不成立**。`CreateNamedPipeW` 收到
+  NULL 安全属性时的默认安全描述符（Win10 19045 实测，与官方文档一致）：
+  `D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;<创建者>)(A;;FR;;;WD)(A;;FR;;;AN)`
+  ——SYSTEM/Administrators/创建者完全控制，**Everyone 与 Anonymous 只读**。
+  只读客户端发不了请求、读不到响应（每条连接独占一个实例），但能连上并
+  **占住实例**（上限 255），同机其他用户足以把 IPC 饿死；提权进程则可无
+  凭据直连 IPC 面。修复（`core::daemon_ipc_security::PipeSecurity`，零新
+  依赖、零 lock 变更）两层独立边界，语义对齐 Unix 的 0700/0600：
+  ① 每个 pipe 实例（含 accept 补位实例）带受保护 DACL `D:P(A;;GA;;;<用户 SID>)`；
+  ② accept 后经 `GetNamedPipeClientProcessId` 比对客户端**进程主令牌**用户
+  SID（DACL 查的是连接线程的有效令牌，持 SeImpersonatePrivilege 的进程可
+  模拟用户后通过①，②独立兜住）。两层均 fail-closed：访问边界建不起来则
+  `daemon start` 拒绝监听（明确报错，不回落默认 DACL）；单条连接验不出
+  对端身份即丢弃，listener 继续服务后续客户端。单测 6 个（Windows，CI 仅
+  ubuntu 故**只在本机验证**）：DACL 精确等于预期（首实例 + 补位实例）、同
+  用户放行、异 SID 拒绝（文案带 PID 与两侧 SID）、查不到对端即 Err、SID
+  往返、`Listener` 拒绝后存活。遗留观察（未处理）：pipe 名是机器级全局
+  （`\\.\pipe\dtcloud-code-daemon`），多用户机器上第二个用户无法启动自己
+  的 daemon（加固前亦然，非回归）；如需支持应改为按用户区分的 pipe 名。
 
 ### 工单①（Desktop 完整切换）盘点与切片 1（2026-11-26）
 
