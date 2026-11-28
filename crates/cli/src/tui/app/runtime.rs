@@ -334,8 +334,9 @@ impl TuiRuntime {
     }
 
     fn paste_from_clipboard(&mut self) {
-        // 输入被编辑：未填入的建议作废。
+        // 输入被编辑：未填入的建议作废；退出历史浏览态。
         self.app.invalidate_suggestion();
+        self.app.exit_history_browsing();
         // 先尝试粘贴图片（截屏等二进制内容）
         if let Some(image_path) = try_paste_clipboard_image() {
             self.app

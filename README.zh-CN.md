@@ -21,6 +21,7 @@
 - **多 Provider 管理。** 同时管理多个模型提供商（DeepSeek/GLM/Qwen/Claude/通义等），per-provider 模型选择与切换。
 - **内置技能。** 8 个预装技能（DTCloud 与 dt_frame 各三个：模块开发、开发服务器管理、环境搭建；另有代码审查、安全审查），Skills 引擎支持自定义扩展。
 - **下一步建议。** TUI 输入框主动推荐：turn 结束且输入为空时，灰色显示一条「可能想说的下一句」（本地规则从本轮结果推导——改动未验证推荐跑测试、命令失败推荐修复、任务被取消推荐继续），Tab 整句填入，打字即失效。`[chat].prompt_suggestions` 可关（默认开）。
+- **多行草稿与输入历史。** Shift+Enter / Ctrl+Enter 换行（输入框随草稿自动增高，上限 9 行），↑↓ 翻阅本次会话的提交历史（进入浏览态自动保存草稿，↓ 回底恢复）。
 - **空闲缓存预热(Anthropic)。** `[agent] cache_warming = true`(默认关)后,turn 结束的空闲期每 4 分钟以同前缀 `max_tokens=1` 请求触碰缓存——每次约 0.1× 读价(TTL 过期后重建则要 1.25× 写价);新 turn 开始或空闲约 32 分钟后自动停止;extended thinking 开启时跳过。
 - **Code Mode(实验)。** `[codemode].enabled = true` 后模型可写 JavaScript 在 QuickJS 沙箱里编排白名单只读工具(`tools.read_file(args)` 等):批量读、代码内过滤聚合,N 次往返收敛为 1 次;无 fs/网络/timer,嵌套调用逐个过权限闸,内存/超时/输出三重上限。
 - **MCP 集成。** 自动加载 `.dtcloud-code/mcp.json` / `opencode.json` / `mcp.json` 插件（同名服务器项目级覆盖全局），MCP 工具注册到 Agent。
