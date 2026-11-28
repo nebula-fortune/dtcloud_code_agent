@@ -360,3 +360,93 @@ mod quit_key_tests {
         assert!(app.last_esc_at.is_some());
     }
 }
+
+/// 「下一步建议」的键位行为（[chat].prompt_suggestions 的交互面；规则本体
+/// 在 suggestion.rs 的单测）。
+#[cfg(test)]
+mod prompt_suggestion_keys_tests {
+    use crate::tui::state::{App, Mode};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn tab_accepts_the_suggestion_into_the_input() {
+        let mut app = App::new();
+        app.suggestion = Some("运行测试，验证以上修改".to_string());
+
+        app.handle_key(key(KeyCode::Tab));
+
+        assert_eq!(app.input, "运行测试，验证以上修改");
+        assert_eq!(app.cursor_pos, app.input.len(), "光标停在句尾");
+        assert_eq!(app.suggestion, None, "接受后建议清空");
+        assert_eq!(app.mode, Mode::Build, "Tab 被建议接管，模式不变");
+        assert!(
+            !app.entries.iter().any(
+                |e| matches!(e, crate::tui::state::ChatEntry::System(s) if s.contains("模式"))
+            ),
+            "不产生模式切换的系统消息"
+        );
+    }
+
+    #[test]
+    fn tab_without_a_suggestion_still_toggles_the_mode() {
+        let mut app = App::new();
+
+        app.handle_key(key(KeyCode::Tab));
+
+        assert_eq!(app.mode, Mode::Plan, "无建议时 Tab 保持原语义");
+        assert_eq!(app.input, "");
+    }
+
+    #[test]
+    fn tab_with_a_non_empty_input_toggles_the_mode_even_if_a_suggestion_exists() {
+        let mut app = App::new();
+        app.suggestion = Some("运行测试，验证以上修改".to_string());
+        app.input = "帮我看一下".to_string();
+        app.cursor_pos = app.input.len();
+
+        app.handle_key(key(KeyCode::Tab));
+
+        assert_eq!(app.mode, Mode::Plan);
+        assert_eq!(app.input, "帮我看一下", "输入不受影响");
+    }
+
+    #[test]
+    fn typing_invalidates_the_suggestion() {
+        let mut app = App::new();
+        app.suggestion = Some("运行测试，验证以上修改".to_string());
+
+        app.handle_key(key(KeyCode::Char('a')));
+
+        assert_eq!(app.suggestion, None, "打字即失效");
+        assert_eq!(app.input, "a");
+    }
+
+    #[test]
+    fn backspace_invalidates_the_suggestion() {
+        let mut app = App::new();
+        app.input = "ab".to_string();
+        app.cursor_pos = app.input.len();
+        app.suggestion = Some("运行测试，验证以上修改".to_string());
+
+        app.handle_key(key(KeyCode::Backspace));
+
+        assert_eq!(app.suggestion, None);
+    }
+
+    #[test]
+    fn submitting_clears_the_suggestion() {
+        let mut app = App::new();
+        app.suggestion = Some("运行测试，验证以上修改".to_string());
+        app.input = "hi".to_string();
+
+        let submitted = app.handle_key(key(KeyCode::Enter));
+
+        assert_eq!(submitted.as_deref(), Some("hi"));
+        assert_eq!(app.suggestion, None, "提交即作废旧建议");
+        assert_eq!(app.input, "");
+    }
+}

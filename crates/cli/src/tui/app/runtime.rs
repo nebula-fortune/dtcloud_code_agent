@@ -44,6 +44,9 @@ pub(crate) struct TuiRuntime {
     >,
     pub(crate) app: crate::tui::state::App,
     pub(crate) rx: tokio::sync::mpsc::UnboundedReceiver<Event>,
+    /// 事件发送端克隆：模型生成建议的后台任务经它回传
+    /// [`Event::Suggestion`]。
+    pub(crate) suggestion_tx: tokio::sync::mpsc::UnboundedSender<Event>,
     pub(crate) pause: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(crate) base_system_prompt: String,
     pub(crate) plan_registry: std::sync::Arc<dtcloud_code_core::tool::Registry>,
@@ -76,6 +79,7 @@ impl TuiRuntime {
             shared_terminal,
             app,
             rx,
+            suggestion_tx,
             pause,
             base_system_prompt,
             plan_registry,
@@ -104,6 +108,7 @@ impl TuiRuntime {
             shared_terminal,
             app,
             rx,
+            suggestion_tx,
             pause,
             base_system_prompt,
             plan_registry,
@@ -225,6 +230,18 @@ impl TuiRuntime {
                 handle_mouse_event(&mut self.app, mouse);
                 Ok(LoopFlow::CheckQuit)
             }
+            Event::Suggestion(text) => {
+                // 模型建议落地（异步到达，守卫必须重验）：仅当空闲、输入仍
+                // 为空时覆盖当前建议；用户已开始打字 / 有 turn 在跑则丢弃。
+                // 模型建议只做占位（Tab 填入），**不进自动驾驶链**——模型
+                // 总能生成「下一条」，链会变成无界循环。
+                let idle = !self.app.turn_status.as_ref().is_some_and(|s| s.is_active());
+                if idle && self.app.input.is_empty() && self.app.suggestion.is_none() {
+                    self.app.suggestion = Some(text);
+                    self.draw();
+                }
+                Ok(LoopFlow::CheckQuit)
+            }
         }
     }
 
@@ -334,6 +351,8 @@ impl TuiRuntime {
     }
 
     fn paste_from_clipboard(&mut self) {
+        // 输入被编辑：未填入的建议作废。
+        self.app.invalidate_suggestion();
         // 先尝试粘贴图片（截屏等二进制内容）
         if let Some(image_path) = try_paste_clipboard_image() {
             self.app
@@ -615,6 +634,9 @@ impl TuiRuntime {
         });
         self.app.turn_status = Some(dtcloud_code_core::agent::TurnStatus::Running);
         self.app.turn_summary = None;
+        // 新 turn 开始：上一轮的建议作废（提交路径里已清过一次，这里兜底
+        // 覆盖 /skill 等不经 handle_key 的提交）。
+        self.app.invalidate_suggestion();
         // Clear any active tool left over from a previous turn.
         self.app.active_tool = None;
 
@@ -647,6 +669,97 @@ impl TuiRuntime {
             }
         }
         self.app.active_tool = None;
+
+        // ── 下一步建议（[chat].prompt_suggestions，对标 MiniMax Code）──
+        // turn 落定且输入框为空时，本地规则从本轮结果推导「可能想说的下一句」，
+        // 空输入框里灰色显示、Tab 整句填入（keys.rs 的 Tab 臂）。打字即失效。
+        // 首期是确定性规则；模型生成只需替换这一个调用点（见 suggestion.rs）。
+        if self.config.chat.prompt_suggestions && self.app.input.is_empty() {
+            let outcome = super::suggestion::TurnOutcome {
+                status: self
+                    .app
+                    .turn_status
+                    .unwrap_or(dtcloud_code_core::agent::TurnStatus::Completed),
+                summary: self.app.turn_summary.as_ref(),
+                last_prompt: Some(self.agent.last_prompt().unwrap_or_default()),
+            };
+            self.app.suggestion = super::suggestion::next_suggestion(&outcome);
+        }
+
+        // ── turn 结束自动 checkpoint（[checkpoint].auto）──
+        // 有文件改动即打本地 tag（dtcloud/cp-*，不随 push 上远端），可
+        // /checkpoint restore 跨多步回滚——自动提交只保单步（/undo），两者互补。
+        // 非git 目录每轮都会失败：错误只进日志，绝不刷会话。
+        if self.config.checkpoint.auto {
+            if let Some(summary) = self.app.turn_summary.as_ref() {
+                if !summary.files_changed.is_empty() {
+                    let cwd =
+                        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+                    // 摘要 = 本轮任务的首行（截 60 字符），对齐 /checkpoint 手动打点
+                    // 的「命令参数」语义。
+                    let text = dtcloud_code_core::checkpoint::summary_from_prompt(user_input);
+                    let result = tokio::task::spawn_blocking(move || {
+                        dtcloud_code_core::checkpoint::create_checkpoint(&cwd, &text)
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(format!("checkpoint task failed: {e}")));
+                    match result {
+                        Ok(entry) => self.app.entries.push(ChatEntry::System(format!(
+                            "⚑ 已自动创建检查点 {}（/checkpoint restore {} 可回滚）",
+                            entry.id, entry.id
+                        ))),
+                        Err(e) => tracing::debug!(error = %e, "auto-checkpoint skipped"),
+                    }
+                }
+            }
+        }
+
+        // ── 模型生成建议（[chat].model_suggestions，默认关）──
+        // 规则建议的增强层：turn 成功结束后后台用当前模型生成「下一个可能的
+        // 输入」，经 Event::Suggestion 回传（异步，不阻塞主循环）。到达时
+        // 重验空闲与空输入，且只做占位——不进自动驾驶链（模型总能生成下
+        // 一条，链会无界）。MiniMax 同款语义；成本可见故默认关。
+        if self.config.chat.model_suggestions
+            && self.config.chat.prompt_suggestions
+            && self.app.turn_status == Some(dtcloud_code_core::agent::TurnStatus::Completed)
+        {
+            let provider = std::sync::Arc::clone(&self.provider);
+            let tx = self.suggestion_tx.clone();
+            let last_prompt = self.agent.last_prompt().unwrap_or_default().to_string();
+            tokio::spawn(async move {
+                let system = "\
+You suggest the user's likely NEXT message to a coding agent, based on what \
+just happened. Reply with ONE short line (at most 80 characters), in the \
+same language as the conversation, no quotes, no explanation, no list.";
+                let user = format!(
+                    "The user just asked:\n{last_prompt}\n\nWrite the single most likely \
+                     follow-up message the user would send next. One line only."
+                );
+                let request = dtcloud_code_core::provider::Request {
+                    messages: std::sync::Arc::new(vec![
+                        dtcloud_code_core::message::Message::system(system),
+                        dtcloud_code_core::message::Message::user(user),
+                    ]),
+                    tools: std::sync::Arc::new(Vec::new()),
+                    model: None,
+                    reasoning_effort: None,
+                    // 生成的是一句话，硬顶成本。
+                    max_tokens: Some(64),
+                };
+                let cancel = tokio_util::sync::CancellationToken::new();
+                let attempt = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+                    let resp = provider.complete(request, &cancel).await?;
+                    Ok::<_, dtcloud_code_core::error::CoreError>(resp.text)
+                })
+                .await;
+                let Ok(Ok(text)) = attempt else {
+                    return; // 超时 / provider 失败：保留规则建议，静默放弃。
+                };
+                if let Some(parsed) = super::suggestion::parse_model_suggestion(&text) {
+                    let _ = tx.send(Event::Suggestion(parsed));
+                }
+            });
+        }
 
         // ── End thinking ──
         // Remove the now-stale Thinking entry.

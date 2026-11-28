@@ -719,6 +719,11 @@ pub struct App {
     pub input: String,
     pub cursor_pos: usize,
     pub input_focused: bool,
+    /// 「下一步建议」（`[chat].prompt_suggestions`，对标 MiniMax Code）：turn
+    /// 结束且输入为空时显示的灰色推荐，Tab 整句填入。任何输入编辑都置 None
+    /// （[`App::invalidate_suggestion`]）——用户删回空格也不该再看到被自己
+    /// 无视过的旧建议。
+    pub suggestion: Option<String>,
     /// Vertical scroll offset of the chat transcript (0 = tail / newest).
     /// Increases as the user scrolls up through history (mouse wheel / PgUp).
     pub chat_scroll: usize,
@@ -906,12 +911,19 @@ impl App {
         self.file_tree_cache.replace(None);
     }
 
+    /// 输入被编辑 / 新 turn 开始：未填入的建议作废。所有编辑路径
+    /// （keys.rs 的 Char/Backspace/Delete、粘贴、@/# 拼接、提交）都要调用。
+    pub(crate) fn invalidate_suggestion(&mut self) {
+        self.suggestion = None;
+    }
+
     pub fn new() -> Self {
         Self {
             entries: Vec::new(),
             input: String::new(),
             cursor_pos: 0,
             input_focused: true,
+            suggestion: None,
             chat_scroll: 0,
             chat_scroll_limit: 0,
             should_quit: false,

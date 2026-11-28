@@ -577,8 +577,17 @@ fn merge_into(base: &mut Config, overlay: Config) {
     if overlay.goal.judge_enabled || !overlay.goal.judge_model.is_empty() {
         base.goal = overlay.goal;
     }
-    // [ui]：任一字段偏离默认即整体覆盖（status_shortcuts 默认开）。新增
-    // config 段必须在此补合并规则，否则加载层静默丢弃（!148 实爆教训）。
+    // [chat]：任一字段偏离默认即整体覆盖（prompt_suggestions 默认开、
+    // model_suggestions 默认关）。新增 config 段必须在此补合并规则，否则
+    // 加载层静默丢弃（!148 实爆教训）。
+    if overlay.chat != crate::types::ChatConfig::default() {
+        base.chat = overlay.chat;
+    }
+    // [checkpoint]：同 [chat] 惯例——auto 默认开，显式关闭才整体覆盖。
+    if !overlay.checkpoint.auto {
+        base.checkpoint = overlay.checkpoint;
+    }
+    // [ui]：任一字段偏离默认即整体覆盖（status_shortcuts 默认开）。
     if overlay.ui != crate::types::UiConfig::default() {
         base.ui = overlay.ui;
     }
@@ -874,6 +883,55 @@ mod tests {
         let mut base = Config::default();
         merge_into(&mut base, overlay);
         assert!(!base.ui.status_shortcuts);
+    }
+
+    #[test]
+    fn test_merge_into_chat_only_when_deviating() {
+        // [chat] 默认 prompt_suggestions = true / model_suggestions = false：
+        // 默认段不覆盖 base（!148 教训同款——merge_into 对未偏离段必须零
+        // 动作）；任一字段偏离默认才整体覆盖。
+        let mut base = Config {
+            chat: crate::types::ChatConfig {
+                prompt_suggestions: true,
+                model_suggestions: false,
+            },
+            ..Default::default()
+        };
+        merge_into(&mut base, Config::default());
+        assert!(base.chat.prompt_suggestions);
+        assert!(!base.chat.model_suggestions);
+
+        // 显式关掉 prompt_suggestions → 整体覆盖。
+        let mut overlay = Config::default();
+        overlay.chat.prompt_suggestions = false;
+        let mut base = Config::default();
+        merge_into(&mut base, overlay);
+        assert!(!base.chat.prompt_suggestions);
+
+        // 显式打开 model_suggestions（默认关）→ 同样整体覆盖。
+        let mut overlay = Config::default();
+        overlay.chat.model_suggestions = true;
+        let mut base = Config::default();
+        merge_into(&mut base, overlay);
+        assert!(base.chat.model_suggestions);
+        assert!(base.chat.prompt_suggestions, "覆盖整段保持另一字段默认值");
+    }
+
+    #[test]
+    fn test_merge_into_checkpoint_only_when_deviating() {
+        // [checkpoint].auto 默认开：默认段零动作；显式关闭才整体覆盖。
+        let mut base = Config {
+            checkpoint: crate::types::CheckpointConfig { auto: true },
+            ..Default::default()
+        };
+        merge_into(&mut base, Config::default());
+        assert!(base.checkpoint.auto);
+
+        let mut overlay = Config::default();
+        overlay.checkpoint.auto = false;
+        let mut base = Config::default();
+        merge_into(&mut base, overlay);
+        assert!(!base.checkpoint.auto);
     }
 
     fn unique_tmp_dir(label: &str) -> std::path::PathBuf {

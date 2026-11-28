@@ -324,6 +324,51 @@ pub struct GoalConfig {
     pub judge_model: String,
 }
 
+/// Chat 输入交互配置（`[chat]` 段）。
+///
+/// 注意：字段默认值方向不一（`prompt_suggestions` 默认开、
+/// `model_suggestions` 默认关），`merge_into` 的「偏离默认才整体覆盖」
+/// 判定用整段与 `Default` 比较（见 [`crate::loader`] 注释）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatConfig {
+    /// TUI「下一步建议」（对标 MiniMax Code `promptSuggestion`）：turn 结束
+    /// 且输入为空时，灰色推荐一条「可能想说的下一句」，Tab 整句填入；
+    /// 任意打字即失效。规则引擎本地生成，零成本零延迟。
+    #[serde(default = "default_true")]
+    pub prompt_suggestions: bool,
+    /// 模型生成建议（完全对齐 MiniMax 的生成路线，**默认关**——每轮 turn 后
+    /// 一次轻量模型调用，成本需知情开启）：规则建议之外，后台用当前模型
+    /// 生成「下一个可能的输入」异步回传，仅做占位（不进自动驾驶链）。8s
+    /// 超时，失败静默保留规则建议。
+    #[serde(default)]
+    pub model_suggestions: bool,
+}
+
+impl Default for ChatConfig {
+    fn default() -> Self {
+        Self {
+            prompt_suggestions: true,
+            model_suggestions: false,
+        }
+    }
+}
+
+/// 任务级恢复点配置（`[checkpoint]` 段，见 `core::checkpoint`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckpointConfig {
+    /// turn 结束自动打点（本地 git tag `dtcloud/cp-*`，不随 push 上远端）：
+    /// 有文件改动且 turn 有终态时打点，可 `/checkpoint restore` 回滚。
+    /// 默认开；tag 只进本地仓库，嫌多可关。
+    #[serde(default = "default_true")]
+    pub auto: bool,
+}
+
+impl Default for CheckpointConfig {
+    fn default() -> Self {
+        Self { auto: true }
+    }
+}
+
 /// 插件市场配置（对标 Harness `ctx.pluginMarket` 的"用户可配置索引源"形态）。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PluginMarketConfig {
