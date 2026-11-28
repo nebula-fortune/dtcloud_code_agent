@@ -279,8 +279,9 @@ impl TuiRuntime {
         }
 
         // Ctrl+/ — 主/旁路视图切换（MiniMax side conversations 的 /side
-        // 键位）。旁路会话尚不存在时给出开启提示。
-        if key.code == KeyCode::Char('/') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        // 键位）。旁路会话尚不存在时给出开启提示。三种到达形态见
+        // `is_side_view_toggle`。
+        if super::keys::is_side_view_toggle(&key) {
             if self.app.toggle_side_view() {
                 let target = if self.app.side_view {
                     "旁路会话"

@@ -5,6 +5,8 @@
 //! render path and the overlay panels. All formatting is column-aware via
 //! `unicode_width` so CJK glyphs and emoji count correctly.
 
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Span;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Compact token-count formatting: 1234 → "1.2K", 1234567 → "1.2M".
@@ -80,6 +82,138 @@ pub fn truncate_suffix(s: &str, max: usize) -> String {
     out
 }
 
+/// 聊天消息实际用到的 SGR 前景色：30–37 为标准色，90–97 为亮色。
+const SGR_STANDARD: [Color; 8] = [
+    Color::Black,
+    Color::Red,
+    Color::Green,
+    Color::Yellow,
+    Color::Blue,
+    Color::Magenta,
+    Color::Cyan,
+    Color::White,
+];
+const SGR_BRIGHT: [Color; 8] = [
+    Color::DarkGray,
+    Color::LightRed,
+    Color::LightGreen,
+    Color::LightYellow,
+    Color::LightBlue,
+    Color::LightMagenta,
+    Color::LightCyan,
+    Color::White,
+];
+
+fn sgr_style(base: Style, bold: bool, dim: bool, fg: Option<Color>) -> Style {
+    let mut style = base;
+    if bold {
+        style = style.add_modifier(Modifier::BOLD);
+    }
+    if dim {
+        style = style.add_modifier(Modifier::DIM);
+    }
+    if let Some(fg) = fg {
+        style = style.fg(fg);
+    }
+    style
+}
+
+fn apply_sgr(params: &str, bold: &mut bool, dim: &mut bool, fg: &mut Option<Color>) {
+    for param in params.split(';') {
+        // 空参数等价于 0（`\x1b[m` = 重置）。
+        let code: u8 = match param.trim() {
+            "" => 0,
+            p if p.bytes().all(|b| b.is_ascii_digit()) => match p.parse() {
+                Ok(v) => v,
+                // 超出 u8 的参数（如真彩色的 38;5;N）不认识，跳过。
+                Err(_) => continue,
+            },
+            _ => continue,
+        };
+        match code {
+            0 => {
+                *bold = false;
+                *dim = false;
+                *fg = None;
+            }
+            1 => *bold = true,
+            2 => *dim = true,
+            22 => {
+                *bold = false;
+                *dim = false;
+            }
+            30..=37 => *fg = Some(SGR_STANDARD[usize::from(code - 30)]),
+            39 => *fg = None,
+            90..=97 => *fg = Some(SGR_BRIGHT[usize::from(code - 90)]),
+            _ => {}
+        }
+    }
+}
+
+/// 把带 SGR 转义的文本解析成带样式的片段。
+///
+/// TUI 的系统消息沿用 REPL 直印的约定，用 `\x1b[1m`、`\x1b[31m` 这类序列
+/// 做强调。聊天区不能把它们当普通字符排版：转义码在终端里不占宽度，逐格
+/// 排版会让其后的文字凭空多出空隙。只认 SGR 里实际用到的子集——重置、
+/// 加粗、变暗、前景色（标准色与亮色）；其它 CSI / OSC 序列整体丢弃。样式
+/// 以 `base` 为基准：`\x1b[0m` 回到 `base`，而不是终端默认。
+pub fn ansi_to_spans(text: &str, base: Style) -> Vec<Span<'static>> {
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut buf = String::new();
+    let mut bold = false;
+    let mut dim = false;
+    let mut fg: Option<Color> = None;
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\x1b' {
+            buf.push(ch);
+            continue;
+        }
+        // 先结算转义序列之前积累的文本。
+        if !buf.is_empty() {
+            spans.push(Span::styled(
+                std::mem::take(&mut buf),
+                sgr_style(base, bold, dim, fg),
+            ));
+        }
+        match chars.next() {
+            Some('[') => {
+                // CSI：参数字节之后是一个终结字节（0x40–0x7E）。
+                let mut params = String::new();
+                let terminator = loop {
+                    match chars.next() {
+                        Some(c) if !('\u{40}'..='\u{7e}').contains(&c) => params.push(c),
+                        other => break other,
+                    }
+                };
+                if terminator == Some('m') {
+                    apply_sgr(&params, &mut bold, &mut dim, &mut fg);
+                }
+                // 其它 CSI（光标移动、清屏等）不属于聊天文本，整体丢弃。
+            }
+            Some(']') => {
+                // OSC：丢弃到 BEL 或 ESC \。
+                while let Some(c) = chars.next() {
+                    if c == '\u{7}' {
+                        break;
+                    }
+                    if c == '\x1b' {
+                        if chars.peek() == Some(&'\\') {
+                            chars.next();
+                        }
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if !buf.is_empty() {
+        spans.push(Span::styled(buf, sgr_style(base, bold, dim, fg)));
+    }
+    spans
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,5 +265,69 @@ mod tests {
     #[test]
     fn truncate_suffix_zero_max_returns_empty() {
         assert_eq!(truncate_suffix("anything", 0), "");
+    }
+
+    fn texts(spans: &[Span<'static>]) -> Vec<String> {
+        spans.iter().map(|s| s.content.to_string()).collect()
+    }
+
+    #[test]
+    fn ansi_plain_text_is_one_base_span() {
+        let base = Style::default().fg(Color::DarkGray);
+        let spans = ansi_to_spans("hello world", base);
+        assert_eq!(texts(&spans), vec!["hello world".to_string()]);
+        assert_eq!(spans[0].style, base);
+    }
+
+    #[test]
+    fn ansi_sgr_becomes_style_and_reset_returns_to_base() {
+        let base = Style::default().fg(Color::DarkGray);
+        // `!cmd` 失败时的实际消息形态。
+        let spans = ansi_to_spans("\x1b[31m命令错误\x1b[0m: program not found", base);
+        assert_eq!(
+            texts(&spans),
+            vec!["命令错误".to_string(), ": program not found".to_string()]
+        );
+        assert_eq!(spans[0].style.fg, Some(Color::Red));
+        assert_eq!(spans[1].style, base, "重置回到 base，而不是终端默认");
+    }
+
+    #[test]
+    fn ansi_combined_params_stack_and_partial_changes_keep_the_rest() {
+        let base = Style::default();
+        let spans = ansi_to_spans("\x1b[1;36mA\x1b[33mB\x1b[0mC\x1b[2mD", base);
+        assert_eq!(
+            texts(&spans),
+            ["A", "B", "C", "D"].map(|s| s.to_string()).to_vec()
+        );
+        assert!(spans[0].style.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(spans[0].style.fg, Some(Color::Cyan));
+        // 只换前景色，加粗保持。
+        assert!(spans[1].style.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(spans[1].style.fg, Some(Color::Yellow));
+        assert_eq!(spans[2].style, base);
+        assert!(spans[3].style.add_modifier.contains(Modifier::DIM));
+    }
+
+    #[test]
+    fn ansi_bright_colors_map_and_empty_param_resets() {
+        let base = Style::default().fg(Color::Green);
+        let spans = ansi_to_spans("\x1b[90mx\x1b[my", base);
+        assert_eq!(spans[0].style.fg, Some(Color::DarkGray));
+        assert_eq!(spans[1].style, base, "`ESC[m` 等价于重置");
+    }
+
+    #[test]
+    fn ansi_non_sgr_sequences_are_dropped() {
+        // 光标移动、清屏、OSC 标题、文本末尾孤立的 ESC 都不进文本。
+        // （`ESC d` 这类「ESC + 单字符」本身就是一个转义序列，两个字符一起丢弃。）
+        let spans = ansi_to_spans("a\x1b[2Kb\x1b]0;title\x07c\x1bd\x1b", Style::default());
+        assert_eq!(
+            spans
+                .iter()
+                .map(|s| s.content.to_string())
+                .collect::<String>(),
+            "abc"
+        );
     }
 }

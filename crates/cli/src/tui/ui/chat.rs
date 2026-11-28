@@ -314,11 +314,22 @@ fn render_entry(
             lines.push(Line::from(""));
         }
         ChatEntry::System(msg) => {
-            let raw = Line::from(vec![
-                Span::styled("▌ ", Style::default().fg(theme::sys_accent())),
-                Span::styled(msg, Style::default().fg(Color::DarkGray)),
-            ]);
-            lines.extend(wrap_line(&raw, inner_width));
+            // 系统消息沿用 REPL 直印的约定：用 SGR 转义做强调、用 '\n' 分行。
+            // 转义码必须先解析成样式——它们在终端里不占宽度，当普通字符逐格
+            // 排版会让其后的文字凭空多出空隙（2026-11-28 伪终端实测）。
+            for (i, text) in msg.split('\n').enumerate() {
+                // 首行带 ▌ 标记；续行缩进两格，挂在同一条消息下。
+                let prefix = if i == 0 { "▌ " } else { "  " };
+                let mut spans = vec![Span::styled(
+                    prefix,
+                    Style::default().fg(theme::sys_accent()),
+                )];
+                spans.extend(crate::tui::format::ansi_to_spans(
+                    text,
+                    Style::default().fg(Color::DarkGray),
+                ));
+                lines.extend(wrap_line(&Line::from(spans), inner_width));
+            }
             lines.push(Line::from(""));
         }
         ChatEntry::TaskEvent {
@@ -410,34 +421,43 @@ fn wrap_line(line: &Line, max_width: usize) -> Vec<Line<'static>> {
 
     // First pass: split by existing whitespace into words, tracking each
     // word's char+style sequence and its display width.
-    let mut words: Vec<Word> = Vec::new(); // (cells, width, starts_with_space)
+    let mut words: Vec<Word> = Vec::new(); // (cells, width, preceded_by_space)
     let mut cur: Vec<Cell> = Vec::new();
     let mut cur_w = 0usize;
-    let mut leading_space = false;
+    let mut had_space = false;
     let mut in_space = false;
+    let mut at_text_start = true;
     for (ch, st) in cells {
+        let w = UnicodeWidthChar::width(ch).unwrap_or(0);
         if ch.is_whitespace() {
+            if at_text_start {
+                // 文本开头的缩进属于第一个词，原样保留：用户消息的两格缩进、
+                // 系统消息续行的缩进、Markdown 的行首缩进都靠它。折行产生的
+                // 下一行不在此列——那里丢掉的是被挤下去的词间空格。
+                cur.push((ch, st));
+                cur_w += w;
+                continue;
+            }
             if !cur.is_empty() {
-                words.push((std::mem::take(&mut cur), cur_w, leading_space));
+                words.push((std::mem::take(&mut cur), cur_w, had_space));
                 cur_w = 0;
-                leading_space = false;
             }
             in_space = true;
         } else {
+            at_text_start = false;
             if in_space {
-                // record that the next word had a preceding space
-                if words.is_empty() && cur.is_empty() {
-                    leading_space = true;
-                }
+                // 词与词之间必须保留一个空格。只要前面已经有词，这里就是
+                // 词间分隔。此前这个标记只在第一个词上才会置位，后续词与词
+                // 之间的空格全被吞掉（"hello world" 渲染成 "helloworld"）。
+                had_space = !words.is_empty();
                 in_space = false;
             }
-            let w = UnicodeWidthChar::width(ch).unwrap_or(0);
             cur.push((ch, st));
             cur_w += w;
         }
     }
     if !cur.is_empty() {
-        words.push((cur, cur_w, leading_space));
+        words.push((cur, cur_w, had_space));
     }
 
     // Greedy line fill.
@@ -631,8 +651,9 @@ fn render_summary_line(
 
 #[cfg(test)]
 mod tests {
-    use super::{entry_fingerprint, visible_window};
+    use super::{entry_fingerprint, visible_window, wrap_line};
     use crate::tui::state::ChatEntry;
+    use ratatui::text::Line;
 
     #[test]
     fn fingerprint_is_stable_and_tracks_content_fields() {
@@ -687,5 +708,58 @@ mod tests {
         assert_eq!(visible_window(10, 40, 0), (0, 10));
         assert_eq!(visible_window(10, 40, 5), (0, 10));
         assert_eq!(visible_window(0, 40, 0), (0, 0));
+    }
+
+    fn texts_of(lines: &[Line<'static>]) -> Vec<String> {
+        lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    /// 词间必须保留一个空格。此前「前面有空格」的标记只在第一个词上置位，
+    /// 后续词与词之间的空格全被吞掉（"hello world" → "helloworld"），
+    /// 2026-11-28 在伪终端里跑真实 TUI 才暴露。
+    #[test]
+    fn wrap_line_keeps_one_space_between_words() {
+        let line = Line::from("/autopilot status  with   mixed   spacing");
+        assert_eq!(
+            texts_of(&wrap_line(&line, 80)),
+            vec!["/autopilot status with mixed spacing".to_string()]
+        );
+    }
+
+    #[test]
+    fn wrap_line_keeps_leading_indent_of_the_text() {
+        // 文本开头的缩进原样保留（用户消息的两格缩进、系统消息续行）。
+        let line = Line::from("   indented text");
+        assert_eq!(
+            texts_of(&wrap_line(&line, 80)),
+            vec!["   indented text".to_string()]
+        );
+        // 折行产生的下一行不带缩进：被挤下去的是词间空格，不是行首缩进。
+        let line = Line::from("  one two three");
+        assert_eq!(
+            texts_of(&wrap_line(&line, 9)),
+            vec!["  one two".to_string(), "three".to_string()]
+        );
+    }
+
+    #[test]
+    fn wrap_line_breaks_between_words_and_counts_cjk_as_two_cells() {
+        // 「自动驾驶:」= 9 格，「关闭（本轮链」= 10 格；限宽 12 放不下「 关闭」。
+        // 折行后的下一行不带回被挤掉的那个空格。
+        let line = Line::from("自动驾驶: 关闭（本轮链 0/10 轮）");
+        assert_eq!(
+            texts_of(&wrap_line(&line, 12)),
+            ["自动驾驶:", "关闭（本轮链", "0/10 轮）"]
+                .map(|s| s.to_string())
+                .to_vec()
+        );
     }
 }
