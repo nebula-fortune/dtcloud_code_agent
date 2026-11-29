@@ -412,7 +412,14 @@ cargo check --workspace    # 类型检查所有 crate
 cargo test --workspace     # 运行测试
 cargo build --release      # 发布二进制（7MB）
 cargo clippy --workspace   # 代码检查
+npm run smoke:tui          # TUI 冒烟（仅 Windows）：真实终端 IO + mock 模型
 ```
+
+TUI 冒烟（`npm run smoke:tui`，仅 Windows）在伪终端与传统控制台里驱动真实的 `dtcode`
+二进制——注入按键、读屏幕原文、审批浮层、用 mock 模型跑完整的自动驾驶 turn。改了按键
+处理、输入框/浮层渲染或 `scripts/tui-smoke/` 之后要跑：单测里的事件是手工构造的，
+按键重复、丢空格、花屏这类问题只有真实跑一遍才看得出来。场景与断言在
+`scripts/tui-smoke.mjs` 的 `SCENARIOS`，详见 `scripts/tui-smoke/README.md`。
 
 ## 额度追踪（可选）
 

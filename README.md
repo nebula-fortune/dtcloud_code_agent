@@ -491,6 +491,7 @@ cargo check --workspace    # type-check all crates
 cargo test --workspace     # run tests
 cargo build --release      # release binary (7MB)
 cargo clippy --workspace   # lint
+npm run smoke:tui          # TUI smoke (Windows only): real terminal I/O against a mock model
 ```
 
 **Windows 开发环境要求**：Rust 单测中的 hook/skills 相关用例依赖真实
@@ -504,6 +505,15 @@ screenshot baselines (`e2e/*-snapshots/`) are generated on Linux only —
 visual regression tests are expected to run in CI / on Linux; on other
 platforms the screenshot comparisons do not match the checked-in
 baselines.
+
+The TUI smoke (`npm run smoke:tui`, Windows only) drives the real `dtcode`
+binary in a pseudo-console and in a legacy console — injected keys, the
+screen text, approval overlays, and a full autopilot turn against a mock
+model. Run it after changing key handling, input/overlay rendering, or
+anything under `scripts/tui-smoke/`: unit tests use hand-built events and
+cannot catch doubled keys, swallowed spaces or a garbled screen. Scenarios
+and assertions live in `SCENARIOS` in `scripts/tui-smoke.mjs`; see
+`scripts/tui-smoke/README.md`.
 
 ## Quota Tracking (optional)
 

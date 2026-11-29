@@ -1,0 +1,33 @@
+[package]
+name = "tui-smoke-probe"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT"
+repository = "https://atomgit.com/zyfsz/dtcloud_code_agent"
+publish = false
+description = "驱动 dtcode TUI 的探针（ConPTY 与传统控制台两条输入路径），供 `npm run smoke:tui` 使用（Windows 专用开发工具）"
+
+# 独立于主 workspace（同 desktop/src-tauri 的做法）：只在 Windows 开发机上按需
+# 构建，不进根 workspace 的编译与测试；fmt / clippy / 单测 / cargo-deny 由
+# quality-gate 用这个清单单独跑，依赖审计配置见同目录 deny.toml。
+[workspace]
+
+[dependencies]
+portable-pty = "0.9"
+vt100 = "0.15"
+winapi = { version = "0.3", features = [
+    "errhandlingapi",
+    "fileapi",
+    "handleapi",
+    "minwinbase",
+    "processenv",
+    "processthreadsapi",
+    "winbase",
+    "wincon",
+    "wincontypes",
+    "winnt",
+    "winuser",
+] }
+# 校准工具用：与 crates/cli 同版本，用来确认 dtcode TUI 实际收到的按键事件。
+crossterm = "=0.29.0"

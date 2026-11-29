@@ -22,7 +22,8 @@ skill 的 Python、ORM、XML 约定应用到本仓 Rust/React 代码。
 - `packages/design-tokens/`：三端共享设计令牌
 - `e2e/`：Playwright 端到端与视觉回归测试
 - `builtin_skills/`：随 CLI 发布的内置 skills
-- `scripts/`：发布、质量门禁和 AtomGit 自动化脚本
+- `scripts/`：发布、质量门禁和 AtomGit 自动化脚本；`scripts/tui-smoke/` 是 TUI 冒烟
+  的探针 crate（独立于根 workspace）与 mock 模型服务
 
 ## 常用命令
 
@@ -45,6 +46,9 @@ npm run build
 
 # 独立 Tauri 后端
 cargo check --manifest-path desktop/src-tauri/Cargo.toml --all-targets
+
+# TUI 冒烟（仅 Windows）：在伪终端与传统控制台里驱动真实的 dtcode 二进制
+npm run smoke:tui
 ```
 
 ## Rust 约定
@@ -58,6 +62,10 @@ cargo check --manifest-path desktop/src-tauri/Cargo.toml --all-targets
 - 新增 workspace 依赖优先放到根 `[workspace.dependencies]`，成员 crate 使用
   `workspace = true`。
 - 中文注释用于说明业务决策和复杂并发约束；明显代码不写叙述性注释。
+- 改动 TUI 的按键处理、输入框/浮层渲染或 `scripts/tui-smoke/` 之后运行
+  `npm run smoke:tui`：单测里的事件是手工构造的，按键重复、丢空格、浮层花屏
+  这类问题只有真实跑一遍才看得出来。场景与断言在 `scripts/tui-smoke.mjs` 的
+  `SCENARIOS`，写法见 `scripts/tui-smoke/README.md`。
 
 ## React 与协议约定
 
