@@ -1,0 +1,37 @@
+# scripts/tui-smoke/probe 独立 crate 的 cargo-deny 配置（TUI 冒烟探针，开发机
+# 专用，不随产品发布）。策略与根 deny.toml 一致；allow 只保留这棵依赖树里实际
+# 出现的协议——照搬根的全量列表会产生 unmatched allowance 噪声，因此独立成
+# 文件、由 quality-gate 通过 --config 显式指定（同 desktop/src-tauri/deny.toml）。
+# 新增依赖后如果 deny 报别的宽松协议，在这里和根 deny.toml 同步补。
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "Unicode-3.0"]
+confidence-threshold = 0.8
+
+[licenses.private]
+ignore = false
+registries = []
+
+[advisories]
+db-path = "$CARGO_HOME/advisory-dbs"
+db-urls = ["https://github.com/rustsec/advisory-db"]
+# 目前没有需要忽略的公告；cargo-deny 对未命中的 ignore 报 advisory-not-detected，
+# 所以这里不提前写任何 ignore。
+
+[bans]
+# 与根 deny.toml 同策略：上游钉版导致的多版本重复无法在本仓库消除，warn。
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+allow-workspace = false
+
+[sources]
+unknown-registry = "warn"
+unknown-git = "warn"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[graph]
+all-features = false

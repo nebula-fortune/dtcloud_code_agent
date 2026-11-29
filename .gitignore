@@ -1,6 +1,8 @@
 # Rust
 /target/
 **/*.rs.bk
+# TUI 冒烟探针是独立 crate（scripts/tui-smoke/probe），产物在自己的 target/ 下
+scripts/tui-smoke/probe/target/
 
 # IDE
 .idea/

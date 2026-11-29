@@ -36,8 +36,13 @@ Invoke-Step node @("--test", "scripts/*.test.mjs")
 Invoke-Step cargo @("fmt", "--all", "--check")
 # desktop/src-tauri 是独立 workspace，根 fmt/clippy 覆盖不到，需单独跑。
 Invoke-Step cargo @("fmt", "--manifest-path", "desktop/src-tauri/Cargo.toml", "--all", "--check")
+# scripts/tui-smoke/probe 同理（TUI 冒烟探针）；fmt 与平台无关，处处都查。
+Invoke-Step cargo @("fmt", "--manifest-path", "scripts/tui-smoke/probe/Cargo.toml", "--all", "--check")
 Invoke-Step cargo @("clippy", "--workspace", "--all-targets", "--all-features", "--", "-D", "warnings")
 Invoke-Step cargo @("check", "--manifest-path", "desktop/src-tauri/Cargo.toml", "--all-targets")
+# 探针只在 Windows 上构建运行（ConPTY / winapi）；本脚本只跑在 Windows 上，直接查。
+Invoke-Step cargo @("clippy", "--manifest-path", "scripts/tui-smoke/probe/Cargo.toml", "--all-targets", "--locked", "--", "-D", "warnings")
+Invoke-Step cargo @("test", "--manifest-path", "scripts/tui-smoke/probe/Cargo.toml", "--locked", "--lib")
 Invoke-Step npm @("run", "lint")
 Invoke-Step npm @("run", "typecheck", "--workspaces", "--if-present")
 # 协议 schema 单一来源（ts-rs 生成物）与 Rust 源同步性检查（quick/full 共通）。
@@ -72,6 +77,9 @@ Invoke-Step cargo @("deny", "check", "advisories", "licenses", "bans", "sources"
 # 配置用 desktop 专属 deny.toml（含 gtk-rs unmaintained 家族 ignore 与
 # LLVM-exception 许可，与根配置的差异见该文件头注释）。
 Invoke-Step cargo @("deny", "--manifest-path", "desktop/src-tauri/Cargo.toml", "--config", "desktop/src-tauri/deny.toml", "check", "advisories", "licenses", "bans", "sources")
+# TUI 冒烟探针的锁文件单独审计；配置用探针专属 deny.toml（allow 只含这棵树里
+# 实际出现的协议，照搬根列表会产生 unmatched allowance 噪声）。
+Invoke-Step cargo @("deny", "--manifest-path", "scripts/tui-smoke/probe/Cargo.toml", "--config", "scripts/tui-smoke/probe/deny.toml", "check", "advisories", "licenses", "bans", "sources")
 
 if ($Mode -eq "release") {
     Require-Command cargo-machete "install it with 'cargo install cargo-machete'"

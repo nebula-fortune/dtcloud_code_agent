@@ -14,8 +14,16 @@ node scripts/check-ratchet.mjs
 cargo fmt --all --check
 # desktop/src-tauri 是独立 workspace，根 fmt/clippy 覆盖不到，需单独跑。
 cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --all --check
+# scripts/tui-smoke/probe 同理（TUI 冒烟探针）；fmt 与平台无关，处处都查。
+cargo fmt --manifest-path scripts/tui-smoke/probe/Cargo.toml --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo check --manifest-path desktop/src-tauri/Cargo.toml --all-targets
+# 探针只在 Windows 上构建运行（ConPTY / winapi），CI 是 Ubuntu，所以 clippy
+# 与单测只在 Windows 上查；改了探针源码的开发机门禁必须过这一关。
+if [[ "${OSTYPE:-}" == msys || "${OSTYPE:-}" == cygwin ]]; then
+    cargo clippy --manifest-path scripts/tui-smoke/probe/Cargo.toml --all-targets --locked -- -D warnings
+    cargo test --manifest-path scripts/tui-smoke/probe/Cargo.toml --locked --lib
+fi
 npm run lint
 npm run typecheck --workspaces --if-present
 npm run check:i18n
@@ -64,6 +72,9 @@ deny_check
 # 配置用 desktop 专属 deny.toml（含 gtk-rs unmaintained 家族 ignore 与
 # LLVM-exception 许可，与根配置的差异见该文件头注释）。
 deny_check --manifest-path desktop/src-tauri/Cargo.toml --config desktop/src-tauri/deny.toml
+# TUI 冒烟探针的锁文件单独审计；配置用探针专属 deny.toml（allow 只含这棵树里
+# 实际出现的协议，照搬根列表会产生 unmatched allowance 噪声）。
+deny_check --manifest-path scripts/tui-smoke/probe/Cargo.toml --config scripts/tui-smoke/probe/deny.toml
 
 if [[ "$MODE" == "release" ]]; then
     for command in cargo-machete codespell; do
