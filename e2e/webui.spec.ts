@@ -16,6 +16,12 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("supports command navigation, queued requests, and persistent themes", async ({ page }) => {
+  // 队列断言要求第二条消息入队时第一轮仍在生成。默认 mock 的固定 1.5s 延时在
+  // 满载机器上会被两次回车之间的耗时吃掉，第二条消息就变成独立一轮、不进队列
+  // （2026-12-04 quality:full 实爆）。这里扣住 stream 到断言完毕再放行；后注册
+  // 的 route 先匹配，覆盖 beforeEach 装的默认 mock。
+  const { releaseStreams } = await installWebApiMock(page, { holdStreams: true });
+
   await page.keyboard.press("Control+k");
   const palette = page.getByRole("dialog", { name: "命令面板" });
   await expect(palette).toBeVisible();
@@ -29,6 +35,7 @@ test("supports command navigation, queued requests, and persistent themes", asyn
   await input.fill("补充测试建议");
   await input.press("Enter");
   await expect(page.getByText("已排队 1 条", { exact: false })).toBeVisible();
+  releaseStreams();
 
   // 主题切换是 mod+alt+t：裸 Ctrl+T 是浏览器保留键，页面拦不到（批次7 改）。
   await page.keyboard.press("Control+Alt+t");
