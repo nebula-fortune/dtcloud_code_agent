@@ -234,6 +234,11 @@ async fn pid_alive(pid: u32) -> bool {
             .await
             .is_ok_and(|o| tasklist_lists_pid(&o.stdout, pid))
     } else {
+        // pid_t 是 i32：越界的 u32 会被外部 kill 截断成负数，而 kill(2) 把负 pid 当
+        // 进程组、-1 当"全部进程"，`kill -0 4294967295` 反而会成功。装不进 i32 的直接判死。
+        if i32::try_from(pid).is_err() {
+            return false;
+        }
         Command::new("kill")
             .args(["-0", &pid.to_string()])
             .output()
@@ -496,9 +501,12 @@ mod tests {
         let root = Path::new(r"D:\ws\dt_frame");
         let env = dev_env(root, 18092);
         let pair = |k: &str| env.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+        // 分隔符随平台（Windows join 出反斜杠、Unix 出正斜杠），统一成正斜杠再比。
         assert_eq!(
-            pair("CARGO_TARGET_DIR").as_deref(),
-            Some(r"D:\ws\dt_frame\target-ui")
+            pair("CARGO_TARGET_DIR")
+                .as_deref()
+                .map(|s| s.replace('\\', "/")),
+            Some("D:/ws/dt_frame/target-ui".to_string())
         );
         assert_eq!(pair("DTADMIN_ADDR").as_deref(), Some("127.0.0.1:18092"));
         // 数据库在 target-ui 下，不在仓库根（根目录那份 dtadmin.db 是已提交的文件）。
