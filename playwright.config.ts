@@ -32,11 +32,16 @@ export default defineConfig({
     {
       // automation/attach e2e：真实 daemon 进程（隔离 HOME + echo provider），
       // 包装器从 stdout 提取一次性 bootstrap token 落盘给 spec。/daemon/whoami
-      // 无鉴权 200，作就绪探测。首次 cargo 编译 cli 可能数分钟。
+      // 无鉴权 200，作就绪探测。启动要先 `cargo run --bin dtcode`：cli 一旦
+      // 需要重编（改了它依赖的 crate，或 webui/dist 变了——SPA 是编译期嵌入
+      // 的），只重编最后一个 crate 加链接就实测 8 分 16 秒（2026-12-04，本机
+      // I/O 吃紧，174 MiB 调试二进制），原先 6 分钟的上限两次让 quality:full
+      // 假红。放宽到 20 分钟只延长失败判定上限，不改变通过语义；二进制已是
+      // 最新时启动约 1 分钟。
       command: "node ./scripts/e2e-daemon.mjs",
       url: "http://127.0.0.1:4192/daemon/whoami",
       reuseExistingServer: !process.env.CI,
-      timeout: 360_000,
+      timeout: 1_200_000,
     },
   ],
   projects: [
