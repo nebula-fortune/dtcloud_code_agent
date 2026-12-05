@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.10.1] - 2026-12-06
+
+### Security fix for the embedded WebUI + Linux process-check fix
+
+Patch release cut so the self-update channel ships the dompurify fix; the
+`0.10.0` archives (built 2026-11-20) predate it and `0.10.0` is not activated
+on the update channel.
+
+- **Security**: `dompurify` bumped to **3.5.1** in the WebUI/desktop SPA
+  (GHSA-hrxw-jjj6-2g2j, high — `SAFE_FOR_TEMPLATES` bypass;
+  GHSA-qm7q-q8h9-jg8q, medium). The `dtcode` binary embeds the SPA
+  (rust-embed), so updating the CLI is what delivers this fix.
+- **Fixed (Linux)**: `pid_alive` no longer misdetects out-of-range PIDs as
+  alive — the external `kill` received a `u32` truncated to a negative
+  `pid_t` and `kill(-1, 0)` succeeded against the whole process group, so
+  stale dt_frame server state was never cleaned up.
+- **Fixed**: three full-gate false reds on loaded machines (e2e queue fixture
+  race, desktop test async timeout, daemon webServer timeout headroom).
+- **Hardening**: Rust tests no longer read/write the real `~/.dtcloud-code`
+  (session DB, provider health, TUI state, tool artifacts are isolated; the
+  `test-db-isolation` dev-dependency feature keeps downstream-crate tests off
+  the real DB); the ts-rs binding-export tests no longer race with
+  cwd-changing unit tests; e2e runs its daemon on an isolated IPC socket (no
+  longer stops a user's running daemon) and `npm run test:e2e` pre-builds
+  `dtcode` so compilation no longer hides inside the Playwright web-server
+  timeout.
+
 ## [Unreleased]
 
 ### dt_frame base support — the second first-class base after DTCloud

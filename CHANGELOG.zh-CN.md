@@ -2,6 +2,28 @@
 
 本文件记录了本项目所有值得注意的变更。
 
+## [0.10.1] - 2026-12-06
+
+### 内嵌 WebUI 安全修复 + Linux 进程检测修复
+
+为让自更新通道带上 dompurify 修复而切的补丁版；`0.10.0` 的发布包（2026-11-20
+构建）早于该修复，且未在更新通道上激活。
+
+- **安全**：WebUI/桌面 SPA 的 `dompurify` 升级到 **3.5.1**（GHSA-hrxw-jjj6-2g2j，
+  high，`SAFE_FOR_TEMPLATES` 绕过；GHSA-qm7q-q8h9-jg8q，medium）。`dtcode`
+  二进制经 rust-embed 内嵌 SPA，升级 CLI 即带上本修复。
+- **修复（Linux）**：`pid_alive` 不再把越界 PID 误判为存活——外部 `kill` 收到
+  被 `u32` 截断成负数的 `pid_t`，`kill(-1, 0)` 对整个进程组成功，dt_frame
+  server 的过期状态因此永不清算。
+- **修复**：满载机器上完整门禁的三处假红（e2e 队列用例竞态、desktop 测试异步
+  超时、daemon webServer 超时余量）。
+- **强化**：Rust 测试不再读写真实的 `~/.dtcloud-code`（会话库、provider 健康、
+  TUI 状态、工具产物全部隔离；`test-db-isolation` dev-dependency feature 让下游
+  crate 的测试也离开真实库）；ts-rs 绑定导出测试不再与改工作目录的单测竞态；
+  e2e daemon 使用独立 IPC socket（不再停掉用户正在运行的 daemon），
+  `npm run test:e2e` 先显式构建 `dtcode`，编译不再藏在 Playwright webServer
+  超时窗口里。
+
 ## [Unreleased]
 
 ### dt_frame 底座支持——继 DTCloud 之后的第二个一等支持的底座
