@@ -62,7 +62,12 @@ const budgets = [
     // 纯模块 + InputArea 占位/Tab 填入 + useNextStepSuggestion hook。建议
     // 与输入框同帧渲染，无可懒加载的模块。实测总量 510.8 → 512.4 KiB。
     // 新基线 514 KiB。
-    maxTotal: 514 * KB,
+    // 2026-12-04 dompurify 3.4.17 → 3.5.1（GHSA-hrxw-jjj6-2g2j /
+    // GHSA-qm7q-q8h9-jg8q，SAFE_FOR_TEMPLATES 绕过安全补丁）：增量全在
+    // dompurify 自身（markdown 懒 chunk 72.2 → 73.7 KiB），无项目代码可拆。
+    // Linux 本机按 lock 干净安装实测总量 512.9 → 514.4 KiB。新基线 516 KiB
+    // 留安全补丁余量。
+    maxTotal: 516 * KB,
     chunks: [
       // 2026-08 UI 架构重组（聊天栈与 i18n 上收 @dtcloud/shared-ui）后 entry
       // 静态依赖增加 ~18 KiB：245.4 → 262.9 KiB。新基线 270 KiB 留少量余量。
