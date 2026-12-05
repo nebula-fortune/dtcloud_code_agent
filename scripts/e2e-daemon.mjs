@@ -5,6 +5,7 @@
 // 1. 建隔离 HOME（os.tmpdir/dt-e2e-daemon-home）并写入 echo provider
 //    配置——daemon 的配置/凭据/automations.db 全部落在这里，绝不碰
 //    真实用户配置（AGENTS.md：测试不得读写真实用户数据库或配置）；
+//    daemon 的 IPC socket 也隔离开，不与用户正在用的 daemon 抢（见 RUNTIME_DIR）；
 // 2. 确保 webui/dist 存在（rust-embed 在 cargo 编译期嵌入 SPA，缺失则
 //    先构建 webui workspace）；
 // 3. spawn `cargo run --bin dtcode -- daemon start --http ...`，从 stdout
@@ -21,13 +22,46 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HOME = path.join(os.tmpdir(), "dt-e2e-daemon-home");
 const TOKEN_FILE = path.join(HOME, "bootstrap-token.txt");
 const STATE_FILE = path.join(HOME, "webui-state.json");
+// daemon 的 Unix socket 取 $XDG_RUNTIME_DIR（Linux 桌面会话里固定有），与 HOME
+// 无关。跟着父环境走的话，e2e daemon 与用户正在用的真实 daemon 抢同一个
+// socket：新 daemon 会按 already_running 短路，不打印 bootstrap token，于是
+// 只能先 stop——每跑一次 e2e 就把用户的真实 daemon 停掉。只在父环境设了它
+// 时才改写：没设时 socket 本来就落在隔离 HOME 的数据目录里。目录名要短，
+// socket 路径上限约 107 字节，macOS 的 tmpdir 本身就很长。Windows 是固定名
+// 的命名管道，没有对应的隔离手段，行为不变。
+const RUNTIME_DIR = path.join(os.tmpdir(), "dt-e2e-rt");
 
-// 0) 清场：daemon 的 IPC socket 按用户全局唯一——残留实例会让新 daemon
-// already_running 短路（不打印 bootstrap token，spec 拿到的是陈旧已消费
-// 的 token）。显式 stop 后再删旧 token 文件，保证 TOKEN_FILE 与本 wrapper
-// 起的 daemon 一一对应。
+// 拉起 dtcode 的两条路径（清场的 daemon stop、daemon start）共用的环境：只有
+// dtcode 看到隔离 HOME 与 socket。HOME 不能裸改——rustup/cargo 的工具链与
+// 注册表缓存都在 ~/.rustup /~/.cargo，跟着 HOME 一起重定向会让它们重新下载
+// （实测分钟级白等）。显式把 RUSTUP_HOME/CARGO_HOME 钉回真实位置。
+function isolatedEnv() {
+  const realHome =
+    process.env.USERPROFILE ||
+    (process.env.HOME && !process.env.HOME.startsWith("/") ? process.env.HOME : os.homedir());
+  const env = {
+    ...process.env,
+    HOME,
+    USERPROFILE: HOME,
+    RUSTUP_HOME: process.env.RUSTUP_HOME ?? path.join(realHome, ".rustup"),
+    CARGO_HOME: process.env.CARGO_HOME ?? path.join(realHome, ".cargo"),
+    // 门禁不为 CLI 自更新检查联网。
+    DTCLOUD_SELF_UPDATE_CHECK: "0",
+  };
+  if (process.platform !== "win32" && env.XDG_RUNTIME_DIR) {
+    mkdirSync(RUNTIME_DIR, { recursive: true, mode: 0o700 });
+    env.XDG_RUNTIME_DIR = RUNTIME_DIR;
+  }
+  return env;
+}
+
+// 0) 清场：停掉上一次 e2e 留下的 daemon 残留实例。残留实例占着 socket 会让新
+//    daemon already_running 短路（不打印 bootstrap token，spec 拿到的是陈旧已消费
+//    的 token）。显式 stop 后再删旧 token 文件，保证 TOKEN_FILE 与本 wrapper
+//    起的 daemon 一一对应。
 spawnSync("cargo", ["run", "--bin", "dtcode", "--", "daemon", "stop"], {
   cwd: ROOT,
+  env: isolatedEnv(),
   stdio: "ignore",
   shell: process.platform === "win32",
 });
@@ -64,25 +98,13 @@ if (!existsSync(path.join(ROOT, "webui", "dist", "index.html"))) {
   }
 }
 
-// 3) spawn daemon（隔离 HOME 由 env 注入，home_dir() 读 HOME/USERPROFILE）。
-//    注意：HOME 不能裸改——rustup/cargo 的工具链与注册表缓存都在 ~/.rustup
-//    /~/.cargo，重定向会让它们重新下载（实测分钟级白等）。显式把
-//    RUSTUP_HOME/CARGO_HOME 钉回真实位置，只有 dtcode 的 home_dir() 看到隔离 HOME。
-const realHome =
-  process.env.USERPROFILE ||
-  (process.env.HOME && !process.env.HOME.startsWith("/") ? process.env.HOME : os.homedir());
+// 3) spawn daemon（环境见 isolatedEnv：home_dir() 读 HOME/USERPROFILE）。
 const child = spawn(
   "cargo",
   ["run", "--bin", "dtcode", "--", "daemon", "start", "--http", `127.0.0.1:${PORT}`],
   {
     cwd: ROOT,
-    env: {
-      ...process.env,
-      HOME,
-      USERPROFILE: HOME,
-      RUSTUP_HOME: process.env.RUSTUP_HOME ?? path.join(realHome, ".rustup"),
-      CARGO_HOME: process.env.CARGO_HOME ?? path.join(realHome, ".cargo"),
-    },
+    env: isolatedEnv(),
     stdio: ["ignore", "pipe", "inherit"],
     shell: process.platform === "win32",
   },
