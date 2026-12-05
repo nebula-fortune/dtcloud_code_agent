@@ -9,7 +9,12 @@
 // 2. 确保 webui/dist 存在（rust-embed 在 cargo 编译期嵌入 SPA，缺失则
 //    先构建 webui workspace）；
 // 3. spawn `cargo run --bin dtcode -- daemon start --http ...`，从 stdout
-//    提取一次性 bootstrap token 落盘（spec 用它换取 session cookie）；
+//    提取一次性 bootstrap token 落盘（spec 用它换取 session cookie）。
+//    `cargo run` 需要重编时，这段编译算在 Playwright 的 webServer 超时窗口里。
+//    2026-12-05 quality:full 实爆：同一台机器上还有别的 cargo 构建在跑，20 分钟
+//    的窗口耗尽时二进制还没链接出来，daemon 没启动。所以 `npm run test:e2e` 先
+//    显式 `cargo build --bin dtcode`（没有超时），走到这里时二进制已是最新，
+//    超时窗口只覆盖 daemon 启动；直接 `npx playwright test` 则没有这层保证；
 // 4. 信号转发与退出清理（Windows 下 taskkill /T 连孙进程一起收）。
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";

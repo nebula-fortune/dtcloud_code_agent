@@ -16,7 +16,7 @@
     "test:coverage": "npm run test:coverage --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "typecheck:e2e": "tsc -p e2e/tsconfig.json --noEmit",
-    "test:e2e": "npm run typecheck:e2e && playwright test",
+    "test:e2e": "npm run typecheck:e2e && cargo build --bin dtcode && playwright test",
     "test:e2e:headed": "playwright test --headed",
     "check:bundle": "node scripts/check-bundle-budget.mjs",
     "check:version": "node scripts/check-release-version.mjs",
