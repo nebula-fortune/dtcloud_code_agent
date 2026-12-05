@@ -259,7 +259,7 @@ pub(super) fn open_with_recovery(path: &std::path::Path) -> Result<rusqlite::Con
 ///
 /// 仅在非测试构建中使用——测试构建下 `with_db` 走 `effective_db_path()`
 /// 的临时库注入点，绝不会打开真实 `~/.dtcloud-code/sessions.db`。
-#[cfg_attr(test, allow(dead_code))]
+#[cfg_attr(any(test, feature = "test-db-isolation"), allow(dead_code))]
 fn db_connection() -> Result<&'static Mutex<rusqlite::Connection>, String> {
     if let Some(m) = DB.get() {
         return Ok(m);
@@ -405,13 +405,13 @@ fn init_db(conn: &rusqlite::Connection) -> Result<(), String> {
 /// use only). The connection is shared across all callers via a global
 /// `OnceLock<Mutex<Connection>>`; each call locks for the duration of `f`.
 ///
-/// 测试构建下整个函数走另一条路（见下方 cfg(test) 分支）：所有调用都被
+/// 测试构建下整个函数走另一条路（见下方测试注入点）：所有调用都被
 /// 重定向到临时库，绝不触碰真实 `~/.dtcloud-code/sessions.db`。
 pub(super) fn with_db<F, T>(f: F) -> Result<T, Box<dyn std::error::Error>>
 where
     F: FnOnce(&mut rusqlite::Connection) -> rusqlite::Result<T>,
 {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-db-isolation"))]
     {
         let path = effective_db_path();
         let conn_arc = test_db_connection(&path).map_err(Box::<dyn std::error::Error>::from)?;
@@ -420,7 +420,7 @@ where
             .map_err(|e| format!("db lock poisoned: {e}"))?;
         f(&mut conn).map_err(std::convert::Into::into)
     }
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-db-isolation")))]
     {
         let mutex = db_connection().map_err(Box::<dyn std::error::Error>::from)?;
         let mut conn = mutex.lock().map_err(|e| format!("db lock poisoned: {e}"))?;
@@ -428,7 +428,26 @@ where
     }
 }
 
-// ---- 测试注入点（仅 cfg(test)）-------------------------------------------
+/// 当前构建是否带会话库的测试隔离（见下方「测试注入点」）。
+///
+/// 生产构建恒为 `None`。返回 `Some` 的是 core 自己的单测，以及下游 crate 在
+/// 测试构建里编出的产物：`cargo test` 把 dev-dependency 的 feature 统一给同一次
+/// 构建的所有目标，其间编出的可执行文件同样不保存会话。可执行文件据此在
+/// 终端里提示，免得有人直接运行它之后纳闷会话去哪了。
+#[must_use]
+pub fn isolation_notice() -> Option<&'static str> {
+    if cfg!(any(test, feature = "test-db-isolation")) {
+        Some(
+            "warning: this binary was built with session-db test isolation \
+             (dev-dependency feature unified by `cargo test`): sessions are NOT \
+             persisted to ~/.dtcloud-code. Run `cargo build` for the normal binary.",
+        )
+    } else {
+        None
+    }
+}
+
+// ---- 测试注入点（cfg(test) 或 test-db-isolation feature）----------------
 //
 // 与 `util::home_dir_from` 的「纯函数注入」同一思路：不碰进程全局 env
 // （并行测试共享 env，曾导致 util 测试 flaky），而是让测试显式指定路径。
@@ -440,7 +459,13 @@ where
 //    共享的临时库；各测试本来就用唯一 session id，WAL + busy_timeout
 //    保证并行安全。
 // 两级都指向临时目录，因此测试进程没有任何路径能落到真实用户库。
-#[cfg(test)]
+//
+// `test-db-isolation` 让下游 crate 的测试也走这条隔离路径。`cfg(test)` 只在
+// core 自己跑单测时成立：cli 等的测试把 core 当普通依赖编译，没有这个
+// feature 就会直接打开真实的 `~/.dtcloud-code/sessions.db`。它只允许出现在
+// dev-dependencies 里——resolver 2 下 dev-dep 的 feature 不会进 `cargo build`
+// 与 release；挂在普通依赖上等于发布一个不保存会话的二进制。
+#[cfg(any(test, feature = "test-db-isolation"))]
 thread_local! {
     static TEST_DB_PATH: std::cell::RefCell<Option<PathBuf>> =
         const { std::cell::RefCell::new(None) };
@@ -454,9 +479,10 @@ pub(crate) fn set_test_db_path(path: Option<PathBuf>) {
     TEST_DB_PATH.with(|p| *p.borrow_mut() = path);
 }
 
-/// Resolve which DB file `with_db` should open under cfg(test): the
+/// Resolve which DB file `with_db` should open in test builds (or under
+/// `test-db-isolation`): the
 /// thread-local per-test override if set, else the process-shared temp DB.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-db-isolation"))]
 pub(super) fn effective_db_path() -> PathBuf {
     TEST_DB_PATH
         .with(|p| p.borrow().clone())
@@ -464,12 +490,19 @@ pub(super) fn effective_db_path() -> PathBuf {
             static SHARED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
             SHARED
                 .get_or_init(|| {
-                    let dir = tempfile::TempDir::new()
-                        .expect("create shared test temp dir")
-                        // Keep the dir for the rest of the process: every
-                        // cross-thread test (batcher, session_manager) shares
-                        // it; the OS reclaims it with the temp-dir hierarchy.
-                        .keep();
+                    // 不用 tempfile：本段在 `test-db-isolation` 下会被下游的
+                    // 非 test 构建编译，那时没有 dev-dependency。目录名带 pid
+                    // 和纳秒，并行的测试进程不会撞名。建目录失败也不 panic：
+                    // 随后打开库会带着完整路径报错，测试照样失败且可诊断。
+                    // 目录随进程留存：跨线程写者共享它，由系统的临时目录回收。
+                    let nonce = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_nanos());
+                    let dir = std::env::temp_dir().join(format!(
+                        "dtcloud-code-test-sessions-{}-{nonce}",
+                        std::process::id()
+                    ));
+                    let _ = std::fs::create_dir_all(&dir);
                     dir.join("sessions.db")
                 })
                 .clone()
@@ -479,7 +512,7 @@ pub(super) fn effective_db_path() -> PathBuf {
 /// Per-path connection cache for test builds: one initialized connection
 /// per temp DB, so schema/migrations run once per test DB (not per call)
 /// while parallel tests on different paths never share a connection.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-db-isolation"))]
 fn test_db_connection(
     path: &std::path::Path,
 ) -> Result<std::sync::Arc<Mutex<rusqlite::Connection>>, String> {
@@ -563,7 +596,7 @@ pub(super) fn data_dir() -> PathBuf {
 ///
 /// 生产构建下结果与之前完全一致（`<data_dir>/sessions.db`）；测试构建
 /// 中不被调用——`with_db` 走 `effective_db_path()` 注入点。
-#[cfg_attr(test, allow(dead_code))]
+#[cfg_attr(any(test, feature = "test-db-isolation"), allow(dead_code))]
 fn db_path() -> PathBuf {
     data_dir().join("sessions.db")
 }

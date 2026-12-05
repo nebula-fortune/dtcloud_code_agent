@@ -7,6 +7,12 @@ rust-version.workspace = true
 
 [features]
 test-utils = []
+# 仅限 dev-dependencies 启用：让下游 crate 的测试继承 session_store 的临时库
+# 隔离（见 session_store/schema.rs 的「测试注入点」）。`cfg(test)` 只在 core
+# 自己跑单测时成立，下游的测试没有它就会打开真实的 ~/.dtcloud-code/sessions.db。
+# resolver 2 下 dev-dep 的 feature 不进 `cargo build` 与 release；任何普通
+# 依赖都不得开启它，否则发布的是一个不保存会话的二进制。
+test-db-isolation = []
 
 [dependencies]
 serde = { workspace = true }

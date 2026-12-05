@@ -73,13 +73,62 @@ pub fn all_builtins(remote: Option<Arc<RemoteTarget>>, safe_env: bool) -> Vec<Ar
     all_builtins_with_sandbox(remote, safe_env, None, false)
 }
 
-/// 测试专用：串行化所有改写 `$HOME` 的用例（memory_tools 的 ScopedHome）
-/// 与依赖 HOME 推导数据目录的用例（read_file 的 artifact 目录）。并行时
-/// 前者把 HOME 指到一个临时「文件」，后者对 `…/.dtcloud-code/outputs`
-/// 做 create_dir_all 即 ENOTDIR（全量门禁下偶发复现）。tokio Mutex：
-/// 持锁跨 `.await` 的用例会触发 clippy await_holding_lock（std 版）。
+/// 测试专用：串行化所有改写 `$HOME` 的用例（memory_tools 的 ScopedHome 与
+/// [`test_home::ScopedTempHome`]）。彼此不改写 HOME 却依赖它推导数据目录的
+/// 用例不存在了——这类用例现在一律换成临时 HOME，否则会写进用户真实的
+/// `~/.dtcloud-code`。tokio Mutex：持锁跨 `.await` 的用例会触发 clippy
+/// await_holding_lock（std 版）。
 #[cfg(test)]
 pub(crate) static TEST_HOME_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// 测试专用 RAII：把 `$HOME` 换到一个临时的空目录，Drop 时还原并清理。
+///
+/// 给"产品代码经 `$HOME` 推导数据目录、而测试确实要写盘"的用例用（bash 的
+/// 后台日志、read_file 的 artifact）。与 memory_tools 那个把 HOME 指到临时
+/// 「文件」的 ScopedHome 不同：这里要的是可写目录。构造时持有
+/// [`TEST_HOME_LOCK`]，所以同一时刻只有一个用例改写 HOME。
+#[cfg(test)]
+pub(crate) mod test_home {
+    use std::path::PathBuf;
+
+    pub(crate) struct ScopedTempHome {
+        prev: Option<std::ffi::OsString>,
+        _guard: tokio::sync::MutexGuard<'static, ()>,
+        path: PathBuf,
+    }
+
+    impl ScopedTempHome {
+        pub(crate) async fn acquire(label: &str) -> Self {
+            let guard = crate::TEST_HOME_LOCK.lock().await;
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            let path = std::env::temp_dir().join(format!(
+                "dtcloud-code-test-home-{}-{label}-{nonce}",
+                std::process::id()
+            ));
+            // 建目录失败也不 panic：随后的写入会带着完整路径报错，照样可诊断。
+            let _ = std::fs::create_dir_all(&path);
+            let prev = std::env::var_os("HOME");
+            std::env::set_var("HOME", &path);
+            Self {
+                prev,
+                _guard: guard,
+                path,
+            }
+        }
+    }
+
+    impl Drop for ScopedTempHome {
+        fn drop(&mut self) {
+            match &self.prev {
+                Some(v) => std::env::set_var("HOME", v),
+                None => std::env::remove_var("HOME"),
+            }
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
 
 /// 完整入口：在 `all_builtins` 基础上注入 OS 沙箱策略（`[sandbox].os`，
 /// None = 关闭）与 rm→回收站改写开关（`[sandbox].trash_rm`）。

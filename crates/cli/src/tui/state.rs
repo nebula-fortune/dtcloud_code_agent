@@ -263,7 +263,32 @@ impl SidebarMode {
 /// 侧边栏持久化文件路径。home 无法解析（`$HOME`/`%USERPROFILE%` 均未设置）
 /// 时返回 None,调用方走默认 Full。
 fn ui_state_path() -> Option<std::path::PathBuf> {
-    Some(dtcloud_code_core::util::dtcloud_data_dir()?.join("ui-state.json"))
+    // 单元测试不碰真实的 `~/.dtcloud-code/ui-state.json`：Ctrl+B 之类的用例
+    // 会经 set_sidebar_mode 落盘，App::new() 也会读它——既覆盖用户真实的
+    // 侧边栏偏好，又让测试的初始状态取决于用户机器上的那个文件。
+    #[cfg(test)]
+    {
+        test_ui_state_path()
+    }
+    #[cfg(not(test))]
+    {
+        Some(dtcloud_code_core::util::dtcloud_data_dir()?.join("ui-state.json"))
+    }
+}
+
+/// 测试构建下的状态文件：进程私有的临时文件，不落用户数据目录。
+#[cfg(test)]
+fn test_ui_state_path() -> Option<std::path::PathBuf> {
+    static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    Some(
+        PATH.get_or_init(|| {
+            std::env::temp_dir().join(format!(
+                "dtcloud-code-test-ui-state-{}.json",
+                std::process::id()
+            ))
+        })
+        .clone(),
+    )
 }
 
 /// 从 `~/.dtcloud-code/ui-state.json` 读取侧边栏模式。
