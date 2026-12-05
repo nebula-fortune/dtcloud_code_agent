@@ -160,6 +160,11 @@ pub struct FallbackProvider {
     /// 读取并 emit `StreamEvent::Failover`，让 UI 展示"换了模型 + 为什么换"。
     /// 用 Mutex<Option> 而非原子——信息是复合结构，且只在流建立边界读一次。
     last_failover: Mutex<Option<FailoverInfo>>,
+    /// 是否持久化健康状态。测试专用构造 [`Self::new_no_persist`] 关掉它：
+    /// 只跳过加载不够——record_success / record_failure 仍会保存，测试就会把
+    /// mock provider 的状态写进真实的 `~/.dtcloud-code/provider_health.json`，
+    /// 覆盖用户真实 provider 的熔断状态。
+    persist: bool,
 }
 
 impl FallbackProvider {
@@ -198,6 +203,7 @@ impl FallbackProvider {
             config,
             failed_over_count: std::sync::atomic::AtomicU64::new(0),
             last_failover: Mutex::new(None),
+            persist: true,
         };
         // 阶段 33：构造时从持久化文件恢复熔断状态。
         // 商汤 5h 窗口场景：重启后不恢复的话会反复试已熔断的 provider。
@@ -236,6 +242,7 @@ impl FallbackProvider {
             config,
             failed_over_count: std::sync::atomic::AtomicU64::new(0),
             last_failover: Mutex::new(None),
+            persist: false,
         }
     }
 
@@ -297,6 +304,9 @@ impl FallbackProvider {
     /// 在 record_failure 触发熔断 / record_success 状态真变化时调用。
     /// 文件 IO 挪到 spawn_blocking，避免同步写盘阻塞 async worker。
     fn save_persisted_health(&self) {
+        if !self.persist {
+            return;
+        }
         let Some(path) = Self::persisted_path() else {
             return;
         };

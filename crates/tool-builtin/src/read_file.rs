@@ -291,9 +291,10 @@ mod tests {
 
     #[tokio::test]
     async fn artifact_scheme_round_trips_truncated_output() {
-        // artifact 目录经 HOME 推导：与 memory_tools 的 ScopedHome（会把
-        // HOME 换成临时"文件"路径）互斥，否则 create_dir_all 偶发 ENOTDIR。
-        let _home_guard = crate::TEST_HOME_LOCK.lock().await;
+        // artifact 目录经 HOME 推导：换成临时 HOME，不写用户真实的
+        // `~/.dtcloud-code/outputs/truncated/`；acquire 持有 TEST_HOME_LOCK，
+        // 与其他改写 HOME 的用例天然互斥。
+        let _home = crate::test_home::ScopedTempHome::acquire("read-file-artifact").await;
         // 造一个合法命名的 artifact 文件（模拟 truncate::save_artifact 产物）。
         let dir = artifact_base_dir();
         std::fs::create_dir_all(&dir).unwrap();

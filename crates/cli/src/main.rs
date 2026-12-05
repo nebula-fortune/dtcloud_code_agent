@@ -450,6 +450,16 @@ enum Commands {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // `cargo test` 期间编出的 dtcode 带 test-db-isolation（dev-dep 的 feature 在
+    // 同一次构建里统一），直接运行它不会保存会话。生产构建里这是编译期常量
+    // `None`，整个分支被优化掉；只在 stderr 是终端时提示——测试拉起的子进程
+    // 没有终端，输出不受影响。
+    if let Some(notice) = dtcloud_code_core::session_store::isolation_notice() {
+        use std::io::IsTerminal;
+        if std::io::stderr().is_terminal() {
+            eprintln!("{notice}");
+        }
+    }
     // Handle the `completions` + `doctor` subcommands before tracing init
     // — the script is just a stdout write, doctor is read-only diagnostics.
     if let Some(args) = Cli::command()

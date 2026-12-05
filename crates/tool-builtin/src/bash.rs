@@ -1239,6 +1239,9 @@ mod tests {
         // (full `cargo test --workspace`) the kernel may schedule it late or
         // the FS flush can lag. To keep this test deterministic we retry the
         // spawn a few times, each time polling a short window for the marker.
+        // 后台日志落在 `$HOME/.dtcloud-code/bg/`：换成临时 HOME，别写用户
+        // 真实的目录（每次跑测试都会覆盖那里的 1.log）。
+        let _home = crate::test_home::ScopedTempHome::acquire("bash-bg").await;
         let marker = "dtcloud-code-bg-marker-9f3a";
         let mut last_log_path = String::new();
         let mut seen = false;

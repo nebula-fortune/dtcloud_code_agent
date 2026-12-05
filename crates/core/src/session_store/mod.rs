@@ -20,6 +20,7 @@ pub use query::{
     load_archived, load_last_session, load_session, load_session_with_seq, record_compaction_event,
     save_last_session, session_exists, CompactionEvent, SessionInfo, StoredMessage,
 };
+pub use schema::isolation_notice;
 
 #[cfg(test)]
 mod tests;
