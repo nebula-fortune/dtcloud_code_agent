@@ -471,7 +471,9 @@ Linux 构建自愈 + headless 全套 + 插件市场 + 网关档位探测 + CI �
 （serde-compat 读 serde 属性，wire 格式零变更），经
 `cargo test -p dtcloud-code-core export_bindings` 写入
 `packages/shared-ui/src/types/generated/`（**生成物入库，勿手改**；
-`.cargo/config.toml` 的 `TS_RS_LARGE_INT=number` 把 u64 映射为 number）。
+`.cargo/config.toml` 的 `TS_RS_LARGE_INT=number` 把 u64 映射为 number；
+`TS_RS_EXPORT_DIR` 以 `relative = true` 给出绝对的导出基目录，导出不随测试
+进程工作目录被改动而漂移）。
 shared-ui `chat.ts`/`turn.ts` 改为生成类型别名，webui/desktop 手写
 union 已删除。
 

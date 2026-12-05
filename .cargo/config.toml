@@ -3,3 +3,11 @@
 # docs/REMAINING_TECH_DEBT.md §11。
 [env]
 TS_RS_LARGE_INT = "number"
+# 导出基目录必须是绝对路径。ts-rs 生成的 export_bindings_* 测试按「运行时的工作
+# 目录」解析 export_to 里的相对路径，而 core 的单测里有改进程工作目录的用例
+# （set_current_dir 是进程级的，见 util::cwd_lock，生成的测试拿不到那把锁）。
+# 两者并行时导出会拼出 /packages/... 这样的路径，建目录即 PermissionDenied
+# （2026-11-26、2026-12-05 两次让 master 的门禁假红）。relative = true：cargo
+# 按本配置文件所在目录把值展开成绝对路径，导出落点从此与工作目录无关。值仍是
+# core 的 crate 目录，对应 export_to 的 ../../../packages/...。
+TS_RS_EXPORT_DIR = { value = "crates/core", relative = true }
