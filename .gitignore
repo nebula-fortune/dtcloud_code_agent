@@ -61,3 +61,6 @@ code-review-report.html
 
 # tauri build 自动生成的 ACL/能力 schema（tauri build 会再生，约 1.4MB）
 desktop/src-tauri/gen/schemas/
+
+# 发布产物（本地构建的 release 包；经 scripts/atomgit-release.mjs 上传，不入库）
+artifacts/
