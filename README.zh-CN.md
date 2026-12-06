@@ -50,6 +50,16 @@ cargo build --release
 cp target/release/dtcode ~/.local/bin/
 ```
 
+也可以直接下载发行版（免构建）——以下以 v0.10.1 为例，新版本替换 tag 即可：
+
+- **桌面（Deepin/deb 系）**：[DTCode_0.10.1_amd64.deb](https://atomgit.com/zyfsz/dtcloud_code_agent/releases/download/v0.10.1/DTCode_0.10.1_amd64.deb)
+- **CLI（Linux）**：[dtcode-v0.10.1-x86_64-unknown-linux-gnu.tar.gz](https://atomgit.com/zyfsz/dtcloud_code_agent/releases/download/v0.10.1/dtcode-v0.10.1-x86_64-unknown-linux-gnu.tar.gz)
+- **CLI（Windows）**：[dtcode-v0.10.1-x86_64-pc-windows-gnu.zip](https://atomgit.com/zyfsz/dtcloud_code_agent/releases/download/v0.10.1/dtcode-v0.10.1-x86_64-pc-windows-gnu.zip)
+- 全部资产见 [Releases](https://atomgit.com/zyfsz/dtcloud_code_agent/releases)。
+
+已安装的 `dtcode` 启动时会静默检查更新并提示升级（企业镜像可用
+`DTCODE_UPDATE_MANIFEST_URL` / `DTCODE_UPDATE_DOWNLOAD_BASE` 覆盖清单与下载地址）。
+
 ### 配置与运行
 
 ```bash
