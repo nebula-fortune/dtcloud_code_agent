@@ -542,3 +542,24 @@ tools 走 `Agent.allowed_tools` → user-message 边界重灌 `active_skill_acl`
 - per-agent provider 切换（声明 `provider` 字段现被忽略并 warn）；
 - per-agent 权限门/沙箱根（子代理硬继承父 Arc）与 inline bg（原本未实现）；
 - 桌面端 `parse_agent_md` 补 `tools` 字段（core 侧已生效，桌面展示层未跟）。
+
+## 14. 自更新通道现状（2026-12-06，v0.10.1 发布时澄清）
+
+v0.10.1 发布时实测澄清了通道机制（CONTRIBUTING「发布版本」已按事实重写）：
+
+- **CLI 通道已激活**：清单地址硬编码 `DEFAULT_MANIFEST_URL` =
+  `releases/download/v0.9.0/latest.json`（release 附件；302 → CDN，匿名可读）。
+  **现有各版本二进制读的都是这一个 URL**——发新版 = 更新 v0.9.0 附件内容
+  （`DELETE /releases/{tag}/attach_files/{id}` 后经 upload_url 重传；同名覆盖
+  会被回调静默拒绝、upload_url 预签名几分钟过期）。
+  **候选优化**：把常量改指稳定地址，免去"所有版本共享一个附件"的耦合；需要
+  一次老二进制迁移考量，未做。
+- **桌面 updater 通道未建立**：endpoint（`updates` 分支根 `latest.json`）自始
+  404，桌面更新检查一直静默失败（§9 的"更新下载无取消"以它建立为前提）。
+  建立需要四平台签名 Tauri 更新件（macOS 无法在 Linux 构建）+ 签名私钥；设计的
+  流水线 `.github/workflows/release.yml` 走 GitHub secrets，而本仓托管在
+  AtomGit，从未运行。桌面 deb（免签名）已随 v0.10.1 挂上 release 供手动安装。
+- **本地构建事实**：`cargo tauri build --bundles deb` 免签名可用（约 14 分钟）；
+  本机无签名钥匙时 tauri 在打包完成后报签名错并 EXIT=1，**包完好**，勿按退出码
+  丢弃。`npm run release:publish` 会把 `--artifacts` 目录里**所有文件**都传成
+  附件（v0.10.1 因此多了一个自指的 latest.json，无害）。

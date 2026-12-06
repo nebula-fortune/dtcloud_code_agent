@@ -142,22 +142,39 @@ update / pin 逻辑在 `dtcloud/` 里，`dtframe` 只是对它的薄封装。新
 
 ### 发布版本
 
-1. 更新 workspace、前端和 Desktop 的版本号，并运行 `node scripts/check-release-version.mjs`。
-2. 首次启用时在 AtomGit 创建独立的 `updates` 分支；该分支只存放自动更新清单，不直接修改受保护的 `master`。
-3. 在自动化环境配置 `ATOMGIT_USERNAME`、`ATOMGIT_TOKEN`、`TAURI_SIGNING_PRIVATE_KEY` 和可选的 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。Token 需要创建 Release、上传附件及写入 `updates` 分支的权限；签名私钥必须与 `desktop/src-tauri/tauri.conf.json` 内置公钥匹配。
-4. 将 AtomGit 仓库接入 GitHub Actions 兼容 runner（或在现有流水线调用下述发布脚本），完成上述质量门禁，然后创建并推送形如 `v0.6.0` 的 tag。`.github/workflows/release.yml` 会自动构建四个平台的 CLI 和三个平台的 Desktop，生成 `SHA-256SUMS` 和统一 `latest.json`，先上传不可变的版本 Release，成功后再更新 `updates` 分支。
+1. **版本号 MR**：更新 workspace、前端和 Desktop 的版本号与 CHANGELOG（双语），
+   `node scripts/check-release-version.mjs` 校验 9 处一致；两侧 `Cargo.lock`
+   随版本号一并刷新提交。`npm run quality:release` 通过后走 PR 合并。
+2. **构建 CLI 双包**：Linux `cargo build --release --bin dtcode`，把二进制打成
+   根布局的 tar.gz（包内单个 `dtcode`——自更新按文件名解包）；Windows
+   `./scripts/build-windows.sh`（产出 `dtcode-v<ver>-windows-x86_64.zip`，改名
+   对齐通道命名 `x86_64-pc-windows-gnu`）。冒烟：解包跑 `--version` 与假 HOME
+   下一次 `run`。
+3. **创建 Release**：`npm run release:publish -- --version vX.Y.Z --artifacts
+   <目录> --notes <文件>`。注意脚本会把目录里**所有文件**都传成附件，目录里只放
+   要发布的东西。令牌优先 `ATOMGIT_TOKEN`，缺省回退 Git credential helper。
+4. **激活 CLI 自更新通道**：CLI 的清单地址硬编码在
+   `DEFAULT_MANIFEST_URL`——当前是 v0.9.0 release 的 `latest.json` 附件，
+   **各版本二进制读的都是这一个 URL**，发新版只需更新它的内容。附件替换不能用
+   同名覆盖（PUT 成功但回调静默拒绝，关联不更新），正确顺序：
+   `DELETE /api/v5/repos/{o}/{r}/releases/{tag}/attach_files/{附件id}`（附件 id
+   从 GET /releases/tags/{tag} 拿）→ 立即请求 upload_url 并 PUT（预签名几分钟
+   过期）→ 匿名 `curl -sSL` 验证清单内容与包哈希。
+5. **桌面 deb（Linux）**：`cd desktop && cargo tauri build --bundles deb`（免
+   签名，约 14 分钟）产出 `desktop/src-tauri/target/release/bundle/deb/` 下的
+   deb，经 upload_url 挂到 release。`createUpdaterArtifacts: true` 且本机无
+   `TAURI_SIGNING_PRIVATE_KEY` 时 tauri 在打包完成后仍报签名错并 EXIT=1——包
+   本身完好，不要被退出码骗了。
+6. **桌面自更新通道（尚未建立）**：桌面 updater 读 `updates` 分支根
+   `latest.json`（Tauri 格式），建立它需要四平台（linux/windows/darwin×2）
+   **签名**更新件——`npm run release:manifest` 强制四平台齐全，macOS 件无法在
+   Linux 构建；签名私钥按 `.github/workflows/release.yml` 的设计走 GitHub
+   secrets，而本仓托管在 AtomGit，该流水线从未运行。桌面 deb 供手动安装。
 
-发布脚本与 CI 解耦，也可在其他流水线或本地发布机复用：
-
-```bash
-npm run release:manifest -- --version v0.7.0 --artifacts artifacts
-npm run release:publish -- --version v0.7.0 --artifacts artifacts --target "$(git rev-parse HEAD)"
-npm run release:channel -- --version v0.7.0 --manifest artifacts/latest.json --branch updates
-```
-
-Desktop 启动三秒后从固定的 AtomGit raw 地址读取 `updates/latest.json`，发现新版本后提示客户；客户确认后自动下载、验签、安装并重启。`latest.json` 和对应的 `.sig` 缺失时发布流水线会失败，不会发布无法安装的更新。
-
-CLI 使用同一清单的 `cli` 字段选择当前平台安装包，下载后校验 SHA-256，再原子替换可执行文件。客户无需配置访问令牌；可用 `DTCODE_UPDATE_MANIFEST_URL` 和 `DTCODE_UPDATE_DOWNLOAD_BASE` 覆盖企业镜像。发布用的 `ATOMGIT_TOKEN` 只存在于自动化环境，不得提交到仓库。
+CLI 更新检查（`self_update`）匿名取清单（302 → CDN，无需令牌），按 `cli` 字段
+选择当前平台的包，校验 SHA-256 后原子替换可执行文件；可用
+`DTCODE_UPDATE_MANIFEST_URL` 与 `DTCODE_UPDATE_DOWNLOAD_BASE` 覆盖企业镜像。
+发布用令牌只存在于自动化环境，不得提交到仓库。
 
 ### 本地交叉编译
 
