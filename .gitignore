@@ -29,8 +29,13 @@ packages/*/node_modules/
 /test-results/
 **/coverage/
 
-# AtomCode local-scope configs (machine-specific)
-.atomcode/
+# AtomCode configs: 团队共享配置入库（skills/commands），
+# 机器本地状态与个人偏好（local/、锁文件、mcp.json、settings.json）保持忽略。
+.atomcode/*
+!.atomcode/skills/
+!.atomcode/commands/
+.atomcode/mcp.json
+.atomcode/settings.json
 desktop/src-tauri/target/
 
 # SDD 评审过程产物与 agent 工作产物（体积大、机器本地，不入库）
