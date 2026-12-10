@@ -66,7 +66,8 @@ impl dtcloud_code_core::tool::Tool for DtcloudServer {
          `stop` — stop the running server; `restart` — stop + start (use after \
          adding/removing modules or changing manifest depends); \
          `status` — check if running + show recent logs; \
-         `logs` — show last 50 log lines (check for errors after edits). \
+         `logs` — show last 50 log lines (check for errors after edits); \
+         `db` — live PostgreSQL status (installed / service up / user & database ready). \
          Use `start` once at session begin, then edit code freely (auto-reload). \
          Use `restart` after structural changes (new fields/tables, manifest depends)."
     }
@@ -77,8 +78,8 @@ impl dtcloud_code_core::tool::Tool for DtcloudServer {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["start", "stop", "restart", "status", "logs"],
-                    "description": "start/stop/restart/status/logs"
+                    "enum": ["start", "stop", "restart", "status", "logs", "db"],
+                    "description": "start/stop/restart/status/logs/db"
                 },
                 "port": {
                     "type": "integer",
@@ -113,8 +114,21 @@ impl dtcloud_code_core::tool::Tool for DtcloudServer {
             "restart" => restart_server(args.port, args.database).await,
             "status" => server_status().await,
             "logs" => server_logs(50).await,
+            // 数据库状态按需查询（原先进 system prompt 的静态快照，服务启停/
+            // 建库后就不准了）。`database_info` 内含 psql 子进程与连接试探，
+            // 属阻塞调用，放阻塞线程。
+            "db" => {
+                let info = tokio::task::spawn_blocking(dtcloud::database_info)
+                    .await
+                    .map_err(|e| {
+                        CoreError::ToolError(format!("database probe task failed: {e}"))
+                    })?;
+                Ok(info.unwrap_or_else(|| {
+                    "数据库状态未知：未检测到 PostgreSQL 安装或 dtcloud.conf 配置。".to_string()
+                }))
+            }
             other => Err(CoreError::ToolError(format!(
-                "unknown action '{other}'. Use: start, stop, restart, status, logs"
+                "unknown action '{other}'. Use: start, stop, restart, status, logs, db"
             ))),
         }
     }
