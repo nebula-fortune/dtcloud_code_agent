@@ -44,9 +44,59 @@ pub fn subsequence_gaps_ignore_ascii_case(haystack: &str, needle: &str) -> Optio
     Some(gaps)
 }
 
+/// 路径模糊匹配打分（供 TUI 文件侧栏与 WebUI 文件搜索共用）。
+///
+/// `query` 必须是**已小写**的查询串。ASCII 路径走无分配快路径，避免每键
+/// 为全仓每个路径 `to_lowercase()`；非 ASCII 路径回退整体转小写。
+///
+/// 打分语义：子串命中按命中偏移（basename 命中不加罚），子序列命中在偏移
+/// 基础上加 200 罚分——越小越靠前。
+#[must_use]
+pub fn fuzzy_path_score(path: &str, query: &str) -> Option<usize> {
+    if path.is_ascii() {
+        return fuzzy_path_score_ascii(path, query);
+    }
+    fuzzy_path_score_lowercased(&path.to_lowercase(), query)
+}
+
+fn fuzzy_path_score_ascii(path: &str, query: &str) -> Option<usize> {
+    if let Some(index) = find_ignore_ascii_case(path, query) {
+        let basename = path.rsplit('/').next().unwrap_or(path);
+        return Some(
+            index
+                + if find_ignore_ascii_case(basename, query).is_some() {
+                    0
+                } else {
+                    100
+                },
+        );
+    }
+    Some(200 + subsequence_gaps_ignore_ascii_case(path, query)?)
+}
+
+fn fuzzy_path_score_lowercased(path: &str, query: &str) -> Option<usize> {
+    if let Some(index) = path.find(query) {
+        let basename = path.rsplit('/').next().unwrap_or(path);
+        return Some(index + if basename.contains(query) { 0 } else { 100 });
+    }
+    Some(200 + subsequence_gaps_lowercased(path, query)?)
+}
+
+/// 非 ASCII 路径的子序列间隙总和（路径与 query 都已小写）。
+fn subsequence_gaps_lowercased(path: &str, query: &str) -> Option<usize> {
+    let mut cursor = 0usize;
+    let mut gaps = 0usize;
+    for needle in query.chars() {
+        let offset = path[cursor..].find(needle)?;
+        gaps += offset;
+        cursor += offset + needle.len_utf8();
+    }
+    Some(gaps)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{find_ignore_ascii_case, subsequence_gaps_ignore_ascii_case};
+    use super::{find_ignore_ascii_case, fuzzy_path_score, subsequence_gaps_ignore_ascii_case};
 
     #[test]
     fn find_matches_ascii_case_insensitively() {
@@ -73,5 +123,37 @@ mod tests {
             Some(0)
         );
         assert_eq!(subsequence_gaps_ignore_ascii_case("abc", "abd"), None);
+    }
+
+    // ── fuzzy_path_score（TUI 侧栏与 WebUI 搜索共用）──
+
+    #[test]
+    fn fuzzy_path_score_is_ascii_case_insensitive() {
+        assert_eq!(
+            fuzzy_path_score("Src/Main.RS", "main"),
+            fuzzy_path_score("src/main.rs", "main")
+        );
+        assert_eq!(
+            fuzzy_path_score("Src/Main.RS", "smr"),
+            fuzzy_path_score("src/main.rs", "smr")
+        );
+        // 非 ASCII 路径保留整体转小写的回退语义。
+        assert_eq!(
+            fuzzy_path_score("文档/Src/Main.RS", "main"),
+            fuzzy_path_score("文档/src/main.rs", "main")
+        );
+    }
+
+    #[test]
+    fn fuzzy_path_score_prefers_basename_and_exact_substring() {
+        // basename 命中（无 100 罚分）优于只在目录段命中。
+        let basename_hit = fuzzy_path_score("src/main.rs", "main").unwrap();
+        let dir_hit = fuzzy_path_score("main/src/lib.rs", "main").expect("dir hit");
+        assert!(
+            basename_hit < dir_hit,
+            "basename hit {basename_hit} should beat dir hit {dir_hit}"
+        );
+        // 非匹配返回 None。
+        assert_eq!(fuzzy_path_score("src/lib.rs", "zzz"), None);
     }
 }

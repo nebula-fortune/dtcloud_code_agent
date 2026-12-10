@@ -896,44 +896,10 @@ fn fuzzy_project_file_paths(cwd: &std::path::Path, query: &str) -> Vec<String> {
         .collect()
 }
 
-/// `query` 必须是已小写的查询串。ASCII 路径走无分配快路径，
-/// 避免每键为全仓每个路径 `to_lowercase()`。
+/// `query` 必须是已小写的查询串。打分实现与 TUI 文件侧栏共用
+/// [`crate::text_match::fuzzy_path_score`]（此前两处逐字节重复）。
 fn fuzzy_path_score(path: &str, query: &str) -> Option<usize> {
-    if path.is_ascii() {
-        return fuzzy_path_score_ascii(path, query);
-    }
-    fuzzy_path_score_lowercased(&path.to_lowercase(), query)
-}
-
-fn fuzzy_path_score_ascii(path: &str, query: &str) -> Option<usize> {
-    use crate::text_match::{find_ignore_ascii_case, subsequence_gaps_ignore_ascii_case};
-    if let Some(index) = find_ignore_ascii_case(path, query) {
-        let basename = path.rsplit('/').next().unwrap_or(path);
-        return Some(
-            index
-                + if find_ignore_ascii_case(basename, query).is_some() {
-                    0
-                } else {
-                    100
-                },
-        );
-    }
-    Some(200 + subsequence_gaps_ignore_ascii_case(path, query)?)
-}
-
-fn fuzzy_path_score_lowercased(path: &str, query: &str) -> Option<usize> {
-    if let Some(index) = path.find(query) {
-        let basename = path.rsplit('/').next().unwrap_or(path);
-        return Some(index + if basename.contains(query) { 0 } else { 100 });
-    }
-    let mut cursor = 0usize;
-    let mut gaps = 0usize;
-    for needle in query.chars() {
-        let offset = path[cursor..].find(needle)?;
-        gaps += offset;
-        cursor += offset + needle.len_utf8();
-    }
-    Some(200 + gaps)
+    crate::text_match::fuzzy_path_score(path, query)
 }
 
 /// List loaded skills for the WebUI skills sidebar panel.
