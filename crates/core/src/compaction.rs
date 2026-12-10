@@ -261,7 +261,8 @@ pub fn manual_config() -> CompactionConfig {
         context_window: 1,
         compact_ratio: 0.0,
         archive_dir: default_archive_dir(),
-        max_summary_tokens: 512,
+        // 与自动压缩路径（dispatch::maybe_compact）保持一致。
+        max_summary_tokens: 1500,
         keep_recent: 6,
     }
 }
@@ -561,6 +562,11 @@ pub fn default_archive_dir() -> PathBuf {
 }
 
 /// Summarize folded messages using the provider.
+///
+/// 角色分级截断：user/assistant 各 2000 字符（决策与结论多在这些消息里），
+/// tool 结果 800 字符且**头部 60% + 尾部 40%** 拼接（文件路径/错误信息常在
+/// 工具输出尾部，纯头部截断会丢关键结果）。此前统一 `take(500)` 纯头部截断，
+/// 被折叠消息的中后段信息直接喂不进摘要模型。
 async fn summarize(
     messages: &[Message],
     provider: &dyn Provider,
@@ -576,11 +582,11 @@ async fn summarize(
                 Role::Assistant => "assistant",
                 Role::Tool => "tool",
             };
-            format!(
-                "{}: {}",
-                role,
-                m.content.chars().take(500).collect::<String>()
-            )
+            let budget = match m.role {
+                Role::System | Role::User | Role::Assistant => DIALOG_CHAR_BUDGET,
+                Role::Tool => TOOL_CHAR_BUDGET,
+            };
+            format!("{}: {}", role, clip_content(&m.content, budget))
         })
         .collect();
 
@@ -609,6 +615,56 @@ async fn summarize(
         Ok(format!("{truncated}…"))
     } else {
         Ok(text)
+    }
+}
+
+/// 对话消息（user/assistant）喂摘要模型的字符预算。
+const DIALOG_CHAR_BUDGET: usize = 2000;
+/// 工具结果消息喂摘要模型的字符预算。
+const TOOL_CHAR_BUDGET: usize = 800;
+
+/// 按预算裁剪消息内容：预算内原样保留；超预算时**头部 60% + 尾部 40%**，
+/// 中间以 `[…]` 标记。对话消息的结论通常在尾部，工具输出的路径/错误信息也
+/// 在尾部——纯头部截断两头都丢。按字符（非字节）切，避免多字节 UTF-8 中间
+/// 切断 panic。
+fn clip_content(content: &str, budget: usize) -> String {
+    let count = content.chars().count();
+    if count <= budget {
+        return content.to_string();
+    }
+    let head = budget * 6 / 10;
+    let tail = budget - head;
+    let head_str: String = content.chars().take(head).collect();
+    let tail_str: String = content.chars().skip(count.saturating_sub(tail)).collect();
+    format!("{head_str}[…] {tail_str}")
+}
+
+#[cfg(test)]
+mod clip_tests {
+    use super::*;
+
+    #[test]
+    fn short_content_unchanged() {
+        assert_eq!(clip_content("hello", 100), "hello");
+    }
+
+    #[test]
+    fn long_content_keeps_head_and_tail() {
+        // 1000 字符全 'a'，预算 100 → head 60 + tail 40。
+        let content = "a".repeat(1000);
+        let clipped = clip_content(&content, 100);
+        assert!(clipped.starts_with(&"a".repeat(60)));
+        assert!(clipped.contains("[…]"));
+        assert!(clipped.ends_with(&"a".repeat(40)));
+    }
+
+    #[test]
+    fn multibyte_chars_not_split() {
+        // 全中文：按字符切不产生乱码。
+        let content = "中".repeat(500);
+        let clipped = clip_content(&content, 10);
+        assert_eq!(clipped.chars().count(), 10 + "[…] ".chars().count());
+        assert!(clipped.contains("[…]"));
     }
 }
 

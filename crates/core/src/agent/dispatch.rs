@@ -590,7 +590,9 @@ impl Agent {
             context_window: self.config.context_window,
             compact_ratio: 0.8,
             archive_dir: crate::compaction::default_archive_dir(),
-            max_summary_tokens: 500,
+            // 500 token（约 2000 字符）压几十轮对话信息密度过低；1500 与
+            // 角色分级截断（2000/800 字符）的输入量级匹配。
+            max_summary_tokens: 1500,
             keep_recent: 6,
         };
         // 用最近一轮的 prompt token 数判断（等于当前完整上下文大小），
