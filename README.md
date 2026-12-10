@@ -171,10 +171,17 @@ CI notes (aligned with open-source headless conventions):
 - **ask_user non-interactive fallback**: in headless runs (stdin not a
   TTY) the `ask_user` tool never blocks on input — it resolves to
   `Unanswered` immediately (with a stderr note), so CI pipelines can't hang
-  on a model question; interactive TTY behavior is unchanged.: extends only the workspace-write writable set,
+  on a model question; interactive TTY behavior is unchanged.
+- **--add-dir semantics**: extends only the workspace-write writable set,
   absolute paths required; under the default approval (untrusted) non-workspace
   writes are still denied by the gate (Ask fails closed) — pair with
   `--ask-for-approval on-request` (Auto Edit: edits auto-apply).
+- **Compound shell commands need a prompt**: a command containing `&&`, `|` or
+  `;` is never auto-approved — the gate escalates it to Ask regardless of
+  `--ask-for-approval`, so a prefix allow-rule can't be bypassed by
+  `cmd && evil`. In a non-interactive run (`dtcode run`, CI) there is no prompt
+  to answer, so such a command is **rejected**. Split it into separate calls,
+  or use `--yolo` (danger-full-access) when the whole run is trusted.
 
 ## Updating DTCloud
 

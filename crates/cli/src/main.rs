@@ -101,6 +101,13 @@ struct Cli {
     /// `on-request` is the dual-axis "Auto Edit" preset: edits auto-apply,
     /// bash commands still pause for approval (override either axis in
     /// `[permissions].edit_mode` / `.command_mode`).
+    ///
+    /// Caveat: a *compound* shell command (containing `&&`, `|` or `;`) is
+    /// never auto-approved — it is escalated to Ask regardless of this policy,
+    /// because prefix rules must not be bypassable via `cmd && evil`. In a
+    /// non-interactive run (`dtcode run`, CI) there is no prompt to answer, so
+    /// such a command is rejected. Split it into separate calls, or use
+    /// `--yolo` (danger-full-access) if the whole run is trusted.
     #[arg(long, global = true, value_parser = clap::builder::ValueParser::new(parse_approval))]
     ask_for_approval: Option<dtcloud_code_permission::ApprovalPolicy>,
 
