@@ -77,35 +77,19 @@ pub fn active() -> &'static Palette {
     }
 }
 
-/// Switch to the given theme.
-#[allow(dead_code)]
-pub fn set_theme(dark: bool) {
-    ACTIVE_PALETTE.store(if dark { 0 } else { 1 }, Ordering::Relaxed);
-}
-
 /// Whether dark theme is currently active.
-#[allow(dead_code)]
+///
+/// 目前没有主题切换入口（原 `set_theme` 无任何调用点，已删除），恒返回
+/// `true`。重新接线 Ctrl+T 时在此处补一个设置函数即可恢复双主题。
 pub fn is_dark() -> bool {
     ACTIVE_PALETTE.load(Ordering::Relaxed) == 0
 }
 
 // ── Semantic accessors ──
-// Backward-compatible aliases (used by the current render path)
-#[allow(dead_code)]
-pub fn bg() -> Color {
-    active().bg
-}
-#[allow(dead_code)]
-pub fn surface() -> Color {
-    active().surface
-}
-#[allow(dead_code)]
+// 只保留有调用点的访问器；`bg` / `surface` / `border` / `text` /
+// `text_muted` 零引用已删除（需要时直接读 `active().<field>`）。
 pub fn surface2() -> Color {
     active().surface2
-}
-#[allow(dead_code)]
-pub fn border() -> Color {
-    active().border
 }
 pub fn brand() -> Color {
     active().brand
@@ -133,12 +117,4 @@ pub fn sidebar_fg() -> Color {
 }
 pub fn sys_accent() -> Color {
     active().blue
-}
-#[allow(dead_code)]
-pub fn text() -> Color {
-    active().text
-}
-#[allow(dead_code)]
-pub fn text_muted() -> Color {
-    active().text_muted
 }

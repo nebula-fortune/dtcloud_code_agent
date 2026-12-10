@@ -757,21 +757,6 @@ mod tests {
         }
     }
 
-    fn make_chain(
-        chain: Vec<Arc<MockProvider>>,
-        ctx_windows: Vec<u32>,
-        config: FallbackConfig,
-    ) -> (FallbackProvider, Vec<Arc<MockProvider>>) {
-        let providers: Vec<Arc<dyn Provider>> =
-            chain.into_iter().map(|p| p as Arc<dyn Provider>).collect();
-        let fp = FallbackProvider::new(providers, ctx_windows, config);
-        // 注意：MockProvider 被 Arc 包装后移入 chain，但 Arc<MockProvider> 的
-        // 克隆仍可在外部读取 call_count——这里返回的 mocks 是用于验证调用次数的句柄。
-        // 由于 new 消费了 Vec<Arc<dyn Provider>>，我们需要在外部保留 Arc<MockProvider>。
-        // 修正：让 make_chain 接收并返回 mocks。
-        (fp, vec![]) // 占位，下面的测试改用闭包内联验证
-    }
-
     // 改进：用辅助函数同时构造 fp 和保留 mocks 句柄。
     fn make_chain_with_handles(
         mocks: Vec<Arc<MockProvider>>,
@@ -1123,11 +1108,5 @@ mod tests {
         assert!(FallbackProvider::context_compatible(&entry, 80_000));
         // session 81K 超余量
         assert!(!FallbackProvider::context_compatible(&entry, 81_000));
-    }
-
-    // 抑制未使用警告（make_chain 保留作向后兼容占位）
-    #[allow(dead_code)]
-    fn _silence_make_chain_warning() {
-        let _ = make_chain;
     }
 }

@@ -25,8 +25,6 @@ use crate::capabilities::{
 use crate::error::{CoreError, Result};
 use crate::message::Message;
 use crate::provider::{Chunk, Provider, Request};
-#[cfg(test)]
-use std::collections::HashMap;
 
 // ─────────────────────────────────────────────────────────────────────────
 // 第一层：AI 查询填充
@@ -802,11 +800,5 @@ mod tests {
         };
         let result = probe_via_llm(&fake, "unknown-model", None, &CancellationToken::new()).await;
         assert!(result.is_err(), "无法解析的响应应返回错误");
-    }
-
-    // 抑制未使用警告（HashMap 暂未直接用，留给后续扩展）
-    #[allow(dead_code)]
-    fn _silence_hashmap_warning() {
-        let _: HashMap<String, String> = HashMap::new();
     }
 }
