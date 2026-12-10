@@ -4,9 +4,10 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { DEFAULT_OWNER, DEFAULT_REPO, isMainModule } from "./atomgit-lib.mjs";
 
-const DEFAULT_REPOSITORY = "https://atomgit.com/zyfsz/dtcloud_code_agent.git";
+// 默认仓库地址由共享库的 owner/repo 常量拼出，避免第四处重复硬编码。
+const DEFAULT_REPOSITORY = `https://atomgit.com/${DEFAULT_OWNER}/${DEFAULT_REPO}.git`;
 
 export function parseArgs(args) {
   const options = { manifest: "artifacts/latest.json", branch: "updates", repository: DEFAULT_REPOSITORY };
@@ -77,7 +78,7 @@ export async function main(args) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (isMainModule(import.meta.url, process.argv[1])) {
   main(process.argv.slice(2)).catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

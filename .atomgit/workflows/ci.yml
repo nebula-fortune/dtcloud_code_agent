@@ -29,6 +29,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          # npm 依赖缓存：此前每次 PR 都重新解析/下载 workspace 全部依赖。
+          cache: npm
+
+      # cargo registry + target 缓存。GitHub CI 侧一直有 Swatinem/rust-cache，
+      # 本平台此前缺失——每次 PR 从零编译 rusqlite(bundled)、tree-sitter 语法
+      # 等重依赖，CI 时间是 GitHub 的数倍。这里用官方 actions/cache 而非第三方
+      # 封装（AtomGit 对第三方 action 的解析能力未验证）。
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          # Cargo.lock + 工具链锁定文件共同决定依赖图；命中率随二者稳定。
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
 
       # 不用第三方 action 安装工具链（AtomGit 的 action 解析能力未验证）；
       # rustup 预装于 runner，`rustup show` 按 rust-toolchain.toml 安装/激活

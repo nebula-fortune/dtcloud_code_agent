@@ -69,6 +69,64 @@ pub fn expand_env_vars(input: &str) -> String {
     result
 }
 
+/// 密钥变量名判定：含 `KEY` / `TOKEN` / `SECRET` / `PASSWORD` 即视为敏感。
+///
+/// 与 `core::util::redact` 的 `matches_secret_name` 保持同一套规则，避免
+/// 「脱敏认得的密钥」与「argv 防护认得的密钥」两套标准漂移。
+#[must_use]
+pub fn is_secret_var_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.contains("KEY")
+        || upper.contains("TOKEN")
+        || upper.contains("SECRET")
+        || upper.contains("PASSWORD")
+}
+
+/// [`expand_env_vars`] 的 **argv 安全变体**：拒绝把密钥类变量展开进命令行。
+///
+/// 用于 MCP 子进程的 `command` / `args`——这些值最终进入子进程 argv，在
+/// Unix 上经 `/proc/<pid>/cmdline` 对所有用户可读，展开密钥等于明文广播凭据。
+/// 命中密钥变量时替换为空串 **并记录变量名**（调用方负责告警），`:-default`
+/// 的默认值同样不采用——默认值也可能本身就是凭据。
+///
+/// `config.env` 的**值**仍用 [`expand_env_vars`]：那些变量经 `Command::env`
+/// 进入子进程环境块，不经 argv，无此暴露面。
+#[must_use]
+pub fn expand_env_vars_for_argv(input: &str) -> (String, Vec<String>) {
+    let mut result = String::with_capacity(input.len());
+    let mut refused = Vec::new();
+    let mut chars = input.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        if c == '$' && chars.peek() == Some(&'{') {
+            chars.next(); // consume '{'
+            let mut var_spec = String::new();
+            while let Some(&nc) = chars.peek() {
+                if nc == '}' {
+                    chars.next(); // consume '}'
+                    break;
+                }
+                if let Some(nc) = chars.next() {
+                    var_spec.push(nc);
+                }
+            }
+            let var_name = var_spec
+                .split_once(":-")
+                .map_or(var_spec.as_str(), |(v, _)| v);
+            if is_secret_var_name(var_name) {
+                refused.push(var_name.to_string());
+                // 保留空串占位：不展开、也不回退 default。
+            } else {
+                result.push_str(&resolve_var_spec(&var_spec));
+            }
+        } else {
+            result.push(c);
+        }
+    }
+
+    (result, refused)
+}
+
 fn resolve_var_spec(spec: &str) -> String {
     if let Some((var, default)) = spec.split_once(":-") {
         std::env::var(var).unwrap_or_else(|_| default.to_string())
@@ -196,5 +254,58 @@ mod tests {
         );
         assert_eq!(expand_env_vars("no vars here"), "no vars here");
         std::env::remove_var("TEST_MCP_KEY");
+    }
+
+    // ── argv 安全展开（P1-6）────────────────────────────────────────
+    // 密钥类变量不展开进 argv：Unix 上 /proc/<pid>/cmdline 全用户可读，
+    // 展开等于明文广播凭据。非密钥变量照常展开，保证功能不受影响。
+
+    #[test]
+    fn argv_expansion_refuses_secret_vars() {
+        std::env::set_var("TEST_ARGV_API_KEY", "sk-leaked");
+        std::env::set_var("TEST_ARGV_TOKEN", "tok-leaked");
+        let (out, refused) = expand_env_vars_for_argv("--key=${TEST_ARGV_API_KEY}");
+        // 值不出现（不泄漏），变量名被记录供调用方告警。
+        assert!(!out.contains("sk-leaked"), "secret leaked into argv: {out}");
+        assert!(refused.contains(&"TEST_ARGV_API_KEY".to_string()));
+        std::env::remove_var("TEST_ARGV_API_KEY");
+        std::env::remove_var("TEST_ARGV_TOKEN");
+    }
+
+    #[test]
+    fn argv_expansion_ignores_default_for_secret_vars() {
+        // `:-default` 的默认值也可能是凭据，命中密钥变量时同样不采用。
+        let (out, refused) =
+            expand_env_vars_for_argv("--auth=${TEST_ARGV_UNSET_SECRET:-fallback-secret}");
+        assert!(
+            !out.contains("fallback-secret"),
+            "default value leaked: {out}"
+        );
+        assert!(refused.contains(&"TEST_ARGV_UNSET_SECRET".to_string()));
+    }
+
+    #[test]
+    fn argv_expansion_allows_non_secret_vars() {
+        std::env::set_var("TEST_ARGV_PLAIN", "/usr/local/bin");
+        let (out, refused) = expand_env_vars_for_argv("--path=${TEST_ARGV_PLAIN}");
+        assert_eq!(out, "--path=/usr/local/bin");
+        assert!(refused.is_empty());
+        std::env::remove_var("TEST_ARGV_PLAIN");
+    }
+
+    #[test]
+    fn secret_var_name_detection() {
+        for name in [
+            "OPENAI_API_KEY",
+            "GITHUB_TOKEN",
+            "CLIENT_SECRET",
+            "DB_PASSWORD",
+            "some_token_lower",
+        ] {
+            assert!(is_secret_var_name(name), "{name} should be secret");
+        }
+        for name in ["PATH", "HOME", "LANG", "MCP_SERVER_URL"] {
+            assert!(!is_secret_var_name(name), "{name} should not be secret");
+        }
     }
 }

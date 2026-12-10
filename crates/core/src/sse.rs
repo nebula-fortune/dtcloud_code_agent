@@ -34,10 +34,11 @@ pub const DEFAULT_SSE_TOTAL_TIMEOUT: std::time::Duration = std::time::Duration::
 /// is warned about and skipped (nothing is emitted for it), matching prior
 /// per-provider behaviour.
 ///
-/// Stream read errors are mapped to [`CoreError::ProviderError`] with the
-/// prefix `"stream error: "` and yielded as `Err` exactly once, after which
-/// the stream ends — so the caller can surface the error (and stop) rather
-/// than silently truncating the response.
+/// Stream read errors are mapped to a classified
+/// [`CoreError::ProviderErrorTyped`] (kind [`ProviderErrorKind::StreamInterrupted`],
+/// message prefixed `"stream error: "`) and yielded as `Err` exactly once,
+/// after which the stream ends — so the caller can surface the error (and
+/// stop) rather than silently truncating the response.
 ///
 /// The **raw** trimmed line is yielded verbatim — blank lines, `:` comment
 /// lines, `event:` lines, etc. are all passed through unchanged; filtering
@@ -186,8 +187,19 @@ where
                     match pulled {
                         Some(Ok(bytes)) => buf.extend_from_slice(bytes.as_ref()),
                         Some(Err(e)) => {
+                            // 结构化分类：流读取错误归 StreamInterrupted（瞬态、
+                            // 可重试、不写能力卡），不再塌缩成 ProviderError(String)。
+                            let msg = format!("stream error: {e}");
+                            let safe = crate::util::redact_secrets(&msg);
+                            let message: String = safe.chars().take(500).collect();
                             return Some((
-                                Err(CoreError::ProviderError(format!("stream error: {e}"))),
+                                Err(CoreError::ProviderErrorTyped {
+                                    kind: crate::error::ProviderErrorKind::StreamInterrupted,
+                                    status: None,
+                                    message,
+                                    provider: provider.clone(),
+                                    retry_after_secs: None,
+                                }),
                                 State::Done,
                             ));
                         }
@@ -270,11 +282,12 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].as_ref().unwrap(), "a");
         match &out[1] {
-            Err(CoreError::ProviderError(msg)) => {
-                assert!(msg.starts_with("stream error: "), "got: {msg}");
-                assert!(msg.contains("boom"));
+            Err(CoreError::ProviderErrorTyped { kind, message, .. }) => {
+                assert_eq!(*kind, crate::error::ProviderErrorKind::StreamInterrupted);
+                assert!(message.starts_with("stream error: "), "got: {message}");
+                assert!(message.contains("boom"));
             }
-            other => panic!("expected ProviderError, got {other:?}"),
+            other => panic!("expected ProviderErrorTyped, got {other:?}"),
         }
     }
 

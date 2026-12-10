@@ -9,26 +9,19 @@
  *   等本地化文案；本层是纯函数无法访问 i18n，不提供英文硬编码默认值）
  */
 import type { IconName } from "@dtcloud/shared-ui/components/Icons";
+import { errorMessage } from "@dtcloud/shared-ui/lib/errorMessage";
 // Tauri 运行时不可用时（纯浏览器、开发调试）的友好兜底文案。
 // 中英双语并列，因为此层无法访问 i18n（formatError 是纯函数，被 lib 早期加载）。
 const RUNTIME_UNAVAILABLE_TEXT =
   "桌面运行时不可用，请在 DTCloud Code 桌面应用中打开此页面 / Desktop runtime unavailable — open in the DTCloud Code desktop app";
 
 export function formatError(e: unknown, fallback: string): string {
-  // 优先识别 Tauri 运行时缺失（code 标记），给出统一友好提示而非裸露内部错误
+  // 端特有分支：优先识别 Tauri 运行时缺失（code 标记），给出统一友好提示
+  // 而非裸露内部错误。其余归一化逻辑委托共享 `errorMessage`，避免三份副本漂移。
   if (e && typeof e === "object" && (e as { code?: unknown }).code === "RUNTIME_UNAVAILABLE") {
     return RUNTIME_UNAVAILABLE_TEXT;
   }
-  if (typeof e === "string") return e || fallback;
-  if (e instanceof Error) return e.message || fallback;
-  if (e && typeof e === "object") {
-    const msg = (e as { message?: unknown }).message;
-    if (typeof msg === "string" && msg) return msg;
-    // 兜底：直接 String 化（可能是 Rust enum 的字符串）
-    const str = String(e);
-    if (str && str !== "[object Object]") return str;
-  }
-  return fallback;
+  return errorMessage(e, fallback);
 }
 
 /**

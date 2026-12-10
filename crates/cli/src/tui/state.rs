@@ -614,42 +614,9 @@ impl FilePicker {
 }
 
 fn fuzzy_file_score(path: &str, query: &str) -> Option<usize> {
-    if path.is_ascii() {
-        return fuzzy_file_score_ascii(path, query);
-    }
-    fuzzy_file_score_lowercased(&path.to_lowercase(), query)
-}
-
-/// ASCII 快路径：`query` 已小写，逐字节匹配且不分配路径副本。
-fn fuzzy_file_score_ascii(path: &str, query: &str) -> Option<usize> {
-    use crate::text_match::{find_ignore_ascii_case, subsequence_gaps_ignore_ascii_case};
-    if let Some(index) = find_ignore_ascii_case(path, query) {
-        let basename = path.rsplit('/').next().unwrap_or(path);
-        return Some(
-            index
-                + if find_ignore_ascii_case(basename, query).is_some() {
-                    0
-                } else {
-                    100
-                },
-        );
-    }
-    Some(200 + subsequence_gaps_ignore_ascii_case(path, query)?)
-}
-
-fn fuzzy_file_score_lowercased(path: &str, query: &str) -> Option<usize> {
-    if let Some(index) = path.find(query) {
-        let basename = path.rsplit('/').next().unwrap_or(path);
-        return Some(index + if basename.contains(query) { 0 } else { 100 });
-    }
-    let mut cursor = 0usize;
-    let mut gaps = 0usize;
-    for needle in query.chars() {
-        let offset = path[cursor..].find(needle)?;
-        gaps += offset;
-        cursor += offset + needle.len_utf8();
-    }
-    Some(200 + gaps)
+    // 打分实现与 WebUI 文件搜索共用 `text_match::fuzzy_path_score`
+    // （此前两处逐字节重复）。
+    crate::text_match::fuzzy_path_score(path, query)
 }
 
 impl Default for FilePicker {

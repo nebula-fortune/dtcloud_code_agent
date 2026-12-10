@@ -142,7 +142,33 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 # Rust → TS 协议类型生成（serde-compat 默认开启，读取 serde tag/content/rename）
 ts-rs = "12"
 # 公众号激活二维码渲染（SVG，前端 data URL 内联展示）
+# 注意：cli 侧需要 `default-features = false`（只用 unicode 渲染），而 core
+# 需要默认的 svg feature。Cargo 语义要求 default-features 只能在 workspace
+# 定义处声明，两方需求冲突，故 qrcode 保持「根定版本 + 成员各自声明」的
+# 例外（cli 直写版本号），不做强制上收。
 qrcode = "0.14"
+
+# ── CLI 专属依赖收编（唯一使用者是 crates/cli；版本单一来源）──
+clap_complete = "4"
+ctrlc = "3"
+mime_guess = "2"
+# 语法高亮（TUI diff/代码块）。features 由 cli 的唯一需求确定。
+syntect = { version = "5", default-features = false, features = ["default-fancy"] }
+# 自更新：release 元数据与资产统一从 AtomGit 获取。self_update 1.3 修
+# RUSTSEC-2026-0429；`reqwest` + `rustls` 供其内部 http_client::get 使用。
+self_update = { version = "1.3", default-features = false, features = [
+    "reqwest",
+    "rustls",
+    "archive-tar",
+    "compression-tar-gz",
+    "compression-zip-deflate",
+] }
+# 自更新替换磁盘上的当前可执行文件（self_update 1.x 拆出的独立 crate）。
+self-replace = { version = "1", default-features = false }
+# serve 测试用（cli dev-dependencies）：构造请求体。
+http-body-util = "0.1"
+# Windows 图标资源嵌入（cli build.rs）：`assets/dtcode.ico` → RT_ICON。
+winres = "0.1"
 # rust-embed 各使用方 features 不同（core: interpolate-folder-path，
 # cli: mime-guess），根只定版本，features 由成员叠加。
 rust-embed = "8"

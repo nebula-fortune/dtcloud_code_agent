@@ -1,6 +1,8 @@
 //! Stdio transport: communicates with a subprocess over stdin/stdout via JSON-RPC.
 
-use super::{expand_env_vars, make_notification, make_request, Transport};
+use super::{
+    expand_env_vars, expand_env_vars_for_argv, make_notification, make_request, Transport,
+};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -72,8 +74,28 @@ struct Inner {
 impl StdioTransport {
     /// Launch the subprocess and establish the transport.
     pub async fn launch(config: &StdioConfig) -> Result<Self, String> {
-        let command = expand_env_vars(&config.command);
-        let args: Vec<String> = config.args.iter().map(|a| expand_env_vars(a)).collect();
+        // command/args 进入子进程 argv——Unix 上经 /proc/<pid>/cmdline 对所有
+        // 用户可读。密钥类变量一律不展开（展开＝明文广播凭据），命中时告警。
+        let (command, cmd_refused) = expand_env_vars_for_argv(&config.command);
+        let mut refused: Vec<String> = cmd_refused;
+        let args: Vec<String> = config
+            .args
+            .iter()
+            .map(|a| {
+                let (expanded, r) = expand_env_vars_for_argv(a);
+                refused.extend(r);
+                expanded
+            })
+            .collect();
+        if !refused.is_empty() {
+            refused.sort();
+            refused.dedup();
+            tracing::warn!(
+                vars = %refused.join(", "),
+                "MCP argv 中的密钥类变量未展开（避免经 /proc/<pid>/cmdline 泄漏）；\
+                 如需传凭据请改用 config.env（走子进程环境块，不经 argv）"
+            );
+        }
 
         let mut cmd = Command::new(&command);
         cmd.args(&args)

@@ -28,7 +28,7 @@ dtcloud-code-memory = { workspace = true }
 dtcloud-code-plugin = { workspace = true }
 tokio = { workspace = true }
 clap = { workspace = true }
-clap_complete = "4"
+clap_complete = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml_edit = { workspace = true }
@@ -40,14 +40,14 @@ reqwest = { workspace = true, features = ["blocking"] }
 futures = { workspace = true }
 tokio-stream = { workspace = true }
 tokio-util = { workspace = true }
-ctrlc = "3"
+ctrlc = { workspace = true }
 axum.workspace = true
 # M1b daemon IPC 面：named pipe/UDS 上 serve axum Router（见根 Cargo.toml 注释）。
 hyper = { workspace = true }
 hyper-util = { workspace = true }
 tower = { workspace = true }
 rust-embed = { workspace = true, features = ["mime-guess"] }
-mime_guess = "2"
+mime_guess = { workspace = true }
 uuid.workspace = true
 ratatui = { workspace = true }
 crossterm = { workspace = true }
@@ -56,17 +56,16 @@ unicode-width = { workspace = true }
 glob.workspace = true
 chrono.workspace = true
 async-trait = { workspace = true }
+# qrcode 是根 workspace.dependencies 收编的例外：cli 需要 default-features=false
+# （只用 unicode 渲染），而 core 需要默认的 svg feature，Cargo 不允许成员覆盖
+# default-features，故此处保留直写版本。详见根 Cargo.toml 同处注释。
 qrcode = { version = "0.14", default-features = false }
-syntect = { version = "5", default-features = false, features = ["default-fancy"] }
-# CLI 自身自更新：release 元数据与资产统一从 AtomGit 获取。
-# self_update 1.3：修 RUSTSEC-2026-0429（zip ^6 经此间接引入，1.x 改依赖
-# zip ^9）；0.44→1.x 迁移——compression-flate2 更名 compression-tar-gz、
-# Status 更名 VersionStatus、show_progress 更名 show_download_progress、
-# self_replace 拆为独立 crate（下方直接依赖）。
-# `reqwest` + `rustls` 用于自更新内部 http_client::get（必须有一个 HTTP client feature）。
-self_update = { version = "1.3", default-features = false, features = ["reqwest", "rustls", "archive-tar", "compression-tar-gz", "compression-zip-deflate"] }
+syntect = { workspace = true }
+# CLI 自身自更新：release 元数据与资产统一从 AtomGit 获取（版本/features
+# 收编在根 workspace.dependencies，此处只引用）。
+self_update = { workspace = true }
 # 自更新替换磁盘上的当前可执行文件（self_update 1.x 拆出的独立 crate）。
-self-replace = { version = "1", default-features = false }
+self-replace = { workspace = true }
 sha2 = { workspace = true }
 tempfile.workspace = true
 
@@ -75,7 +74,7 @@ tempfile.workspace = true
 # 不要挪到上面的 [dependencies]——那会让发布版 dtcode 丢弃所有会话。
 dtcloud-code-core = { workspace = true, features = ["test-db-isolation"] }
 tower = { workspace = true }
-http-body-util = "0.1"
+http-body-util = { workspace = true }
 
 # Windows：把 `assets/dtcode.ico` 嵌入产物 .exe 的 RT_ICON 资源段，
 # 否则 Explorer 会显示默认空白图标。
@@ -86,4 +85,4 @@ http-body-util = "0.1"
 # 注入 build.rs 的 crate graph，导致 `use winres;` 找不到 crate。
 # winres 内部有 cfg(windows) 守护，非 Windows 平台编译为 no-op stub。
 [build-dependencies]
-winres = "0.1"
+winres = { workspace = true }

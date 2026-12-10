@@ -61,20 +61,33 @@ fi
 # Connection reset/timeout 而检查本体其实可用缓存库通过。先正常联网跑
 #（能刷新 DB）；失败时回落 --offline（缓存库全量校验，语义不减，仅
 # 可能滞后最新公告），并在输出中显著标注要求人工知悉。
+#
+# 参数位置敏感（cargo-deny 0.19 起）：
+#   - `--manifest-path` / `--offline` 是**全局**选项，必须位于子命令之前；
+#   - `--config` 是 **`check` 的子命令选项**，必须位于 `check` 之后。
+# 旧写法把两者混进同一个 "$@" 放在 check 之前，0.19 会对 desktop/probe
+# 两份清单报 `unexpected argument '--config'`——该错误随后被离线回落分支
+# 吞掉，表现为「检查通过」但实际什么都没验。
+#
+# 用法：deny_check [manifest-path] [config-path]
 deny_check() {
-    if ! cargo deny "$@" check advisories licenses bans sources; then
+    local manifest="${1:-}" config="${2:-}"
+    local -a global=() check_opts=()
+    [[ -n "$manifest" ]] && global=(--manifest-path "$manifest")
+    [[ -n "$config" ]] && check_opts=(--config "$config")
+    if ! cargo deny "${global[@]}" check "${check_opts[@]}" advisories licenses bans sources; then
         echo "WARN: cargo deny 联网运行失败——回落离线缓存 advisory-db（检查语义不变，公告库可能滞后，建议网络恢复后重跑刷新）" >&2
-        cargo deny --offline "$@" check advisories licenses bans sources
+        cargo deny --offline "${global[@]}" check "${check_opts[@]}" advisories licenses bans sources
     fi
 }
 deny_check
 # desktop 锁文件含全部 tauri 插件依赖，advisories/licenses 需单独扫描；
 # 配置用 desktop 专属 deny.toml（含 gtk-rs unmaintained 家族 ignore 与
 # LLVM-exception 许可，与根配置的差异见该文件头注释）。
-deny_check --manifest-path desktop/src-tauri/Cargo.toml --config desktop/src-tauri/deny.toml
+deny_check desktop/src-tauri/Cargo.toml desktop/src-tauri/deny.toml
 # TUI 冒烟探针的锁文件单独审计；配置用探针专属 deny.toml（allow 只含这棵树里
 # 实际出现的协议，照搬根列表会产生 unmatched allowance 噪声）。
-deny_check --manifest-path scripts/tui-smoke/probe/Cargo.toml --config scripts/tui-smoke/probe/deny.toml
+deny_check scripts/tui-smoke/probe/Cargo.toml scripts/tui-smoke/probe/deny.toml
 
 if [[ "$MODE" == "release" ]]; then
     for command in cargo-machete codespell; do

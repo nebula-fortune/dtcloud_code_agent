@@ -661,7 +661,7 @@ pub async fn feishu(
         yolo,
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         max_subagent_depth: config.agent.max_subagent_depth,
-        context_window: config.agent.context_window,
+        context_window: setup.effective_context_window,
         auto_mode: auto || config.agent.auto_mode,
         quota_log: Arc::clone(&quota_log),
         capability_candidates: setup.capability_candidates.clone(),

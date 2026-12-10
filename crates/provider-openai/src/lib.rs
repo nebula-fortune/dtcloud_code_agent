@@ -322,6 +322,7 @@ impl Provider for OpenAiProvider {
             // 检测空流：拉完整个流若无任何 TextDelta/ToolCall/Reasoning 且无 Err，
             // 以 Retryable 错误终止（外层 provider_retry 重发请求）。
             // 为不 double-buffer 大流，采用「旁路窥探」：转发所有 chunk，仅计数。
+            let provider_name = self.name.clone();
             let (tx2, rx2) = tokio::sync::mpsc::channel(64);
             tokio::spawn(async move {
                 let mut produced = false;
@@ -339,11 +340,17 @@ impl Provider for OpenAiProvider {
                     }
                 }
                 if !produced && !stream_err {
-                    let _ = tx2
-                        .send(Err(dtcloud_code_core::error::CoreError::ProviderError(
-                            "empty completion (finish=stop, zero content); retrying".into(),
-                        )))
-                        .await;
+                    // 结构化分类：空流归 EmptyStream（可重试、不写能力卡），
+                    // 不再塌缩成 ProviderError(String) 让降级链判 Unknown。
+                    let err = dtcloud_code_core::error::CoreError::ProviderErrorTyped {
+                        kind: dtcloud_code_core::error::ProviderErrorKind::EmptyStream,
+                        status: None,
+                        message: "empty completion (finish=stop, zero content); retrying"
+                            .to_string(),
+                        provider: provider_name.clone(),
+                        retry_after_secs: None,
+                    };
+                    let _ = tx2.send(Err(err)).await;
                 }
             });
             Ok(rx2)

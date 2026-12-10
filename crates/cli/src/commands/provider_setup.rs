@@ -107,6 +107,11 @@ pub struct ProviderSetup {
     /// Code Mode 句柄（[codemode].enabled 且白名单非空时 Some）。各命令
     /// 工厂经 `AgentAssembly::codemode` 透传——assemble_agent 注入 gate。
     pub codemode: Option<dtcloud_code_tool_codemode::CodeModeHandle>,
+    /// 有效上下文窗口（token 数）：`config.agent.context_window` 显式值优先，
+    /// 否则回填激活 provider 的窗口。驱动 auto-compaction 与工具输出截断。
+    /// 各命令工厂构建 `AgentConfig.context_window` 时必须用本值而非裸
+    /// `config.agent.context_window`（后者默认 0 = 压缩永不触发）。
+    pub effective_context_window: u32,
     pub _mcp_runtime: plugin_tools::ConnectedTools,
 }
 
@@ -374,6 +379,15 @@ pub async fn setup_provider_and_registry(
             None
         };
 
+    // 回填有效上下文窗口：用户显式配置优先，否则取激活 provider 的窗口。
+    // 此前所有命令都用裸 config.agent.context_window（默认 0），auto-compaction
+    // 永不触发——长对话上下文无限膨胀的根因。
+    let effective_context_window = if config.agent.context_window > 0 {
+        config.agent.context_window
+    } else {
+        dtcloud_code_config::resolve_active_context_window(config).unwrap_or(0)
+    };
+
     Ok(ProviderSetup {
         provider,
         registry,
@@ -383,6 +397,7 @@ pub async fn setup_provider_and_registry(
         capability_log,
         mcp_disclosure,
         codemode,
+        effective_context_window,
         _mcp_runtime: mcp_runtime,
     })
 }

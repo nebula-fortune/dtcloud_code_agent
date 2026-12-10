@@ -69,6 +69,57 @@ const DTCLOUD_DIR: &str = "dtcloud";
 const COMPANY_AI_RULES_DIR: &str = "company-ai-rules";
 
 // ---------------------------------------------------------------------------
+// 命名工具
+// ---------------------------------------------------------------------------
+
+/// 模块/字段名转 PascalCase 类名（`library_book` → `LibraryBook`）。
+///
+/// 单一来源：`tool-builtin` 的模块骨架生成与 `desktop/src-tauri` 的模块
+/// 解析面板都依赖它。此前两处各有一份副本，且行为已分叉（一处过滤空段、
+/// 一处不过滤）——`a__b` 这类连续下划线会产生大小写不一致的类名。此处统一
+/// 采用「过滤空段」语义（更稳健）。
+#[must_use]
+pub fn to_pascal_case(snake: &str) -> String {
+    snake
+        .split('_')
+        .filter(|seg| !seg.is_empty())
+        .map(|seg| {
+            let mut chars = seg.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod pascal_tests {
+    use super::to_pascal_case;
+
+    #[test]
+    fn snake_to_pascal() {
+        assert_eq!(to_pascal_case("library_book"), "LibraryBook");
+        assert_eq!(to_pascal_case("sale"), "Sale");
+        assert_eq!(to_pascal_case("a_b_c"), "ABC");
+    }
+
+    #[test]
+    fn consecutive_underscores_are_ignored() {
+        // 行为分叉的回归点：过滤空段后 `a__b` 仍是 `AB`，不会插出空段。
+        assert_eq!(to_pascal_case("a__b"), "AB");
+        assert_eq!(to_pascal_case("_lead"), "Lead");
+        assert_eq!(to_pascal_case("trail_"), "Trail");
+    }
+
+    #[test]
+    fn empty_input_is_empty() {
+        assert_eq!(to_pascal_case(""), "");
+        assert_eq!(to_pascal_case("___"), "");
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 路径工具
 // ---------------------------------------------------------------------------
 

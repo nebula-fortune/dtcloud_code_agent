@@ -634,9 +634,18 @@ impl FallbackProvider {
             }
         }
 
-        Err(CoreError::ProviderError(last_err_msg.unwrap_or_else(
-            || "降级链：所有 provider 均失败或被熔断".to_string(),
-        )))
+        // 最终兜底：携带最后一次失败的 kind（而非 Unknown），让上层保留
+        // 瞬态/能力的区分语义。last_fail_kind 在循环内赋值，此处必有值
+        //（chain 非空且全部失败才会走到这）；理论上不可达的 None 用 Unknown。
+        let kind = last_fail_kind.unwrap_or(ProviderErrorKind::Unknown);
+        Err(CoreError::ProviderErrorTyped {
+            kind,
+            status: None,
+            message: last_err_msg
+                .unwrap_or_else(|| "降级链：所有 provider 均失败或被熔断".to_string()),
+            provider: last_failed_name.unwrap_or_default(),
+            retry_after_secs: None,
+        })
     }
 }
 
@@ -746,21 +755,6 @@ mod tests {
             provider: "mock".into(),
             retry_after_secs: None,
         }
-    }
-
-    fn make_chain(
-        chain: Vec<Arc<MockProvider>>,
-        ctx_windows: Vec<u32>,
-        config: FallbackConfig,
-    ) -> (FallbackProvider, Vec<Arc<MockProvider>>) {
-        let providers: Vec<Arc<dyn Provider>> =
-            chain.into_iter().map(|p| p as Arc<dyn Provider>).collect();
-        let fp = FallbackProvider::new(providers, ctx_windows, config);
-        // 注意：MockProvider 被 Arc 包装后移入 chain，但 Arc<MockProvider> 的
-        // 克隆仍可在外部读取 call_count——这里返回的 mocks 是用于验证调用次数的句柄。
-        // 由于 new 消费了 Vec<Arc<dyn Provider>>，我们需要在外部保留 Arc<MockProvider>。
-        // 修正：让 make_chain 接收并返回 mocks。
-        (fp, vec![]) // 占位，下面的测试改用闭包内联验证
     }
 
     // 改进：用辅助函数同时构造 fp 和保留 mocks 句柄。
@@ -1114,11 +1108,5 @@ mod tests {
         assert!(FallbackProvider::context_compatible(&entry, 80_000));
         // session 81K 超余量
         assert!(!FallbackProvider::context_compatible(&entry, 81_000));
-    }
-
-    // 抑制未使用警告（make_chain 保留作向后兼容占位）
-    #[allow(dead_code)]
-    fn _silence_make_chain_warning() {
-        let _ = make_chain;
     }
 }

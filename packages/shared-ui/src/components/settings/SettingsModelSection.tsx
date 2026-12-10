@@ -7,6 +7,7 @@ import { Menu } from "../overlay/Menu";
 import { useToast } from "../Toast";
 import { useConfirm } from "../../hooks/useConfirm";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { errorMessage as formatError } from "../../lib/errorMessage";
 import type { ModelConfig, ProviderConfig } from "./modelSettings";
 import {
   CONTEXT_WINDOW_OPTIONS,
@@ -36,19 +37,6 @@ export interface ModelTransport {
   setConfig(config: ModelConfig): Promise<void>;
   /** 切换活跃模型（"provider/model" 或 provider 名），返回结果消息 */
   switchModel(name: string): Promise<string>;
-}
-
-/** 未知错误 → 可展示文本。message → string 本身 → fallback。 */
-function formatError(e: unknown, fallback: string): string {
-  if (typeof e === "string") return e || fallback;
-  if (e instanceof Error) return e.message || fallback;
-  if (e && typeof e === "object") {
-    const msg = (e as { message?: unknown }).message;
-    if (typeof msg === "string" && msg) return msg;
-    const str = String(e);
-    if (str && str !== "[object Object]") return str;
-  }
-  return fallback;
 }
 
 /** 字段行：label 在上、控件全宽。设置中心内容区限宽 max-w-2xl，
