@@ -292,9 +292,36 @@ impl Gate {
                         Approval::Deny => Err(format!("tool '{tool_name}' denied by user")),
                     }
                 }
-                None => Err(format!(
-                    "tool '{tool_name}' requires approval (policy=ask) but no interactive prompt is available"
-                )),
+                None => {
+                    // 区分两种「需要审批」的成因，并报出**真实** policy。
+                    //
+                    // 此前两者共用一句写死的 `policy=ask`：非交互 run 里已经
+                    // 传了 `--ask-for-approval never` 的用户看到它，只会以为
+                    // 配置没生效——真实踩坑是 `a && b` 被拒而单条命令正常，
+                    // 真正原因是下方 compound-bash 降级规则（见上文 236 行），
+                    // 与 policy 无关。
+                    let base = if family == "bash" {
+                        self.policy.bash_mode.unwrap_or(self.policy.mode)
+                    } else {
+                        self.policy.mode
+                    };
+                    let escalated =
+                        is_compound_bash && !self.policy.exact_allow_match(&family, match_subject);
+                    let cause = if escalated {
+                        format!(
+                            "compound shell command (contains &&, | or ;) is escalated to Ask by \
+                             design; the bash policy is {base:?}"
+                        )
+                    } else {
+                        format!("the permission policy ({base:?}) asks for this call")
+                    };
+                    Err(format!(
+                        "tool '{tool_name}' needs an approval prompt, but this run is \
+                         non-interactive (no approver available). Cause: {cause}. Fix: split the \
+                         command into separate calls, run interactively, add an exact allow rule, \
+                         or use --yolo (danger-full-access)"
+                    ))
+                }
             },
         }
     }
@@ -383,6 +410,50 @@ mod tests {
             .check("Bash", false, &serde_json::json!({ "command": "ls" }))
             .await;
         assert!(res.is_err(), "non-interactive ask must deny, got {res:?}");
+        // 文案必须报出**真实** policy，并说明是策略本身在要审批。
+        let msg = res.unwrap_err();
+        assert!(msg.contains("permission policy"), "got: {msg}");
+        assert!(msg.contains("Ask"), "应报出真实 policy 值，got: {msg}");
+        assert!(
+            !msg.contains("policy=ask"),
+            "旧的写死文案不得回归，got: {msg}"
+        );
+    }
+
+    /// 回归（真实踩坑）：`--ask-for-approval never` 下复合命令仍被降级为 Ask，
+    /// 而旧文案把成因写成 `policy=ask`，让人误以为配置没生效——实际用户配的
+    /// 是 never，单条命令也正常，只有 `a && b` 被拒。
+    ///
+    /// 新文案必须点明是 compound-bash 规则导致的降级，并给出可执行的修复建议。
+    #[tokio::test]
+    async fn non_interactive_compound_bash_explains_escalation() {
+        let gate = Gate::new(policy("allow"));
+
+        // 对照组：allow 策略下单条命令直接放行。
+        assert!(
+            gate.check("Bash", false, &serde_json::json!({ "command": "ls" }))
+                .await
+                .is_ok(),
+            "single command must be allowed under an allow policy"
+        );
+
+        let res = gate
+            .check(
+                "Bash",
+                false,
+                &serde_json::json!({ "command": "pwd && ls -la" }),
+            )
+            .await;
+        let msg = res.expect_err("compound bash must be rejected without an approver");
+        assert!(msg.contains("compound shell command"), "got: {msg}");
+        assert!(msg.contains("escalated"), "got: {msg}");
+        assert!(
+            !msg.contains("policy=ask"),
+            "旧的写死文案不得回归，got: {msg}"
+        );
+        // 修复建议必须可执行（拆分命令是最常见出路）。
+        assert!(msg.contains("split the command"), "got: {msg}");
+        assert!(msg.contains("--yolo"), "got: {msg}");
     }
 
     #[tokio::test]
