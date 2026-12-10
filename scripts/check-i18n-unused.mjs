@@ -18,6 +18,22 @@ const TARGETS = [
   { name: "desktop", dir: "desktop/src" },
 ];
 
+// 已知由**动态拼接**构造的 key 前缀：静态扫描无法证明引用，但它们在运行时
+// 确实被使用。逐一核对过出处，删除会让界面显示原始 key：
+//
+// - `settings.daemon.mode_${value}` / `settings.daemon.mode_${value}_desc`
+//   → desktop/src/components/settings/SettingsConnectionSection.tsx:145,148
+// - `spec.errors.SPEC_*`（后端错误码直接拼进命名空间）
+//   → desktop/src/lib/utils.ts `parseCommandError(e, "spec.errors")`
+//
+// 只放经人工确认的动态前缀；新增一项必须附出处，否则就等于放宽门禁。
+const DYNAMIC_KEY_PREFIXES = [/^settings\.daemon\.mode_/, /^spec\.errors\.SPEC_/];
+
+/** 该 key 是否属于已知动态拼接（静态扫描的误报源）。 */
+export function isDynamicKey(key) {
+  return DYNAMIC_KEY_PREFIXES.some((pattern) => pattern.test(key));
+}
+
 function loadKeys(file) {
   const flat = (obj, prefix = "") =>
     Object.entries(obj).flatMap(([k, v]) =>
@@ -52,7 +68,12 @@ for (const { name, dir } of TARGETS) {
     continue; // 无资源文件的端跳过
   }
   const text = sourceText(join(root, dir));
-  const unused = keys.filter((key) => !text.includes(key) && !text.includes(key.split(".").pop()));
+  const unused = keys.filter(
+    (key) =>
+      !isDynamicKey(key) &&
+      !text.includes(key) &&
+      !text.includes(key.split(".").pop()),
+  );
   if (unused.length) {
     unusedTotal += unused.length;
     console.warn(`[${name}] ${unused.length} 个未使用 key（按末段宽松匹配后仍无引用）：`);
