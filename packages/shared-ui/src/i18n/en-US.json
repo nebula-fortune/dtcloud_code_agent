@@ -11,10 +11,12 @@
     "add": "Add",
     "close": "Close",
     "copy": "Copy",
+    "yes": "Yes",
     "no": "No",
     "edit": "Edit",
     "saving": "Saving...",
-    "discard": "Discard changes"
+    "discard": "Discard changes",
+    "discardDraftConfirm": "This panel has unsaved changes. Leaving will discard them."
   },
   "chat": {
     "title": "AI Chat",
@@ -29,6 +31,8 @@
     },
     "empty": "AI workspace ready",
     "ready": "Connected to this project",
+    "emptyHint": "Describe a goal and the agent will work in this project",
+    "contextHint": "Use @ to reference files or / for commands. Results connect directly to the editor and change views.",
     "history": {
       "showEarlier": "Show {{count}} earlier messages",
       "showNewer": "Show {{count}} newer messages",
@@ -46,11 +50,16 @@
     "cancelled": "*[cancelled]*",
     "retry": "Retry last turn",
     "plan": {
+      "handoffAria": "Plan to build handoff",
+      "handoffTitle": "Plan ready for review",
       "ready": "Workspace baseline locked; ready to hand off to Build mode",
       "stale": "The workspace changed and this plan is stale. Recreate it in Plan mode",
       "applying": "Switching to Build mode and applying the plan",
+      "applied": "The plan has been completed in Build mode",
       "review": "Review full plan",
-      "apply": "Apply plan"
+      "apply": "Apply plan",
+      "snapshotFailed": "Could not create a plan baseline: {{error}}",
+      "applyPrompt": "Implement the reviewed plan below. Recheck the current code before editing, run the relevant verification, and report the changes when finished:"
     },
     "summary": {
       "title": "Turn summary",
@@ -62,6 +71,8 @@
       "reviewChanges": "Code review",
       "commitHistory": "Commit history"
     },
+    "errorPrefix": "Error: {{error}}",
+    "readFileFailed": "(read failed)",
     "queue": {
       "ariaLabel": "Messages queued to send",
       "count": "{{count}} queued",
@@ -105,11 +116,16 @@
       "agent": "Agent"
     },
     "new": "New",
+    "newSession": "New session",
+    "closeBranchError": "Close branch error",
+    "branchError": "Could not create session branch",
     "latest": "View latest messages",
     "toolsRun": "{{count}} tools executed",
     "reasoning": "Reasoning",
     "agent": "Agent",
     "workspace": "AI Workspace",
+    "workspaceHint": "Start with a common task or describe the work you need done",
+    "unavailable": "Waiting for local service",
     "queued": "Queued · {{count}}",
     "examples": {
       "understand": {
@@ -148,15 +164,20 @@
       },
       "model": {
         "current": "**Current model:** {{model}}",
+        "availableTitle": "**Available providers and models:**",
         "usage": "Usage: `/model <provider/model>` to switch",
+        "fetchFailed": "Failed to get model info: {{error}}",
         "switched": "✓ {{result}}"
       },
       "listModules": {
         "title": "**DTCloud module list:**",
-        "empty": "No modules"
+        "empty": "No modules",
+        "noDesc": "No description",
+        "fetchFailed": "Failed to get module list: {{error}}"
       },
       "createModule": {
         "usage": "Usage: `/create-module <technical_name>`\nExample: `/create-module library_book`",
+        "frameworkMissing": "⚠ DTCloud framework not installed, cannot create module.\n\nPlease run `setup_dtcloud_framework` first:\n- Existing framework: `setup_dtcloud_framework(mode=\"config\", path=\"...\")`\n- Auto install: `setup_dtcloud_framework(mode=\"auto\")`\n- Skip for now: `setup_dtcloud_framework(mode=\"skip\")`",
         "created": "✓ {{result}}",
         "createFailed": "Failed to create module: {{error}}"
       },
