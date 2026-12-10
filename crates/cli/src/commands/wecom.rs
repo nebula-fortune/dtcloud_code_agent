@@ -131,7 +131,7 @@ pub async fn wecom(
         config: Arc::clone(&config),
         max_steps: max_steps_override.unwrap_or(config.agent.max_steps),
         max_subagent_depth: config.agent.max_subagent_depth,
-        context_window: config.agent.context_window,
+        context_window: setup.effective_context_window,
         auto_mode,
         yolo,
         quota_log: setup.quota_log.clone(),

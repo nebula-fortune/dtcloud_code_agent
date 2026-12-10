@@ -210,6 +210,73 @@ pub struct ProviderEntry {
     pub compat: Option<ModelCompat>,
 }
 
+/// 解析激活 provider 的上下文窗口（token 数）。
+///
+/// 选取规则与 `provider_fallback::build_provider_with_fallback` 一致：
+/// `default_model` 命中项，否则列表首个。返回 `None` 表示无 provider 或
+/// 窗口未知——调用方应保持原有值（显式配置优先，未知不臆断）。
+#[must_use]
+pub fn resolve_active_context_window(config: &super::Config) -> Option<u32> {
+    let entry = config
+        .providers
+        .iter()
+        .find(|p| p.name == config.default_model)
+        .or_else(|| config.providers.first())?;
+    let window = entry.context_window?;
+    // 0 语义是「不限/未知」（见 ProviderEntry.context_window 文档），
+    // 回填 0 会让下游误判为显式关闭。
+    (window > 0).then_some(window)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn provider(name: &str, window: Option<u32>) -> ProviderEntry {
+        ProviderEntry {
+            name: name.to_string(),
+            context_window: window,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn default_model_hit_wins_over_first() {
+        let config = super::super::Config {
+            default_model: "b".to_string(),
+            providers: vec![provider("a", Some(1000)), provider("b", Some(2000))],
+            ..Default::default()
+        };
+        assert_eq!(resolve_active_context_window(&config), Some(2000));
+    }
+
+    #[test]
+    fn falls_back_to_first_provider() {
+        let config = super::super::Config {
+            default_model: "missing".to_string(),
+            providers: vec![provider("a", Some(1000))],
+            ..Default::default()
+        };
+        assert_eq!(resolve_active_context_window(&config), Some(1000));
+    }
+
+    #[test]
+    fn no_providers_returns_none() {
+        let config = super::super::Config::default();
+        assert_eq!(resolve_active_context_window(&config), None);
+    }
+
+    #[test]
+    fn zero_window_is_unknown_not_disabled() {
+        let config = super::super::Config {
+            default_model: String::new(),
+            providers: vec![provider("a", Some(0))],
+            ..Default::default()
+        };
+        assert_eq!(resolve_active_context_window(&config), None);
+    }
+}
+
 /** compat flag 集（omp 风格数据化）：OpenAI 兼容端点的方言差异编码为
  * 数据而非代码分支。全部字段 default——未配置时是「标准 OpenAI」行为。
  * core 的 ProviderConfig 经 re-export 消费；provider-openai 请求期读取。

@@ -229,6 +229,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
     let schema_log = schema_metrics_log();
     let mcp_disclosure = setup.mcp_disclosure;
     let codemode = setup.codemode.clone();
+    let effective_context_window = setup.effective_context_window;
 
     // Build agent config with session persistence and project instructions.
     // `--session <id>`（headless 会话链）：校验存在性后复用该会话——与
@@ -305,7 +306,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         system_prompt,
         session_id: session_id.clone(),
         max_subagent_depth: config.agent.max_subagent_depth,
-        context_window: config.agent.context_window,
+        context_window: effective_context_window,
         auto_mode: auto || config.agent.auto_mode,
         // run 是一次性执行,进程随任务退出,预热无意义。
         cache_warming: false,
@@ -408,7 +409,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             // 共享会话：见上方会话链语义注释。
             session_id: session_id.clone(),
             max_subagent_depth: config.agent.max_subagent_depth,
-            context_window: config.agent.context_window,
+            context_window: effective_context_window,
             auto_mode: false,
             cache_warming: false,
             quota: config.quota.clone(),
@@ -420,7 +421,7 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             system_prompt: default_system_prompt(),
             session_id: session_id.clone(),
             max_subagent_depth: config.agent.max_subagent_depth,
-            context_window: config.agent.context_window,
+            context_window: effective_context_window,
             auto_mode: false,
             cache_warming: false,
             verify: config.verify.clone(),

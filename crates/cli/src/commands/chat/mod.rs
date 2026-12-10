@@ -133,6 +133,9 @@ struct SessionManagerConfig {
     /// MCP 按需披露目录（[mcp].on_demand 折叠生效时 Some）。
     mcp_disclosure: Option<Arc<dtcloud_code_core::mcp_disclosure::McpDisclosure>>,
     codemode: Option<dtcloud_code_tool_codemode::CodeModeHandle>,
+    /// 有效上下文窗口（`setup.effective_context_window`）：显式配置优先，
+    /// 否则激活 provider 的窗口。驱动 auto-compaction。
+    context_window: u32,
 }
 
 fn build_session_manager(options: SessionManagerConfig) -> SessionManager {
@@ -149,6 +152,7 @@ fn build_session_manager(options: SessionManagerConfig) -> SessionManager {
         capability_log,
         mcp_disclosure,
         codemode,
+        context_window,
     } = options;
     let factory = Arc::new(ChatAgentFactory {
         provider,
@@ -158,7 +162,7 @@ fn build_session_manager(options: SessionManagerConfig) -> SessionManager {
         yolo,
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         max_subagent_depth: config.agent.max_subagent_depth,
-        context_window: config.agent.context_window,
+        context_window,
         auto_mode: auto || config.agent.auto_mode,
         quota_log,
         capability_candidates,
@@ -259,6 +263,7 @@ pub async fn chat(
         capability_log: setup.capability_log.clone(),
         mcp_disclosure: setup.mcp_disclosure.clone(),
         codemode: setup.codemode.clone(),
+        context_window: setup.effective_context_window,
     });
 
     // Initial foreground session: resume id, else fresh.
@@ -371,7 +376,7 @@ pub async fn chat_tui(
         system_prompt,
         session_id,
         max_subagent_depth: config.agent.max_subagent_depth,
-        context_window: config.agent.context_window,
+        context_window: setup.effective_context_window,
         auto_mode: auto || config.agent.auto_mode,
         cache_warming: config.agent.cache_warming,
         quota: config.quota.clone(),

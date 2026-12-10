@@ -126,7 +126,7 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
         ),
         session_id: format!("task-run-{task_id}"),
         max_subagent_depth: 2,
-        context_window: config.agent.context_window,
+        context_window: setup.effective_context_window,
         auto_mode: false,
         cache_warming: false,
         quota: config.quota.clone(),
