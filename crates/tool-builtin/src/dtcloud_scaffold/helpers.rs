@@ -56,16 +56,11 @@ pub(super) fn xml_escape(s: &str) -> String {
     out
 }
 
+/// 模块/字段名转 PascalCase。单一实现在
+/// [`dtcloud_code_core::dtcloud::to_pascal_case`]——与 desktop 端解析面板共用，
+/// 避免两份副本行为漂移（此前一处过滤空段、一处不过滤）。
 pub(super) fn to_pascal_case(s: &str) -> String {
-    s.split('_')
-        .map(|word| {
-            let mut chars = word.chars();
-            match chars.next() {
-                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-                None => String::new(),
-            }
-        })
-        .collect()
+    dtcloud_code_core::dtcloud::to_pascal_case(s)
 }
 
 pub(super) async fn write_file(

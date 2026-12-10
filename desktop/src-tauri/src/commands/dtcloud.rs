@@ -129,19 +129,11 @@ class {ClassName}(models.Model):
     Ok(base.display().to_string())
 }
 
-/// 模块名转 PascalCase 类名（`library_book` → `LibraryBook`）。
+/// 模块名转 PascalCase 类名（`library_book` → `LibraryBook`）。单一实现在
+/// [`dtcloud_code_core::dtcloud::to_pascal_case`]——与 tool-builtin 的模块骨架
+/// 生成共用，避免两份副本行为漂移。
 fn to_pascal_case(snake: &str) -> String {
-    snake
-        .split('_')
-        .filter(|seg| !seg.is_empty())
-        .map(|seg| {
-            let mut chars = seg.chars();
-            match chars.next() {
-                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-                None => String::new(),
-            }
-        })
-        .collect()
+    dtcloud_code_core::dtcloud::to_pascal_case(snake)
 }
 
 /// 解析 DTCloud 模块的 manifest。
