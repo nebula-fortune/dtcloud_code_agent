@@ -101,6 +101,89 @@ pub(super) async fn handle_compact(ctx: &SlashCtx<'_>) -> SlashCommandResult {
     SlashCommandResult::Continue
 }
 
+/// `/recall [检索词]`：把 `/compact` 折叠进归档的原始消息按需取回上下文。
+///
+/// 压缩是有损的（摘要），召回是无损的（归档原文）。用户问「我们刚才不是
+/// 讨论过 X 吗」时，这是唯一能把那段上下文找回来的路径。
+///
+/// - 无参数：报告本会话归档条数 + 用法（不猜检索词，也不悄悄回注全量）
+/// - 有参数：子串检索（大小写不敏感）最近 N 条命中，作为一条 `[SYSTEM: …]`
+///   user 消息回注并**持久化**——后续轮次与 resume 后都仍可见
+pub(super) async fn handle_recall(query: &str, ctx: &SlashCtx<'_>) -> SlashCommandResult {
+    let session_id = ctx.state.current_sid.lock().await.clone();
+    let query = query.trim().to_string();
+
+    // 无参数：报归档规模，给出用法。
+    if query.is_empty() {
+        let sid = session_id.clone();
+        let archived =
+            tokio::task::spawn_blocking(move || dtcloud_code_core::recall::count_archived(&sid))
+                .await;
+        match archived {
+            Ok(Ok(0)) => {
+                eprintln!("\x1b[33m本会话没有归档消息（还没压缩过，或压缩未折叠任何内容）。\x1b[0m")
+            }
+            Ok(Ok(count)) => eprintln!(
+                "\x1b[1;36m本会话已归档 {count} 条消息。\x1b[0m\n\
+                 用法: \x1b[1m/recall <检索词>\x1b[0m — 从归档中取回匹配的原始消息\
+                 （子串匹配、大小写不敏感，最多 {} 条）。",
+                dtcloud_code_core::recall::DEFAULT_RECALL_LIMIT
+            ),
+            Ok(Err(error)) => eprintln!("\x1b[31m读取归档失败: {error}\x1b[0m"),
+            Err(error) => eprintln!("\x1b[31m归档查询任务异常: {error}\x1b[0m"),
+        }
+        return SlashCommandResult::Continue;
+    }
+
+    let sid = session_id.clone();
+    let needle = query.clone();
+    let found = tokio::task::spawn_blocking(move || {
+        dtcloud_code_core::recall::search(
+            &sid,
+            &needle,
+            dtcloud_code_core::recall::DEFAULT_RECALL_LIMIT,
+        )
+    })
+    .await;
+    let matches = match found {
+        Ok(Ok(matches)) => matches,
+        Ok(Err(error)) => {
+            eprintln!("\x1b[31m检索归档失败: {error}\x1b[0m");
+            return SlashCommandResult::Continue;
+        }
+        Err(error) => {
+            eprintln!("\x1b[31m归档检索任务异常: {error}\x1b[0m");
+            return SlashCommandResult::Continue;
+        }
+    };
+
+    if matches.is_empty() {
+        eprintln!(
+            "\x1b[33m归档中没有匹配「{query}」的消息。\x1b[0m\n\
+             试试更短的检索词，或 /recall 看归档规模。"
+        );
+        return SlashCommandResult::Continue;
+    }
+
+    let count = matches.len();
+    let block = dtcloud_code_core::recall::format_block(&query, &matches);
+    let agent = match ctx.state.fg_agent().await {
+        Ok(agent) => agent,
+        Err(e) => {
+            eprintln!("\x1b[31m召回失败: {e}\x1b[0m");
+            return SlashCommandResult::Continue;
+        }
+    };
+    {
+        // push_user_message 同时落库与进内存：后续轮次、以及 resume 之后
+        // 都能看到这段召回内容（否则重启即丢，等于没召回）。
+        let mut agent = agent.lock().await;
+        agent.push_user_message(dtcloud_code_core::message::Message::user(block));
+    }
+    eprintln!("\x1b[1;36m已从归档召回 {count} 条匹配「{query}」的消息并注入当前上下文。\x1b[0m");
+    SlashCommandResult::Continue
+}
+
 pub(super) async fn handle_sessions() -> SlashCommandResult {
     let sessions =
         match tokio::task::spawn_blocking(dtcloud_code_core::session_store::list_sessions).await {
