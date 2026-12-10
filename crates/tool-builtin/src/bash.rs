@@ -356,13 +356,78 @@ fn windows_bash_sandbox_usable() -> bool {
     })
 }
 
-/// 把 `bash -c <command>` 组装成 CreateProcessAsUser 的命令行（MSVC 参数
-/// 引用规则：外层双引号、内层 `"` 转义为 `\"`、反斜杠翻倍仅影响贴引号处；
-/// 此处采取保守做法：全部反斜杠翻倍后再转义引号，bash 的 CRT 解析兼容）。
+/// 把一个 argv 参数按 MSVC CRT 引用规则转义成单个命令行 token。
+///
+/// 真实 CRT 规则（`CommandLineToArgvW` 约定，反斜杠处理是**统一的**）：
+/// - 连续 `n` 个反斜杠，仅当其后紧跟 `"`（无论该引号是转义引号 `\"` 还是
+///   开/闭引号）或参数结尾时翻倍为 `2n`；否则原样保留（字面量）。
+///   引号内外规则一致——CRT 不区分，解析器也不区分。
+/// - 需要字面 `"` 时前导一个反斜杠转义（`\"`）；此时反斜杠串紧邻 `"`，
+///   按上面的翻倍规则处理。
+/// - 空串或含空格/Tab/双引号的参数必须用双引号包裹。
+///
+/// 推论：`C:\path\` 这类尾部反斜杠（需包裹、紧邻收尾引号）必须翻倍为
+/// `C:\path\\`，否则收尾引号前的反斜杠会把它转义掉。
+///
+/// 此前 `windows_bash_command_line` 用「全部反斜杠翻倍 + 双引号包裹」的保守
+/// 拼接，且只转义 `"` 不处理引号边界——命令含 `"` 时 CRT 解析可能把参数
+/// 边界错位，让 bash 收到被截断/重组的命令行。本函数逐字符精确转义，
+/// 保证 bash 的 `argv[1]` 与原始 command 逐字节一致。
+#[must_use]
+fn escape_win32_argv_token(s: &str) -> String {
+    // 含空格/Tab/引号或为空 → 需要引号包裹。
+    let needs_quotes = s.is_empty() || s.contains([' ', '\t', '"']);
+    let mut out = String::with_capacity(s.len() + 2);
+    if needs_quotes {
+        out.push('"');
+    }
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    while i < len {
+        match bytes[i] {
+            b'\\' => {
+                // 数连续反斜杠。
+                let mut bs = 0;
+                while i + bs < len && bytes[i + bs] == b'\\' {
+                    bs += 1;
+                }
+                // 反斜杠串紧邻 `"` 或参数结尾 → 翻倍（CRT 统一规则）。
+                let next = bytes.get(i + bs).copied();
+                let double = matches!(next, Some(b'"') | None);
+                let emit = if double { bs * 2 } else { bs };
+                out.push_str(&"\\".repeat(emit));
+                i += bs;
+            }
+            b'"' => {
+                // 双引号：需包裹时一律 `\"` 转义为字面引号。
+                if needs_quotes {
+                    out.push_str("\\\"");
+                } else {
+                    out.push('"');
+                }
+                i += 1;
+            }
+            b => {
+                out.push(b as char);
+                i += 1;
+            }
+        }
+    }
+    if needs_quotes {
+        out.push('"');
+    }
+    out
+}
+
+/// 把 `bash -c <command>` 组装成 CreateProcessAsUser 的命令行。
+///
+/// command 经 [`escape_win32_argv_token`] 转义为单个字面 argv token——bash 的
+/// `argv[1]` 与原始 command 逐字节一致，杜绝命令行边界错位。门控
+/// （`check_dangerous_command`）检查的就是这份原始 command 串。
 #[cfg(windows)]
 fn windows_bash_command_line(command: &str) -> String {
-    let escaped = command.replace('\\', "\\\\").replace('"', "\\\"");
-    format!("bash -c \"{escaped}\"")
+    format!("bash -c {}", escape_win32_argv_token(command))
 }
 
 #[async_trait]
@@ -1452,6 +1517,163 @@ mod tests {
             !out.trim().is_empty(),
             "HOME 应在白名单内能透传，实际 stdout={out:?}"
         );
+    }
+
+    // ── escape_win32_argv_token（MSVC CRT 引用规则）───────────────────
+    // 该函数只在 Windows 生效（`windows_bash_command_line` 被 cfg(windows)）。
+    // Linux 上没有 CRT 解析，无法做真实端到端；正确判据是用一个
+    // `CommandLineToArgvW` 解析器模拟 CRT 行为，验证「转义 → 解析」逐字节
+    // 还原原始 command。Windows 上真实路径由 CreateProcess + CRT 承担，
+    // 语义与这里的解析器一致。
+
+    /// 模拟 `CommandLineToArgvW`：把一条 Windows 命令行解析成 argv 数组。
+    /// CRT 统一规则（引号内外一致）：
+    /// - `2n` 个反斜杠 + `"` → 输出 `n` 个反斜杠，`"` 是开/闭引号；
+    /// - `2n+1` 个反斜杠 + `"` → 首个是转义符，剩 `2n` 还原 `n` 个，引号
+    ///   是字面量 → 输出 `n` 个反斜杠 + 字面 `"`；
+    /// - 其余反斜杠串 → 原样字面输出；
+    /// - 空格/Tab 分隔 token（引号内除外）。返回解析出的各段。
+    ///
+    /// 实现要点：反斜杠分支只消耗反斜杠本身，引号永远留给后续迭代处理——
+    /// 否则奇数分支吞掉引号后 `in_quotes` 状态会错乱。
+    #[cfg(not(windows))]
+    fn parse_win32_command_line(cmd: &str) -> Vec<String> {
+        let mut argv: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        let mut in_quotes = false;
+        let mut has_token = false; // 是否已开始一个 token（区分空串 token）
+        let chars: Vec<char> = cmd.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            if c == '\\' {
+                // 数连续反斜杠（只消耗反斜杠，不碰后面的引号）。
+                let mut bs = 0;
+                while i + bs < chars.len() && chars[i + bs] == '\\' {
+                    bs += 1;
+                }
+                has_token = true;
+                match chars.get(i + bs) {
+                    Some('"') if bs % 2 == 0 => {
+                        // 2n 个反斜杠 + 引号 → n 个反斜杠；引号留给后续迭代。
+                        cur.extend(std::iter::repeat('\\').take(bs / 2));
+                    }
+                    Some('"') => {
+                        // 2n+1 个反斜杠 + 引号 → n 个反斜杠 + 字面引号；
+                        // 引号是字面量，直接消耗，不进 in_quotes。
+                        cur.extend(std::iter::repeat('\\').take(bs / 2));
+                        cur.push('"');
+                        i += bs + 1;
+                        continue;
+                    }
+                    // 反斜杠串后跟普通字符：全部字面保留。
+                    Some(_) => {
+                        cur.extend(std::iter::repeat('\\').take(bs));
+                    }
+                    // 反斜杠串到 token 结尾：无引号 token 末尾的 2n 个还原
+                    // n 个（首个是转义符），2n+1 个原样保留。
+                    None => {
+                        let emit = if bs % 2 == 0 { bs / 2 } else { bs };
+                        cur.extend(std::iter::repeat('\\').take(emit));
+                    }
+                }
+                i += bs;
+            } else if c == '"' {
+                in_quotes = !in_quotes;
+                has_token = true;
+                i += 1;
+            } else if (c == ' ' || c == '\t') && !in_quotes {
+                if has_token {
+                    argv.push(std::mem::take(&mut cur));
+                    has_token = false;
+                }
+                i += 1;
+            } else {
+                cur.push(c);
+                has_token = true;
+                i += 1;
+            }
+        }
+        if has_token || in_quotes {
+            argv.push(cur);
+        }
+        argv
+    }
+
+    /// 转义 → CRT 解析往返：解析结果的第一个 token 必须逐字节还原 command。
+    #[cfg(not(windows))]
+    fn win32_token_roundtrip(command: &str) {
+        let token = escape_win32_argv_token(command);
+        // 解析 `bash -c <token>`：argv[0]=bash, argv[1]=-c, argv[2]=token。
+        let argv = parse_win32_command_line(&format!("bash -c {token}"));
+        assert_eq!(
+            argv.get(2).map(String::as_str),
+            Some(command),
+            "roundtrip mismatch: command={command:?} token={token:?} argv={argv:?}"
+        );
+    }
+
+    #[test]
+    fn win32_token_plain_unchanged() {
+        // 无空格/引号/反斜杠：原样，不加引号。
+        assert_eq!(escape_win32_argv_token("ls"), "ls");
+        // 含空格：必须引号包裹（否则 CRT 会按空格切分成多个 argv）。
+        assert_eq!(
+            escape_win32_argv_token("rm -rf /tmp/x"),
+            "\"rm -rf /tmp/x\""
+        );
+    }
+
+    #[test]
+    fn win32_token_space_gets_quoted() {
+        assert_eq!(escape_win32_argv_token("echo hi"), "\"echo hi\"");
+    }
+
+    #[test]
+    fn win32_token_empty_gets_quoted() {
+        assert_eq!(escape_win32_argv_token(""), "\"\"");
+    }
+
+    #[test]
+    fn win32_token_embedded_quote_escaped() {
+        // `echo "x"` → 引号包裹，内层 `"` 转义为 `\"`。
+        assert_eq!(escape_win32_argv_token("echo \"x\""), "\"echo \\\"x\\\"\"");
+    }
+
+    #[test]
+    fn win32_token_trailing_backslash_doubled_at_param_end() {
+        // CRT 统一规则：反斜杠串紧邻 `"` 或参数结尾必须翻倍。`C:\path\`
+        // 含反斜杠但无空格/引号 → 不包裹引号；尾部反斜杠紧邻参数结尾，
+        // 翻倍为 `C:\path\\`，否则解析会把下一 token 首字符当转义吃掉。
+        assert_eq!(escape_win32_argv_token("C:\\path\\"), "C:\\path\\\\");
+    }
+
+    #[test]
+    fn win32_token_backslash_run_before_non_quote_not_doubled() {
+        // 反斜杠后跟普通字符：不翻倍（只有贴 `"` 或结尾才翻倍）。
+        // 输入 `a\b`（单个反斜杠夹 b）保持原样。
+        assert_eq!(escape_win32_argv_token("a\\b"), "a\\b");
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn win32_token_roundtrip_preserves_command() {
+        // 转义 → CRT 解析往返：各 token 必须逐字节还原。覆盖空格、引号、
+        // 反斜杠、命令替换字符——这些正是此前保守拼接会错位边界的地方。
+        for cmd in [
+            "echo hi",
+            "echo \"x\"",
+            "echo 'single'",
+            "echo a\\b",
+            "echo \"quoted \\\"inner\\\"\"",
+            "echo $(whoami)",
+            "echo `date`",
+            "C:\\path\\",
+            "a\\b\\\"c",
+            "",
+        ] {
+            win32_token_roundtrip(cmd);
+        }
     }
 }
 
