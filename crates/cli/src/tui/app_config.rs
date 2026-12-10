@@ -398,20 +398,38 @@ pub(crate) fn discard_selected_file(app: &mut App, agent: &dtcloud_code_core::ag
     }
 }
 
-/// Refresh `app.git_branch` via `git rev-parse --abbrev-ref HEAD`.
-/// Cached shell-out (cheap; called at startup + after each turn). Empty when
-/// not in a git repo — mirrors Hermes' "workspace context" status field.
-pub(crate) fn refresh_git_branch(app: &mut App) {
+/// 读当前 git 分支（空串 = 不在 git 仓库）。
+///
+/// **阻塞调用**：`git rev-parse` 是子进程。只在 `spawn_blocking` 内或
+/// 事件循环启动前调用——见 [`refresh_git_branch`] / [`refresh_git_branch_async`]。
+fn git_branch_now() -> String {
     let out = std::process::Command::new("git")
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
         .output();
-    if let Ok(out) = out {
-        if out.status.success() {
-            app.git_branch = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            return;
-        }
+    match out {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        // 非 git 仓库 / git 缺失：清空而非保留旧值（旧值会误导状态栏）。
+        _ => String::new(),
     }
-    app.git_branch.clear();
+}
+
+/// Refresh `app.git_branch` — **仅用于启动阶段**（`build_tui_config`，事件
+/// 循环尚未开始，此时阻塞是安全的且无法避免）。
+///
+/// 事件循环内（turn 收尾、斜杠命令后）必须用 [`refresh_git_branch_async`]：
+/// 每轮都 spawn 一次 `git` 子进程，在 Windows 上单次可达数十毫秒，直接卡住
+/// 渲染——这正是 AGENTS.md「异步路径不得直接执行可能阻塞的
+/// `std::process::Command`」要防的情况。
+pub(crate) fn refresh_git_branch(app: &mut App) {
+    app.git_branch = git_branch_now();
+}
+
+/// 事件循环内的非阻塞版：git 子进程走 `spawn_blocking`，不占 TUI 主线程。
+pub(crate) async fn refresh_git_branch_async(app: &mut App) {
+    // JoinError（阻塞任务 panic）退化为空串：状态栏字段不值得让整轮失败。
+    app.git_branch = tokio::task::spawn_blocking(git_branch_now)
+        .await
+        .unwrap_or_default();
 }
 
 /// Build a permission gate for the given preset (TUI /mode hot-switch).
@@ -654,5 +672,20 @@ mod tests {
         );
         assert!(!bg.quota_config().quota_enforcement);
         assert!(bg.quota_config().models.is_empty());
+    }
+
+    /// 回归（TUI 阻塞修复）：事件循环内的分支刷新必须与阻塞读取得到**同一个
+    /// 值**——`spawn_blocking` 只是换了执行线程，语义不能变。同时覆盖两条
+    /// 路径都不 panic（阻塞版用于启动阶段，异步版用于 turn 收尾/命令后）。
+    #[tokio::test]
+    async fn refresh_git_branch_async_matches_blocking_read() {
+        let expected = git_branch_now();
+        let mut app = App::new();
+
+        refresh_git_branch_async(&mut app).await;
+        assert_eq!(app.git_branch, expected, "异步版必须与阻塞读取一致");
+
+        refresh_git_branch(&mut app);
+        assert_eq!(app.git_branch, expected, "阻塞版必须与阻塞读取一致");
     }
 }
