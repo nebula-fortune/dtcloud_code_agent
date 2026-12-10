@@ -251,6 +251,75 @@ pub fn failover_reason_cn(kind_name: &str) -> std::borrow::Cow<'static, str> {
     }
 }
 
+/// 把既有 `CoreError` 结构化重分类为 `ProviderErrorTyped`。
+///
+/// 迁移 helper：历史上大量构造点塞 `ProviderError(String)`（不透明字符串），
+/// 上层 `provider_kind()` 只能返回 `Unknown`——降级链无法区分瞬态/能力/配置，
+/// 能力卡校准也会误判。本函数对已知语义的错误做确定性重分类：
+///
+/// - 已是 [`CoreError::ProviderErrorTyped`] → 原样返回（幂等）
+/// - [`CoreError::Cancelled`] / 非 provider 错误 → 原样返回（非 provider 语义）
+/// - [`CoreError::ProviderError(String)`] → 按消息关键词归类：
+///   - 空流/无产出 → [`ProviderErrorKind::EmptyStream`]
+///   - 流中断（stream error / 连接断开）→ [`ProviderErrorKind::StreamInterrupted`]
+///   - 超时（timeout / 超时）→ [`ProviderErrorKind::Timeout`]
+///   - 限流/配额（rate limit / 429 / quota）→ [`ProviderErrorKind::RateLimited`]
+///   - 网络（connect / DNS / tls / 网络）→ [`ProviderErrorKind::Network`]
+///   - 其余 → [`ProviderErrorKind::Unknown`]（保守：降级但不写能力卡）
+///
+/// `provider` 参数填 provider 实例名，写入错误结构供降级链日志定位。
+#[must_use]
+pub fn classify_provider_error(err: CoreError, provider: &str) -> CoreError {
+    match &err {
+        // 已结构化：幂等透传。
+        CoreError::ProviderErrorTyped { .. } => err,
+        // 非 provider 语义：不动。
+        CoreError::Cancelled | CoreError::MaxStepsExceeded | CoreError::QuotaExceeded => err,
+        CoreError::ProviderError(msg) => {
+            let kind = classify_legacy_message(msg);
+            let safe = redact_secrets(msg);
+            let message: String = safe.chars().take(500).collect();
+            CoreError::ProviderErrorTyped {
+                kind,
+                status: None, // legacy 字符串不带状态码
+                message,
+                provider: provider.to_string(),
+                retry_after_secs: None,
+            }
+        }
+        _ => err,
+    }
+}
+
+/// legacy 字符串消息 → 分类。关键词匹配做 best-effort；无法识别回落
+/// [`ProviderErrorKind::Unknown`]（保守策略：降级但不写能力卡）。
+fn classify_legacy_message(msg: &str) -> ProviderErrorKind {
+    let m = msg.to_lowercase();
+    if m.contains("empty completion") || m.contains("zero content") || m.contains("no output") {
+        return ProviderErrorKind::EmptyStream;
+    }
+    if m.contains("stream error")
+        || m.contains("stream interrupted")
+        || m.contains("connection closed")
+    {
+        return ProviderErrorKind::StreamInterrupted;
+    }
+    if m.contains("timeout") || m.contains("timed out") || m.contains("超时") {
+        return ProviderErrorKind::Timeout;
+    }
+    if m.contains("rate limit")
+        || m.contains("rate_limit")
+        || m.contains("429")
+        || m.contains("quota")
+    {
+        return ProviderErrorKind::RateLimited;
+    }
+    if m.contains("connect") || m.contains("dns") || m.contains("tls") || m.contains("网络") {
+        return ProviderErrorKind::Network;
+    }
+    ProviderErrorKind::Unknown
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -492,5 +561,87 @@ mod tests {
     fn disconnect_without_output_is_empty_stream() {
         let e = classify_stream_disconnect(false, PROV);
         assert_eq!(e.provider_kind(), Some(ProviderErrorKind::EmptyStream));
+    }
+
+    // ── classify_provider_error ──
+
+    #[test]
+    fn legacy_empty_completion_is_empty_stream() {
+        let e = classify_provider_error(
+            CoreError::ProviderError(
+                "empty completion (finish=stop, zero content); retrying".into(),
+            ),
+            PROV,
+        );
+        assert_eq!(e.provider_kind(), Some(ProviderErrorKind::EmptyStream));
+        assert!(e.is_retryable_provider_error());
+    }
+
+    #[test]
+    fn legacy_stream_error_is_stream_interrupted() {
+        let e = classify_provider_error(
+            CoreError::ProviderError("stream error: connection closed".into()),
+            PROV,
+        );
+        assert_eq!(
+            e.provider_kind(),
+            Some(ProviderErrorKind::StreamInterrupted)
+        );
+    }
+
+    #[test]
+    fn legacy_timeout_message_is_timeout() {
+        let e = classify_provider_error(
+            CoreError::ProviderError("request timed out after 30s".into()),
+            PROV,
+        );
+        assert_eq!(e.provider_kind(), Some(ProviderErrorKind::Timeout));
+    }
+
+    #[test]
+    fn legacy_rate_limit_is_rate_limited() {
+        let e = classify_provider_error(
+            CoreError::ProviderError("429 too many requests".into()),
+            PROV,
+        );
+        assert_eq!(e.provider_kind(), Some(ProviderErrorKind::RateLimited));
+        assert!(!e.is_capability_issue()); // 防误杀
+    }
+
+    #[test]
+    fn legacy_unknown_message_stays_unknown() {
+        let e = classify_provider_error(
+            CoreError::ProviderError("something odd happened".into()),
+            PROV,
+        );
+        assert_eq!(e.provider_kind(), Some(ProviderErrorKind::Unknown));
+    }
+
+    #[test]
+    fn classify_provider_error_is_idempotent_on_typed() {
+        let typed = classify_http_error(429, "rate limited", PROV, None);
+        let again = classify_provider_error(typed, PROV);
+        // 已是 typed：原样透传，kind 不变。
+        assert_eq!(again.provider_kind(), Some(ProviderErrorKind::RateLimited));
+    }
+
+    #[test]
+    fn classify_provider_error_preserves_provider_name() {
+        let e = classify_provider_error(
+            CoreError::ProviderError("stream error: boom".into()),
+            "my-provider",
+        );
+        match e {
+            CoreError::ProviderErrorTyped { provider, .. } => {
+                assert_eq!(provider, "my-provider");
+            }
+            _ => panic!("expected typed error"),
+        }
+    }
+
+    #[test]
+    fn classify_provider_error_passes_through_non_provider() {
+        let e = classify_provider_error(CoreError::Cancelled, PROV);
+        assert!(matches!(e, CoreError::Cancelled));
     }
 }

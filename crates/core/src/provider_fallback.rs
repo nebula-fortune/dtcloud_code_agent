@@ -634,9 +634,18 @@ impl FallbackProvider {
             }
         }
 
-        Err(CoreError::ProviderError(last_err_msg.unwrap_or_else(
-            || "降级链：所有 provider 均失败或被熔断".to_string(),
-        )))
+        // 最终兜底：携带最后一次失败的 kind（而非 Unknown），让上层保留
+        // 瞬态/能力的区分语义。last_fail_kind 在循环内赋值，此处必有值
+        //（chain 非空且全部失败才会走到这）；理论上不可达的 None 用 Unknown。
+        let kind = last_fail_kind.unwrap_or(ProviderErrorKind::Unknown);
+        Err(CoreError::ProviderErrorTyped {
+            kind,
+            status: None,
+            message: last_err_msg
+                .unwrap_or_else(|| "降级链：所有 provider 均失败或被熔断".to_string()),
+            provider: last_failed_name.unwrap_or_default(),
+            retry_after_secs: None,
+        })
     }
 }
 

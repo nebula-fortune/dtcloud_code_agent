@@ -94,9 +94,9 @@ pub async fn extract_signals(
             Ok(dtcloud_code_core::provider::Chunk::TextDelta(delta)) => text.push_str(&delta),
             Ok(_) => {}
             Err(e) => {
-                return Err(dtcloud_code_core::error::CoreError::ProviderError(
-                    e.to_string(),
-                ))
+                // 透传已分类的 provider 错误：不再塌缩成 ProviderError(String)
+                // 让上层降级链/能力卡校准丢失 kind 信息。
+                return Err(e);
             }
         }
     }
@@ -150,9 +150,9 @@ pub async fn consolidate(
             Ok(dtcloud_code_core::provider::Chunk::TextDelta(delta)) => summary.push_str(&delta),
             Ok(_) => {}
             Err(e) => {
-                return Err(dtcloud_code_core::error::CoreError::ProviderError(
-                    e.to_string(),
-                ))
+                // 透传已分类的 provider 错误：不再塌缩成 ProviderError(String)
+                // 让上层降级链/能力卡校准丢失 kind 信息。
+                return Err(e);
             }
         }
     }
