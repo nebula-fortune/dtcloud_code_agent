@@ -9,7 +9,7 @@
 use super::{capture_tool_outputs, handle_mouse_event, update_active_tool, TuiSetup};
 use crate::tui::app_config::{
     build_background_agent, build_gate, build_network_sandbox, discard_selected_file,
-    paste_text_from_clipboard, refresh_changes_view, refresh_git_branch, run_agent_turn,
+    paste_text_from_clipboard, refresh_changes_view, refresh_git_branch_async, run_agent_turn,
     try_paste_clipboard_image,
 };
 use crate::tui::event::Event;
@@ -271,7 +271,7 @@ impl TuiRuntime {
 
     async fn handle_key_event(&mut self, key: KeyEvent) -> anyhow::Result<LoopFlow> {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
-            self.handle_ctrl_key(key);
+            self.handle_ctrl_key(key).await;
         }
 
         if self.app.should_quit {
@@ -356,7 +356,7 @@ impl TuiRuntime {
         }
     }
 
-    fn handle_ctrl_key(&mut self, key: KeyEvent) {
+    async fn handle_ctrl_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Char('d') => {
                 self.app.should_quit = true;
@@ -372,7 +372,7 @@ impl TuiRuntime {
                 }
             }
             KeyCode::Char('v') => {
-                self.paste_from_clipboard();
+                self.paste_from_clipboard().await;
             }
             KeyCode::Char('c') => {
                 // 空闲时 Ctrl-C 双击退出（Windows 终端惯例）。turn 进行期间
@@ -415,12 +415,19 @@ impl TuiRuntime {
         }
     }
 
-    fn paste_from_clipboard(&mut self) {
+    async fn paste_from_clipboard(&mut self) {
         // 输入被编辑：未填入的建议作废；退出历史浏览态。
         self.app.invalidate_suggestion();
         self.app.exit_history_browsing();
+        // 剪贴板读取是子进程（xclip / wl-paste / powershell），Windows 上
+        // powershell 启动可达秒级——必须离开 TUI 主线程，否则按键处理期
+        // 界面完全冻住。两次读取都走 spawn_blocking。
         // 先尝试粘贴图片（截屏等二进制内容）
-        if let Some(image_path) = try_paste_clipboard_image() {
+        let image = tokio::task::spawn_blocking(try_paste_clipboard_image)
+            .await
+            .ok()
+            .flatten();
+        if let Some(image_path) = image {
             self.app
                 .entries
                 .push(ChatEntry::System(format!("[image pasted: {image_path}]")));
@@ -428,7 +435,10 @@ impl TuiRuntime {
             self.app.cursor_pos = self.app.input.len();
         } else {
             // 文本粘贴: 从系统剪贴板读入, 保留所有空格/缩进
-            let text = paste_text_from_clipboard();
+            let text = tokio::task::spawn_blocking(paste_text_from_clipboard)
+                .await
+                .ok()
+                .flatten();
             if let Some(text) = text {
                 let trimmed = text.trim_end_matches('\n');
                 for ch in trimmed.chars() {
@@ -891,7 +901,7 @@ same language as the conversation, no quotes, no explanation, no list.";
         // change branch via auto-commit workflow).
         let (p, c) = self.agent.token_usage();
         self.app.tokens_used = p.saturating_add(c);
-        refresh_git_branch(&mut self.app);
+        refresh_git_branch_async(&mut self.app).await;
         // Refresh task chain tree from registry after each turn.
         self.app.refresh_task_tree();
         Ok(())

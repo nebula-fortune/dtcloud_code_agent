@@ -5,7 +5,7 @@
 //! 返回 `InputFlow::AgentTurn` 交给 agent turn 执行。
 
 use super::runtime::TuiRuntime;
-use crate::tui::app_config::{build_background_agent, refresh_git_branch, WEBUI_HANDLE};
+use crate::tui::app_config::{build_background_agent, refresh_git_branch_async, WEBUI_HANDLE};
 use crate::tui::state::ChatEntry;
 use crate::webui;
 use std::sync::Arc;
@@ -397,7 +397,7 @@ impl TuiRuntime {
                     .entries
                     .retain(|e| !matches!(e, ChatEntry::Thinking { .. }));
                 // Refresh git branch after the turn.
-                refresh_git_branch(&mut self.app);
+                refresh_git_branch_async(&mut self.app).await;
             }
             None => {
                 let available: Vec<String> = registry
