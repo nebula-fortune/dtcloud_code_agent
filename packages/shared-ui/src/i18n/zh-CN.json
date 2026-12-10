@@ -11,12 +11,10 @@
     "add": "添加",
     "close": "关闭",
     "copy": "复制",
-    "yes": "是",
     "no": "否",
     "edit": "编辑",
     "saving": "保存中...",
-    "discard": "放弃修改",
-    "discardDraftConfirm": "当前面板有未保存的修改，离开将丢弃。"
+    "discard": "放弃修改"
   },
   "chat": {
     "title": "AI 对话",
@@ -31,8 +29,6 @@
     },
     "empty": "AI 工作区已就绪",
     "ready": "已连接当前项目",
-    "emptyHint": "描述目标，智能体会结合当前项目执行",
-    "contextHint": "使用 @ 引用文件，输入 / 查看命令；执行结果会直接关联到编辑器与变更视图。",
     "history": {
       "showEarlier": "显示更早的 {{count}} 条消息",
       "showNewer": "显示较新的 {{count}} 条消息",
@@ -50,16 +46,11 @@
     "cancelled": "*[已取消]*",
     "retry": "重试上一轮",
     "plan": {
-      "handoffAria": "计划到构建交接",
-      "handoffTitle": "计划已可审阅",
       "ready": "工作区基线已锁定，可安全交给构建模式执行",
       "stale": "工作区已变化，此计划已过期，请在规划模式重新生成",
       "applying": "正在切换到构建模式并应用计划",
-      "applied": "计划已交给构建模式执行完成",
       "review": "审阅完整计划",
-      "apply": "应用计划",
-      "snapshotFailed": "无法建立计划基线：{{error}}",
-      "applyPrompt": "按下面已经审阅的计划开始实现。执行前重新核对当前代码，完成后运行相关验证并汇报变更："
+      "apply": "应用计划"
     },
     "summary": {
       "title": "本轮摘要",
@@ -71,8 +62,6 @@
       "reviewChanges": "代码审查",
       "commitHistory": "提交记录"
     },
-    "errorPrefix": "错误: {{error}}",
-    "readFileFailed": "(读取失败)",
     "queue": {
       "ariaLabel": "已排队等待发送的消息",
       "count": "已排队 {{count}} 条",
@@ -95,7 +84,6 @@
       "stop": "停止",
       "stopAria": "停止生成",
       "commands": "可用斜杠命令",
-      "fileSearchError": "文件搜索失败",
       "fileSearching": "正在搜索文件…",
       "imageTooLarge": "图片过大（{{size}} MiB），最大支持 {{max}} MiB。",
       "imageType": "仅支持 PNG、JPEG、GIF 或 WebP 图片。",
@@ -117,16 +105,11 @@
       "agent": "智能体"
     },
     "new": "新建",
-    "newSession": "新建会话",
-    "closeBranchError": "关闭分支错误",
-    "branchError": "创建会话分支失败",
     "latest": "查看最新消息",
     "toolsRun": "已执行 {{count}} 个工具",
     "reasoning": "推理过程",
     "agent": "智能体",
     "workspace": "AI 工作区",
-    "workspaceHint": "从常用任务开始，或直接描述你要完成的工作",
-    "unavailable": "等待本地服务",
     "queued": "已排队 · {{count}}",
     "examples": {
       "understand": {
@@ -158,31 +141,22 @@
         "mode": "`/mode` — 查看/切换执行模式 (plan/build/auto/yolo)",
         "model": "`/model` — 查看/切换模型（支持 provider/model 格式）",
         "bg": "`/bg <任务>` — 后台执行任务（CLI 专属）",
-        "distill": "`/distill` — 自动技能提炼（CLI 专属）",
-        "webui": "`/webui` — 在浏览器中打开 WebUI",
-        "createModule": "`/create-module <名称>` — 创建 DTCloud 模块",
-        "deleteModule": "`/delete-module <名称>` — 删除 DTCloud 模块",
-        "listModules": "`/list-modules` — 列出所有 DTCloud 模块"
+        "webui": "`/webui` — 在浏览器中打开 WebUI"
       },
       "webui": {
         "done": "已在浏览器中打开 WebUI。"
       },
       "model": {
         "current": "**当前模型:** {{model}}",
-        "availableTitle": "**可用提供商及模型：**",
         "usage": "用法: `/model <提供商/模型>` 切换",
-        "fetchFailed": "获取模型信息失败: {{error}}",
         "switched": "✓ {{result}}"
       },
       "listModules": {
         "title": "**DTCloud 模块列表：**",
-        "empty": "暂无模块",
-        "noDesc": "无描述",
-        "fetchFailed": "获取模块列表失败: {{error}}"
+        "empty": "暂无模块"
       },
       "createModule": {
         "usage": "用法: `/create-module <模块技术名>`\n例如: `/create-module library_book`",
-        "frameworkMissing": "⚠ DTCloud 框架未安装，无法创建模块。\n\n请先调用 `setup_dtcloud_framework` 命令：\n- 已有框架：`setup_dtcloud_framework(mode=\"config\", path=\"...\")`\n- 自动安装：`setup_dtcloud_framework(mode=\"auto\")`\n- 暂时跳过：`setup_dtcloud_framework(mode=\"skip\")`",
         "created": "✓ {{result}}",
         "createFailed": "创建模块失败: {{error}}"
       },
@@ -224,7 +198,6 @@
     "discardConfirm": "丢弃 {{name}} 的所有未提交改动？此操作不可恢复。",
     "discarded": "已丢弃 {{name}}",
     "stageFailed": "暂存失败",
-    "discardFailed": "丢弃失败",
     "push": "推送",
     "pull": "拉取",
     "pushed": "已推送",
