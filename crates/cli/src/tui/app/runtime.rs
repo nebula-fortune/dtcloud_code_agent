@@ -18,6 +18,60 @@ use crate::tui::ui;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::VecDeque;
 
+/// 流式增量合并的重绘间隔：约 20fps。
+///
+/// 文本/推理增量是每 token 一条的高频事件；不合并会把主线程耗在终端 IO 上。
+/// 工具、摘要、终态事件不合并，立即重绘。
+const STREAM_DRAW_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// 流式事件的绘制节流器。
+///
+/// 抽取原因：主 turn 与旁路 turn（`/btw`）此前各写一份节流逻辑，且实现已经
+/// 分叉——主 turn 用闭包捕获的 `Option<Instant>`（每轮重置），旁路用
+/// `thread_local!` Cell（**跨轮累积**：上一轮刚画过，会让下一轮首个增量被吞，
+/// 表现为新 turn 的首个 token 不刷新）。节流状态本就应当每轮独立，现在两边
+/// 都用「每轮新建一个实例」。
+struct StreamDrawThrottle {
+    interval: std::time::Duration,
+    last: Option<std::time::Instant>,
+}
+
+impl StreamDrawThrottle {
+    fn new() -> Self {
+        Self {
+            interval: STREAM_DRAW_INTERVAL,
+            last: None,
+        }
+    }
+
+    /// 本次事件是否需要重绘；返回 `true` 时已记录本次绘制时间。
+    fn should_draw(&mut self, event: &dtcloud_code_core::agent::StreamEvent) -> bool {
+        self.should_draw_at(event, std::time::Instant::now())
+    }
+
+    /// 可注入当前时间的版本——让节流判定能被确定性单测覆盖。
+    fn should_draw_at(
+        &mut self,
+        event: &dtcloud_code_core::agent::StreamEvent,
+        now: std::time::Instant,
+    ) -> bool {
+        let coalesce = matches!(
+            event,
+            dtcloud_code_core::agent::StreamEvent::TextDelta(_)
+                | dtcloud_code_core::agent::StreamEvent::ReasoningDelta(_)
+        );
+        if coalesce
+            && self
+                .last
+                .is_some_and(|prev| now.duration_since(prev) < self.interval)
+        {
+            return false;
+        }
+        self.last = Some(now);
+        true
+    }
+}
+
 /// 画一帧——TUI 里所有绘制的唯一入口。
 ///
 /// 审批浮层是用 crossterm 直接画在屏幕上的（见 `approver.rs`），关闭时清掉了
@@ -597,8 +651,7 @@ impl TuiRuntime {
             // 避免终端 IO 挤占流式期间的主线程。工具、摘要、终态事件立即重绘；
             // turn 返回后主循环顶部还会再画一次最终状态，丢弃的末次增量不会
             // 留下过期画面。
-            const STREAM_DRAW_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
-            let mut last_draw: Option<std::time::Instant> = None;
+            let mut throttle = StreamDrawThrottle::new();
             let app = &mut self.app;
             let shared_terminal = &self.shared_terminal;
             let agent = &mut self.agent;
@@ -606,12 +659,7 @@ impl TuiRuntime {
             let pause = &self.pause;
             let turn = run_agent_turn(agent, input, move |event| {
                 update_active_tool(app, &mut pending_tools, event);
-                let coalesce = matches!(
-                    event,
-                    dtcloud_code_core::agent::StreamEvent::TextDelta(_)
-                        | dtcloud_code_core::agent::StreamEvent::ReasoningDelta(_)
-                );
-                if coalesce && last_draw.is_some_and(|t| t.elapsed() < STREAM_DRAW_INTERVAL) {
+                if !throttle.should_draw(event) {
                     return;
                 }
                 paint(
@@ -619,7 +667,6 @@ impl TuiRuntime {
                     app,
                 )
                 .ok();
-                last_draw = Some(std::time::Instant::now());
             });
             tokio::pin!(turn);
             let mut rx_open = true;
@@ -940,28 +987,12 @@ same language as the conversation, no quotes, no explanation, no list.";
         let mut turn = {
             let app = &mut self.app;
             let shared_terminal = &self.shared_terminal;
+            // 每轮独立节流（此前的 thread_local 会跨轮累积）。
+            let mut throttle = StreamDrawThrottle::new();
             Box::pin(run_agent_turn(agent, prompt, move |event| {
-                const STREAM_DRAW_INTERVAL: std::time::Duration =
-                    std::time::Duration::from_millis(50);
-                thread_local! {
-                    static LAST_DRAW: std::cell::Cell<Option<std::time::Instant>> =
-                        const { std::cell::Cell::new(None) };
-                }
-                let now = std::time::Instant::now();
-                let coalesce = matches!(
-                    event,
-                    dtcloud_code_core::agent::StreamEvent::TextDelta(_)
-                        | dtcloud_code_core::agent::StreamEvent::ReasoningDelta(_)
-                );
-                if coalesce
-                    && LAST_DRAW.with(|t| {
-                        t.get()
-                            .is_some_and(|prev| now.duration_since(prev) < STREAM_DRAW_INTERVAL)
-                    })
-                {
+                if !throttle.should_draw(event) {
                     return;
                 }
-                LAST_DRAW.with(|t| t.set(Some(now)));
                 paint(
                     &mut shared_terminal.lock().unwrap_or_else(|e| e.into_inner()),
                     app,
@@ -1186,5 +1217,91 @@ mod tests {
         // 标记只生效一次。
         paint(&mut terminal, &mut app).unwrap();
         assert_eq!(terminal.backend_mut().take_cells(), 0);
+    }
+}
+
+#[cfg(test)]
+mod throttle_tests {
+    use super::{StreamDrawThrottle, STREAM_DRAW_INTERVAL};
+    use dtcloud_code_core::agent::StreamEvent;
+    use std::time::{Duration, Instant};
+
+    fn text() -> StreamEvent {
+        StreamEvent::TextDelta("tok".to_string())
+    }
+
+    #[test]
+    fn first_stream_delta_draws() {
+        let mut throttle = StreamDrawThrottle::new();
+        let t0 = Instant::now();
+        assert!(throttle.should_draw_at(&text(), t0));
+    }
+
+    #[test]
+    fn deltas_within_interval_are_coalesced() {
+        let mut throttle = StreamDrawThrottle::new();
+        let t0 = Instant::now();
+        assert!(throttle.should_draw_at(&text(), t0));
+        // 间隔内的增量不重绘（约 20fps 上限）。
+        assert!(!throttle.should_draw_at(&text(), t0 + Duration::from_millis(10)));
+        assert!(!throttle.should_draw_at(
+            &text(),
+            t0 + STREAM_DRAW_INTERVAL - Duration::from_millis(1)
+        ));
+    }
+
+    #[test]
+    fn delta_after_interval_draws_again() {
+        let mut throttle = StreamDrawThrottle::new();
+        let t0 = Instant::now();
+        assert!(throttle.should_draw_at(&text(), t0));
+        assert!(throttle.should_draw_at(&text(), t0 + STREAM_DRAW_INTERVAL));
+    }
+
+    #[test]
+    fn reasoning_delta_is_also_coalesced() {
+        let mut throttle = StreamDrawThrottle::new();
+        let t0 = Instant::now();
+        assert!(throttle.should_draw_at(&StreamEvent::ReasoningDelta("think".into()), t0));
+        assert!(!throttle.should_draw_at(
+            &StreamEvent::ReasoningDelta("think".into()),
+            t0 + Duration::from_millis(5)
+        ));
+    }
+
+    #[test]
+    fn non_stream_events_always_draw() {
+        // 工具、终态、错误等事件必须立即重绘，不受节流影响——否则等工具结果
+        // 的界面会停在旧画面上。
+        let mut throttle = StreamDrawThrottle::new();
+        let t0 = Instant::now();
+        assert!(throttle.should_draw_at(&text(), t0));
+        let close = t0 + Duration::from_millis(1);
+        assert!(throttle.should_draw_at(&StreamEvent::Done, close));
+        assert!(throttle.should_draw_at(&StreamEvent::Error("boom".into()), close));
+        assert!(throttle.should_draw_at(
+            &StreamEvent::ToolResult {
+                name: "bash".into(),
+                id: "1".into(),
+                result: "ok".into(),
+                success: true,
+            },
+            close
+        ));
+    }
+
+    /// 回归：节流状态必须每轮独立。
+    ///
+    /// 旁路 turn 此前用 `thread_local!` 保存 last-draw，跨轮累积——上一轮刚
+    /// 画过会让下一轮首个增量被吞，表现为新 turn 的首个 token 不刷新。
+    #[test]
+    fn fresh_throttle_per_turn_does_not_inherit_previous_state() {
+        let t0 = Instant::now();
+        let mut first_turn = StreamDrawThrottle::new();
+        assert!(first_turn.should_draw_at(&text(), t0));
+
+        // 新一轮：新建实例，即便与上一轮相隔不到 interval 也必须重绘。
+        let mut second_turn = StreamDrawThrottle::new();
+        assert!(second_turn.should_draw_at(&text(), t0 + Duration::from_millis(1)));
     }
 }
