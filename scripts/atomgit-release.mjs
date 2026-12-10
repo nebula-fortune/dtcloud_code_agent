@@ -1,13 +1,19 @@
 #!/usr/bin/env node
 
-import { execFileSync } from "node:child_process";
 import { openAsBlob, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMainModule, createApiClient, parseCredential } from "./atomgit-lib.mjs";
 
-const DEFAULT_API_BASE = "https://api.atomgit.com/api/v5";
-const DEFAULT_OWNER = "zyfsz";
-const DEFAULT_REPO = "dtcloud_code_agent";
+// 凭证解析 / 请求 / 主模块判定统一在 atomgit-lib.mjs；本文件只保留发布
+// 特有的参数校验与资产上传流程。
+export { isMainModule, parseCredential };
+
+// 发布沿用既有的 RELEASE_* 环境变量覆盖语义。
+const request = createApiClient({
+  apiUrlEnv: "RELEASE_API_URL",
+  ownerEnv: "RELEASE_OWNER",
+  repoEnv: "RELEASE_REPO",
+});
 
 export function parseArgs(args) {
   const options = { artifacts: "artifacts", notes: "" };
@@ -24,38 +30,6 @@ export function parseArgs(args) {
     throw new Error("--version must be a v-prefixed semantic version");
   }
   return options;
-}
-
-export function parseCredential(text) {
-  return Object.fromEntries(text.trim().split("\n").filter(Boolean).map((line) => {
-    const separator = line.indexOf("=");
-    if (separator < 1) throw new Error("invalid git credential response");
-    return [line.slice(0, separator), line.slice(separator + 1)];
-  }));
-}
-
-function resolveToken() {
-  if (process.env.ATOMGIT_TOKEN?.trim()) return process.env.ATOMGIT_TOKEN.trim();
-  const response = execFileSync("git", ["credential", "fill"], {
-    input: "protocol=https\nhost=atomgit.com\n\n", encoding: "utf8", stdio: ["pipe", "pipe", "pipe"],
-  });
-  const token = parseCredential(response).password?.trim();
-  if (!token) throw new Error("AtomGit token unavailable; set ATOMGIT_TOKEN or configure git credentials");
-  return token;
-}
-
-async function request(path, { method = "GET", body, form } = {}) {
-  const base = process.env.RELEASE_API_URL?.trim() || DEFAULT_API_BASE;
-  const owner = process.env.RELEASE_OWNER?.trim() || DEFAULT_OWNER;
-  const repo = process.env.RELEASE_REPO?.trim() || DEFAULT_REPO;
-  const headers = { "private-token": resolveToken() };
-  if (body) headers["content-type"] = "application/json";
-  const response = await fetch(`${base}/repos/${owner}/${repo}${path}`, {
-    method, headers, body: form ?? (body ? JSON.stringify(body) : undefined), duplex: form ? "half" : undefined,
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`Release API ${method} ${path} failed (${response.status}): ${text.slice(0, 300)}`);
-  return text ? JSON.parse(text) : {};
 }
 
 async function getOrCreateRelease(options) {
@@ -112,7 +86,7 @@ export async function main(args) {
   console.log(`published ${options.version}`);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (isMainModule(import.meta.url, process.argv[1])) {
   main(process.argv.slice(2)).catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

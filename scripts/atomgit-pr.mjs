@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 
-import { execFileSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import { createApiClient, isMainModule, parseCredential } from "./atomgit-lib.mjs";
 
-const DEFAULT_API_BASE = "https://api.atomgit.com/api/v5";
-const DEFAULT_OWNER = "zyfsz";
-const DEFAULT_REPO = "dtcloud_code_agent";
+// 凭证解析 / 请求 / 主模块判定统一在 atomgit-lib.mjs；本文件只保留 PR
+// 特有的命令参数校验与结果整形。
+export { isMainModule, parseCredential };
+
 const COMMAND_OPTIONS = {
   create: new Set(["title", "head", "base", "body"]),
   get: new Set(["number"]),
@@ -48,38 +48,6 @@ export function parseArgs(args) {
   return { command, options };
 }
 
-export function parseCredential(text) {
-  return Object.fromEntries(
-    text
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => {
-        const separator = line.indexOf("=");
-        if (separator < 1) {
-          throw new Error("invalid git credential response");
-        }
-        return [line.slice(0, separator), line.slice(separator + 1)];
-      }),
-  );
-}
-
-function resolveToken() {
-  const configured = process.env.ATOMGIT_TOKEN?.trim();
-  if (configured) return configured;
-
-  const response = execFileSync("git", ["credential", "fill"], {
-    input: "protocol=https\nhost=atomgit.com\n\n",
-    encoding: "utf8",
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  const token = parseCredential(response).password?.trim();
-  if (!token) {
-    throw new Error("AtomGit token unavailable; set ATOMGIT_TOKEN or configure git credentials");
-  }
-  return token;
-}
-
 export function summarizePull(pull) {
   return {
     number: pull.number ?? pull.id ?? null,
@@ -95,35 +63,12 @@ export function summarizePull(pull) {
   };
 }
 
-export function isMainModule(moduleUrl, scriptPath) {
-  return Boolean(scriptPath) && moduleUrl === pathToFileURL(scriptPath).href;
-}
-
-async function request(path, { method = "GET", body } = {}) {
-  const apiBase = process.env.ATOMGIT_API_URL?.trim() || DEFAULT_API_BASE;
-  const owner = process.env.ATOMGIT_OWNER?.trim() || DEFAULT_OWNER;
-  const repo = process.env.ATOMGIT_REPO?.trim() || DEFAULT_REPO;
-  const response = await fetch(`${apiBase}/repos/${owner}/${repo}${path}`, {
-    method,
-    headers: {
-      "content-type": "application/json",
-      "private-token": resolveToken(),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const text = await response.text();
-  let payload = {};
-  try {
-    payload = text ? JSON.parse(text) : {};
-  } catch {
-    payload = { message: text.slice(0, 500) };
-  }
-  if (!response.ok) {
-    const detail = payload.error_message || payload.message || `HTTP ${response.status}`;
-    throw new Error(`AtomGit API ${method} ${path} failed: ${detail}`);
-  }
-  return payload;
-}
+// 请求实现与凭证解析统一在共享库，环境变量沿用本脚本既有的 ATOMGIT_*。
+const request = createApiClient({
+  apiUrlEnv: "ATOMGIT_API_URL",
+  ownerEnv: "ATOMGIT_OWNER",
+  repoEnv: "ATOMGIT_REPO",
+});
 
 function required(options, key) {
   const value = options[key]?.trim();
