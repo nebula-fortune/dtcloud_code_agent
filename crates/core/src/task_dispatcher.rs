@@ -53,6 +53,36 @@ fn is_new_file_event(event: &NotifyEvent) -> bool {
     matches!(event.kind, notify::EventKind::Create(_))
 }
 
+/// task_id 合法性校验：生成侧（`subagent.rs`）一律 `Uuid::new_v4()`，
+/// 消费侧必须强校验——tasks/ 目录由 inotify 监听，**任何本机进程**落一个
+/// `*.json` 文件即触发 fork `dtcode task-run --task-id <文件名>`。不校验时：
+/// 以 `-` 开头的文件名会被解释为选项（argv 注入），`..` 类名称会拼出
+/// 越界路径。只放行 UUID 形态（8-4-4-4-12 hex）。
+fn is_valid_task_id(id: &str) -> bool {
+    uuid::Uuid::parse_str(id).is_ok()
+}
+
+/// inbox 目录名片消毒：`parent_id` 来自任务 JSON 的 `parent_id` 字段，
+/// 同样不可信。只保留 `[A-Za-z0-9_-]`，其余字符（含 `/`、`..`、`\`）
+/// 一律替换为 `_`，杜绝目录穿越。空串回退 `_root`。
+fn sanitize_inbox_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        "_root".to_string()
+    } else {
+        cleaned
+    }
+}
+
 /// inbox 事件文件的候选事件：Create 或 Modify。只认 Create 会漏掉
 /// Windows 的 rename（`write_event_atomic` 的 temp+rename 在
 /// ReadDirectoryChangesW 上报 Modify(Rename) 而非 Create）；
@@ -134,7 +164,9 @@ impl TaskDispatcher {
 }
 
 fn report_spawn_error(task_id: &str, parent_task_id: &str, reason: &str) {
-    let inbox_dir = get_base_dir().join(INBOX_DIR).join(parent_task_id);
+    let inbox_dir = get_base_dir()
+        .join(INBOX_DIR)
+        .join(sanitize_inbox_name(parent_task_id));
     ensure_dir(&inbox_dir);
     let event = serde_json::json!({
         "type": "error",
@@ -169,6 +201,12 @@ fn handle_task_file(path: &Path) {
         return;
     }
     let task_id = filename.trim_end_matches(".json").to_string();
+    // 安全闸：tasks/ 由 inotify 监听，任何本机进程落文件即触发 fork。
+    // 非 UUID 形态的文件名一律拒绝（argv 注入 / 路径穿越面）。
+    if !is_valid_task_id(&task_id) {
+        warn!("Rejected task file with non-UUID task_id: {filename:?}");
+        return;
+    }
 
     let content = match std::fs::read_to_string(path) {
         Ok(c) => c,
@@ -197,6 +235,8 @@ fn handle_task_file(path: &Path) {
         .and_then(|value| value.as_str())
         .unwrap_or("root")
         .to_string();
+    // parent_id 来自任务 JSON 内容，不可信：消毒后再用于 inbox 路径。
+    let parent_task_id = sanitize_inbox_name(&parent_task_id);
 
     // Atomically claim the task: a single `UPDATE ... WHERE status='pending'`
     // guarantees only one worker (across processes / duplicate inotify events)
@@ -279,7 +319,11 @@ pub struct TaskWatcher {
 impl TaskWatcher {
     pub fn new(parent_task_id: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let base_dir = get_base_dir();
-        let inbox_path = base_dir.join(INBOX_DIR).join(parent_task_id);
+        // parent_task_id 消毒后再拼路径：调用方传入的值可能源自不可信
+        // 任务 JSON 的 parent_id 字段，杜绝目录穿越。
+        let inbox_path = base_dir
+            .join(INBOX_DIR)
+            .join(sanitize_inbox_name(parent_task_id));
         ensure_dir(&inbox_path);
 
         let (tx, rx) = mpsc::unbounded_channel();
@@ -355,6 +399,37 @@ impl TaskWatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn valid_uuid_task_ids_accepted() {
+        assert!(is_valid_task_id("550e8400-e29b-41d4-a716-446655440000"));
+        // subagent.rs 生成侧用 Uuid::new_v4().to_string()（带连字符小写 hex）。
+        let generated = uuid::Uuid::new_v4().to_string();
+        assert!(is_valid_task_id(&generated));
+    }
+
+    #[test]
+    fn hostile_task_ids_rejected() {
+        // argv 注入面：以 - 开头的文件名会被解释为选项。
+        assert!(!is_valid_task_id("--foo"));
+        assert!(!is_valid_task_id("-help"));
+        // 路径穿越面。
+        assert!(!is_valid_task_id(".."));
+        assert!(!is_valid_task_id("../../etc/passwd"));
+        // 普通非 UUID 名称。
+        assert!(!is_valid_task_id("evil"));
+        assert!(!is_valid_task_id(""));
+    }
+
+    #[test]
+    fn sanitize_inbox_name_blocks_traversal() {
+        assert_eq!(sanitize_inbox_name("../../etc"), "______etc");
+        assert_eq!(sanitize_inbox_name("a/b\\c"), "a_b_c");
+        assert_eq!(sanitize_inbox_name(""), "_root");
+        // 合法字符原样保留（UUID 形态不受影响）。
+        let id = "550e8400-e29b-41d4-a716-446655440000";
+        assert_eq!(sanitize_inbox_name(id), id);
+    }
 
     /// Regression: the inotify watcher must stay alive after `TaskWatcher::new`
     /// returns — dropping it unregisters the watch and `poll_event` would
