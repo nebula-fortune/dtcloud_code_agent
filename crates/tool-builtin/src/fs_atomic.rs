@@ -90,14 +90,65 @@ pub(crate) fn atomic_write_sync(path: &Path, content: &[u8]) -> io::Result<()> {
     }
 
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
+
+    // 覆盖既有文件时必须保留其原权限——否则一次编辑就会把可执行脚本的
+    // exec 位静默清掉（tempfile 默认 0600，persist 会原样带到目标）。
+    #[cfg(unix)]
+    let existing_mode = std::fs::metadata(path).ok().map(|md| {
+        use std::os::unix::fs::PermissionsExt;
+        md.permissions().mode()
+    });
+
     let mut tmp = NamedTempFile::new_in(parent)?;
     tmp.write_all(content)?;
     // 尽力而为的持久化：在原子 rename 之前把数据同步到磁盘，以免 rename
     // 之后立即崩溃时暴露出零页。某些文件系统（tmpfs、部分网络 FS）会拒绝
     // fsync——这里当作非致命错误忽略；rename 仍是原子的，写入会成功。
     let _ = tmp.as_file().sync_all();
+
+    // 权限修正必须在 persist（rename）之前做，这样读者看到的文件从一开始
+    // 就是正确权限，不存在「先 0600 后改宽」的窗口。
+    #[cfg(unix)]
+    apply_final_mode(tmp.path(), existing_mode)?;
+
     tmp.persist(path).map_err(|e| e.error)?;
     Ok(())
+}
+
+/// 在 rename 之前把临时文件的权限改成目标文件应有的权限。
+///
+/// - **目标已存在** → 原样继承其 mode（用 `set_permissions` 精确设置，
+///   不受 umask 影响）。这是回归点：此前 `NamedTempFile` 的 0600 会被
+///   persist 带到目标上，覆盖一个 0755 脚本会让它变成 0600——可执行位
+///   被静默清掉。
+/// - **目标不存在** → `0o666 & !umask`，与 `std::fs::write` /
+///   `File::create` 的行为完全一致（同样尊重用户的 umask，umask 为 077
+///   时仍是 0600，不越权放宽）。
+#[cfg(unix)]
+fn apply_final_mode(tmp: &Path, existing_mode: Option<u32>) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = existing_mode.unwrap_or_else(|| 0o666 & !current_umask());
+    std::fs::set_permissions(tmp, std::fs::Permissions::from_mode(mode))
+}
+
+/// 当前进程的 umask。
+///
+/// POSIX 没有 umask getter，只能「设 0 再恢复」；这个窗口内若有别的线程
+/// 创建文件，它会暂时拿到无 umask 的权限。缓存成进程级常量让窗口只出现
+/// 一次，避免并发写入时反复进出一致性更差的窗口。
+#[cfg(unix)]
+fn current_umask() -> u32 {
+    use std::sync::OnceLock;
+    static UMASK: OnceLock<u32> = OnceLock::new();
+    *UMASK.get_or_init(|| {
+        // SAFETY: `libc::umask` 是进程级全局状态的读取惯用法；这里立即
+        // 恢复原值，唯一副作用是极短窗口内新建文件的权限位。
+        unsafe {
+            let previous = libc::umask(0);
+            libc::umask(previous);
+            previous as u32
+        }
+    })
 }
 
 #[cfg(test)]
@@ -206,5 +257,71 @@ mod tests {
         // 普通 io 错误不映射，交回调用方既有分支。
         let plain = std::io::Error::other("disk full");
         assert!(symlink_refusal("p.txt", &plain).is_none());
+    }
+
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// 回归：新建文件的权限必须与 `std::fs::write` 一致（同样遵循 umask）。
+    ///
+    /// 此前 `NamedTempFile` 的 0600 被 `persist` 原样带到目标文件——工具创建
+    /// 的项目文件对同机其他用户不可读。用「同目录下 `fs::write` 的结果」做
+    /// 基准比较，测试因此不依赖具体 umask 值。
+    #[cfg(unix)]
+    #[test]
+    fn new_file_mode_honors_umask_like_fs_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let reference = dir.path().join("reference.txt");
+        std::fs::write(&reference, b"x").unwrap();
+
+        let ours = dir.path().join("ours.txt");
+        atomic_write_sync(&ours, b"x").unwrap();
+
+        assert_eq!(
+            mode_of(&ours),
+            mode_of(&reference),
+            "新建文件权限必须与 fs::write 一致（遵循 umask），而非 tempfile 的 0600"
+        );
+    }
+
+    /// 回归：覆盖既有文件不得改变其权限。
+    ///
+    /// 此前覆盖一个 0755 脚本会把它静默变成 0600——可执行位被清掉，脚本再也
+    /// 跑不起来。这是比「不可读」更严重的破坏。
+    #[cfg(unix)]
+    #[test]
+    fn existing_file_mode_is_preserved() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("run.sh");
+        std::fs::write(&script, b"#!/bin/sh\necho old\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        atomic_write_sync(&script, b"#!/bin/sh\necho new\n").unwrap();
+
+        assert_eq!(
+            mode_of(&script),
+            0o755,
+            "覆盖写入必须保留原权限（exec 位不得被清掉）"
+        );
+        assert_eq!(std::fs::read(&script).unwrap(), b"#!/bin/sh\necho new\n");
+    }
+
+    /// 覆盖只读文件也保留 0444：权限不是本次写入该动的东西。
+    #[cfg(unix)]
+    #[test]
+    fn existing_read_only_mode_is_preserved() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("cfg.txt");
+        std::fs::write(&cfg, b"old").unwrap();
+        std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o444)).unwrap();
+
+        atomic_write_sync(&cfg, b"new").unwrap();
+
+        assert_eq!(mode_of(&cfg), 0o444);
+        assert_eq!(std::fs::read(&cfg).unwrap(), b"new");
     }
 }
