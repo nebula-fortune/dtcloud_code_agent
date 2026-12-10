@@ -18,7 +18,33 @@ function run(command, args) {
 }
 
 // 1) 重新生成（ts-rs 的 export_bindings 测试把绑定写盘）。
-run("cargo", ["test", "-p", "dtcloud-code-core", "export_bindings"]);
+//
+// 加固：`cargo test <filter>` 在过滤器匹配 0 个测试时**仍退出 0**——一旦
+// export_bindings 被重命名或加 #[ignore]，这里会静默「通过」而实际没生成
+// 任何绑定，门禁形同虚设。故解析输出断言确实有测试跑过。
+const testOutput = run("cargo", [
+  "test",
+  "-p",
+  "dtcloud-code-core",
+  "export_bindings",
+  "--",
+  "--nocapture",
+]);
+
+const passed = [...testOutput.matchAll(/test result: ok\. (\d+) passed/g)].reduce(
+  (sum, match) => sum + Number(match[1]),
+  0,
+);
+if (passed < 1) {
+  console.error(
+    "protocol schema 生成器未运行到任何测试（export_bindings）。\n" +
+      "可能原因：测试函数被重命名/删除，或被标记 #[ignore]。\n" +
+      "修复：恢复 crates/core 中名为 export_bindings 的 ts-rs 导出测试\n" +
+      "（见 docs/REMAINING_TECH_DEBT.md §11），否则本门禁无法保证协议同步。\n" +
+      `cargo test 输出片段：\n${testOutput.slice(0, 2000)}`,
+  );
+  process.exit(1);
+}
 
 // 2) 生成后 generated/ 下必须零漂移：有输出即存在未提交的协议变更
 //（含新增未跟踪的生成文件）。
