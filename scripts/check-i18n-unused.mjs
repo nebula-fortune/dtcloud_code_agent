@@ -6,7 +6,7 @@
 // 证明引用，直接阻断会产生误报；--strict 供人工复核后的一次性清理用。
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -58,38 +58,64 @@ function sourceText(dir) {
   return chunks.join("\n");
 }
 
-let unusedTotal = 0;
-for (const { name, dir } of TARGETS) {
-  const zh = join(root, dir, "i18n/zh-CN.json");
-  let keys;
-  try {
-    keys = loadKeys(zh);
-  } catch {
-    continue; // 无资源文件的端跳过
+/**
+ * 三端的源码合并成一份文本。
+ *
+ * **必须跨包比对**：`desktop` / `webui` 会直接使用 `shared-ui` 资源里的 key
+ * （例如 `desktop/src/components/chat/ChatPanel.tsx` 里写死
+ * `t("chat.emptyHint")`）。只拿本包源码比对，这些 key 就会被判成「未使用」——
+ * 这正是 #248 删掉 21 个仍在用的 key、导致桌面端直接显示原始 key 字符串的
+ * 根因。
+ */
+function allSourceText() {
+  return TARGETS.map(({ dir }) => sourceText(join(root, dir))).join("\n");
+}
+
+/**
+ * key 是否被使用（含宽松匹配与已知动态拼接）。
+ *
+ * 宽松匹配：完整 key 或**末段**出现在源码里即算引用——末段匹配会带来
+ * 假阴性（少报），但 i18n 门禁的失效方向必须是「少报」，宁可漏一个真死 key，
+ * 也不能误删一个在用的（后果是界面直接崩成 key 字符串）。
+ */
+export function isKeyReferenced(key, sourceText) {
+  if (isDynamicKey(key)) return true;
+  return sourceText.includes(key) || sourceText.includes(key.split(".").pop());
+}
+
+function main() {
+  const text = allSourceText();
+  let unusedTotal = 0;
+  for (const { name, dir } of TARGETS) {
+    const zh = join(root, dir, "i18n/zh-CN.json");
+    let keys;
+    try {
+      keys = loadKeys(zh);
+    } catch {
+      continue; // 无资源文件的端跳过
+    }
+    const unused = keys.filter((key) => !isKeyReferenced(key, text));
+    if (unused.length) {
+      unusedTotal += unused.length;
+      console.warn(`[${name}] ${unused.length} 个未使用 key（跨三端源码 + 末段宽松匹配后仍无引用）：`);
+      for (const key of unused.slice(0, 20)) console.warn(`  ${key}`);
+      if (unused.length > 20) console.warn(`  … 共 ${unused.length} 个`);
+    } else {
+      console.log(`[${name}] 无未使用 key`);
+    }
   }
-  const text = sourceText(join(root, dir));
-  const unused = keys.filter(
-    (key) =>
-      !isDynamicKey(key) &&
-      !text.includes(key) &&
-      !text.includes(key.split(".").pop()),
-  );
-  if (unused.length) {
-    unusedTotal += unused.length;
-    console.warn(`[${name}] ${unused.length} 个未使用 key（按末段宽松匹配后仍无引用）：`);
-    for (const key of unused.slice(0, 20)) console.warn(`  ${key}`);
-    if (unused.length > 20) console.warn(`  … 共 ${unused.length} 个`);
-  } else {
-    console.log(`[${name}] 无未使用 key`);
+
+  if (unusedTotal > 0) {
+    const hint = `
+共 ${unusedTotal} 个疑似未使用 key（含动态拼接可能的误报）；复核后删除，或加 --strict 强制失败。`;
+    if (strict) {
+      console.error(hint);
+      process.exit(1);
+    }
+    console.warn(hint);
   }
 }
 
-if (unusedTotal > 0) {
-  const hint = `
-共 ${unusedTotal} 个疑似未使用 key（含动态拼接可能的误报）；复核后删除，或加 --strict 强制失败。`;
-  if (strict) {
-    console.error(hint);
-    process.exit(1);
-  }
-  console.warn(hint);
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
 }
