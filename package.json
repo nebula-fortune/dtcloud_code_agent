@@ -23,6 +23,7 @@
     "test:scripts": "node --test scripts/*.test.mjs",
     "check:i18n": "node scripts/check-i18n-unused.mjs",
     "smoke:tui": "node scripts/tui-smoke.mjs",
+    "smoke:desktop": "node scripts/desktop-smoke.mjs",
     "quality:quick": "bash scripts/quality-gate.sh quick",
     "quality:full": "bash scripts/quality-gate.sh full",
     "quality:release": "bash scripts/quality-gate.sh release",
