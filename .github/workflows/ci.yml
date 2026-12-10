@@ -17,6 +17,23 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # 快速检查：只跑纯 Node 检查（无需 cargo 编译、无需 npm install），
+  # 与 quality 并行。目的是让「版本号/脚本单测/棘轮债务」这三类失败在
+  # 30 秒内反馈，而不是等 Rust 全量编译完成。quality 仍会重跑这些检查
+  # （quality-gate.sh quick 是单一来源），重复成本可忽略。
+  fast-checks:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # runner 自带 node；这三项检查只用 node 内置模块，不装依赖。
+      - name: Version consistency
+        run: node scripts/check-release-version.mjs
+      - name: Script unit tests
+        run: node --test scripts/*.test.mjs
+      - name: Debt ratchet
+        run: node scripts/check-ratchet.mjs
+
   quality:
     # 门禁基线（scripts/quality-gate.sh quick）之上补全：cargo test 全
     # target（覆盖 doc/bin 测试）与桌面端 clippy。
