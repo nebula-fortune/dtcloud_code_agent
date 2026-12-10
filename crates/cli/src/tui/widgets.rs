@@ -59,6 +59,7 @@ pub fn render_help_panel(f: &mut Frame, app: &App) {
         ("/discard [路径]", "单文件回滚到 HEAD"),
         ("/diff /changes /log", "Git diff / 变更 / 日志"),
         ("/compact", "手动触发上下文压缩"),
+        ("/recall [检索词]", "从压缩归档召回原始消息"),
         ("/cost", "显示 Token 使用统计"),
         ("/image <路径>", "读取图片 (base64 + 元数据)"),
         ("/plugin install|list|remove", "插件管理"),

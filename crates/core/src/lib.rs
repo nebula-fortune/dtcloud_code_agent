@@ -74,6 +74,7 @@ pub mod provider_presets;
 pub mod provider_retry;
 pub mod quota_log;
 pub mod read_tag_registry;
+pub mod recall;
 pub mod remote;
 pub mod rules;
 pub mod runaway;

@@ -62,9 +62,12 @@ mod tests {
 
         let tui = render_help("tui", false);
         assert!(tui.contains("/compact"));
+        // /recall 与 /compact 成对：压缩折叠的消息只能靠它取回原文。
+        assert!(tui.contains("/recall"));
         assert!(!tui.contains("/create-module"));
         let repl = render_help("repl", false);
         assert!(repl.contains("/plan"));
+        assert!(repl.contains("/recall"));
         assert!(!repl.contains("/sidebar"));
         // /checkpoint 自 B2-2 起三端（web/tui/repl）进目录。
         let web = render_help("web", false);

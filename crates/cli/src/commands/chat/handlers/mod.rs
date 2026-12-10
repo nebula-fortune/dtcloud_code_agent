@@ -23,6 +23,7 @@ pub(super) enum Slash {
     Context,
     Distill(String),
     Compact,
+    Recall(String),
     Sessions,
     Resume(String),
     Loop(String),
@@ -66,6 +67,9 @@ pub(super) fn parse_slash(input: &str) -> Option<Slash> {
             Slash::Distill(command_args(s, "/distill"))
         }
         "/compact" => Slash::Compact,
+        s if s == "/recall" || s.starts_with("/recall ") => {
+            Slash::Recall(command_args(s, "/recall"))
+        }
         "/sessions" => Slash::Sessions,
         s if s.starts_with("/resume ") => Slash::Resume(command_args(s, "/resume")),
         s if s == "/loop" || s.starts_with("/loop ") => Slash::Loop(command_args(s, "/loop")),
@@ -129,6 +133,7 @@ pub(super) async fn run_slash(slash: Slash, ctx: &mut SlashCtx<'_>) -> SlashComm
         Slash::Context => handle_context(ctx).await,
         Slash::Distill(focus) => handle_distill(&focus, ctx).await,
         Slash::Compact => handle_compact(ctx).await,
+        Slash::Recall(query) => handle_recall(&query, ctx).await,
         Slash::Sessions => handle_sessions().await,
         Slash::Resume(id) => handle_resume(&id, ctx).await,
         Slash::Loop(args) => {
@@ -165,7 +170,9 @@ use background::handle_bg_args;
 use help::{handle_help, handle_quit, print_slash_help};
 use loop_cmd::handle_loop;
 use plugins::handle_plugin_args;
-use session::{handle_compact, handle_context, handle_distill, handle_resume, handle_sessions};
+use session::{
+    handle_compact, handle_context, handle_distill, handle_recall, handle_resume, handle_sessions,
+};
 use skills::{handle_image_args, handle_skill_args};
 use watch::handle_watch;
 use workflow::{

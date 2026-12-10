@@ -655,6 +655,56 @@ impl TuiRuntime {
                     format!("当前会话: {count} 条消息")
                 }
             }
+            s if s == "/recall" || s.starts_with("/recall ") => {
+                let query = s.strip_prefix("/recall").unwrap_or("").trim().to_string();
+                if query.is_empty() {
+                    let sid = self.agent.session_id().to_string();
+                    match tokio::task::spawn_blocking(move || {
+                        dtcloud_code_core::recall::count_archived(&sid)
+                    })
+                    .await
+                    {
+                        Ok(Ok(0)) => {
+                            "本会话没有归档消息（还没压缩过，或压缩未折叠任何内容）。".to_string()
+                        }
+                        Ok(Ok(count)) => format!(
+                            "本会话已归档 {count} 条消息。用法: /recall <检索词>（子串匹配，最多取回 {} 条）",
+                            dtcloud_code_core::recall::DEFAULT_RECALL_LIMIT
+                        ),
+                        Ok(Err(e)) => format!("\x1b[31m读取归档失败: {e}\x1b[0m"),
+                        Err(e) => format!("\x1b[31m归档查询任务异常: {e}\x1b[0m"),
+                    }
+                } else {
+                    let sid = self.agent.session_id().to_string();
+                    let needle = query.clone();
+                    match tokio::task::spawn_blocking(move || {
+                        dtcloud_code_core::recall::search(
+                            &sid,
+                            &needle,
+                            dtcloud_code_core::recall::DEFAULT_RECALL_LIMIT,
+                        )
+                    })
+                    .await
+                    {
+                        Ok(Ok(matches)) if matches.is_empty() => format!(
+                            "归档中没有匹配「{query}」的消息。试试更短的检索词，或 /recall 看归档规模。"
+                        ),
+                        Ok(Ok(matches)) => {
+                            let count = matches.len();
+                            let block = dtcloud_code_core::recall::format_block(&query, &matches);
+                            // 同时落库与进内存：后续轮次、resume 后仍可见。
+                            self.agent.push_user_message(
+                                dtcloud_code_core::message::Message::user(block),
+                            );
+                            format!(
+                                "已从归档召回 {count} 条匹配「{query}」的消息并注入当前上下文。"
+                            )
+                        }
+                        Ok(Err(e)) => format!("\x1b[31m检索归档失败: {e}\x1b[0m"),
+                        Err(e) => format!("\x1b[31m归档检索任务异常: {e}\x1b[0m"),
+                    }
+                }
+            }
             "/sessions" => {
                 match tokio::task::spawn_blocking(dtcloud_code_core::session_store::list_sessions)
                     .await

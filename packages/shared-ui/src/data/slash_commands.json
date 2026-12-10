@@ -237,6 +237,17 @@
     ]
   },
   {
+    "name": "/recall",
+    "aliases": [],
+    "usage": "/recall [检索词]",
+    "descriptionZh": "从压缩归档中召回原始消息并注入上下文",
+    "descriptionEn": "Recall original messages from the compaction archive into context",
+    "clients": [
+      "tui",
+      "repl"
+    ]
+  },
+  {
     "name": "/distill",
     "aliases": [],
     "usage": "/distill [focus]",
