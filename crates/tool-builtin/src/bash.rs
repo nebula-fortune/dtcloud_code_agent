@@ -373,6 +373,12 @@ fn windows_bash_sandbox_usable() -> bool {
 /// 拼接，且只转义 `"` 不处理引号边界——命令含 `"` 时 CRT 解析可能把参数
 /// 边界错位，让 bash 收到被截断/重组的命令行。本函数逐字符精确转义，
 /// 保证 bash 的 `argv[1]` 与原始 command 逐字节一致。
+///
+/// 条件编译：唯一生产调用方 `windows_bash_command_line` 是 `cfg(windows)`，
+/// 而跨平台的 CRT 解析往返测试要在 Linux 上跑，故仅在 windows 或 test 下编译
+/// ——否则非 Windows 构建会得到一个未使用函数的 dead_code 警告（CI 的
+/// `clippy -D warnings` 会判失败）。
+#[cfg(any(windows, test))]
 #[must_use]
 fn escape_win32_argv_token(s: &str) -> String {
     // 含空格/Tab/引号或为空 → 需要引号包裹。
@@ -1556,25 +1562,25 @@ mod tests {
                 match chars.get(i + bs) {
                     Some('"') if bs % 2 == 0 => {
                         // 2n 个反斜杠 + 引号 → n 个反斜杠；引号留给后续迭代。
-                        cur.extend(std::iter::repeat('\\').take(bs / 2));
+                        cur.extend(std::iter::repeat_n('\\', bs / 2));
                     }
                     Some('"') => {
                         // 2n+1 个反斜杠 + 引号 → n 个反斜杠 + 字面引号；
                         // 引号是字面量，直接消耗，不进 in_quotes。
-                        cur.extend(std::iter::repeat('\\').take(bs / 2));
+                        cur.extend(std::iter::repeat_n('\\', bs / 2));
                         cur.push('"');
                         i += bs + 1;
                         continue;
                     }
                     // 反斜杠串后跟普通字符：全部字面保留。
                     Some(_) => {
-                        cur.extend(std::iter::repeat('\\').take(bs));
+                        cur.extend(std::iter::repeat_n('\\', bs));
                     }
                     // 反斜杠串到 token 结尾：无引号 token 末尾的 2n 个还原
                     // n 个（首个是转义符），2n+1 个原样保留。
                     None => {
                         let emit = if bs % 2 == 0 { bs / 2 } else { bs };
-                        cur.extend(std::iter::repeat('\\').take(emit));
+                        cur.extend(std::iter::repeat_n('\\', emit));
                     }
                 }
                 i += bs;
