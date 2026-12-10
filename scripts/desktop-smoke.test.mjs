@@ -9,8 +9,10 @@ import test from "node:test";
 
 import {
   CONTROL,
+  INPUT_SELECTOR,
   PALETTE_KEY,
   PALETTE_SELECTOR,
+  SET_VALUE_SCRIPT,
   keyChordActions,
   parseArgs,
   textActions,
@@ -73,4 +75,18 @@ test("命令面板选择器指向真实占位符", () => {
   // 面板输入框的 placeholder 就是「跳转到文件...」，选择器依赖它判定面板是否打开。
   assert.match(PALETTE_SELECTOR, /跳转到文件/);
   assert.match(PALETTE_SELECTOR, /^input\[placeholder\*=/);
+});
+
+test("SET_VALUE_SCRIPT 必须用原生 setter 并派发 input 事件", () => {
+  // 回归护栏：直接给 el.value 赋值会被 React 受控组件忽略（状态不回退的前提
+  // 是走原生 setter 并派发浏览器级的 input 事件）。有人把它「简化」成赋值
+  // 就会让文字输入断言静默失效，所以这里钉死两个关键片段。
+  assert.match(SET_VALUE_SCRIPT, /Object\.getOwnPropertyDescriptor\(proto, 'value'\)\.set/);
+  assert.match(SET_VALUE_SCRIPT, /dispatchEvent\(new Event\('input'/);
+  assert.doesNotMatch(SET_VALUE_SCRIPT, /^\s*el\.value\s*=/m, "不得退化为直接赋值");
+});
+
+test("INPUT_SELECTOR 覆盖 textarea 与 input", () => {
+  assert.match(INPUT_SELECTOR, /textarea/);
+  assert.match(INPUT_SELECTOR, /input/);
 });

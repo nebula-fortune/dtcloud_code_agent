@@ -18,9 +18,12 @@
 // ## 已验证的能力边界（2026-12 实测）
 //
 //   ✅ 创建会话 / 启动应用 / DOM 查询 / 点击与聚焦 / 快捷键 / 截图
-//   ❌ 字符文本输入：W3C Actions（成对或批量 keyDown/keyUp）与旧版
-//      `/element/{id}/value` 都无法把字符送进 React 受控输入框，value 恒为空。
-//      因此本冒烟**只断言快捷键**，不做填表断言。
+//   ❌ **原生按键**产生的字符：WebDriver 的 keyDown/keyUp（成对或批量）与旧版
+//      `/element/{id}/value` 都无法把字符插进 React 受控输入，value 恒为空。
+//   ✅ **文字输入**：改用 `execute/sync` 走「原生 value setter + 派发 input
+//      事件」——React 的 onChange 依赖原生 input 事件，状态因此真正更新
+//      （实测：输入框显示文本、发送按钮由禁用转为可用）。所以**不需要**在
+//      应用侧暴露任何 test hook，产品代码零改动。
 //
 // ## 用法
 //
@@ -46,6 +49,29 @@ export const PALETTE_KEY = "p";
 
 /** 面板输入框的 CSS 选择器——用它判定「面板是否打开」。 */
 export const PALETTE_SELECTOR = 'input[placeholder*="跳转到文件"]';
+
+/** 可编辑输入框选择器（聊天框等）。 */
+export const INPUT_SELECTOR = 'textarea, input[type="text"], input:not([type])';
+
+/**
+ * 通过「原生 value setter + 派发 input 事件」写入 React 受控输入框。
+ *
+ * 不能直接 `el.value = text`：受控组件的 onChange 只认**原生 setter 写入后由
+ * 浏览器派发的 input 事件**。普通赋值会被 React 忽略（状态不变、重渲染即回退）。
+ * WebDriver 的原生按键之所以失败，也是同一原因——按键没有产生 React 认得的
+ * input 事件。
+ */
+export const SET_VALUE_SCRIPT = `
+  const el = document.querySelector(arguments[0]);
+  if (!el) return { ok: false, why: 'no-input' };
+  const proto = el instanceof HTMLTextAreaElement
+    ? HTMLTextAreaElement.prototype
+    : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+  setter.call(el, arguments[1]);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  return { ok: true, tag: el.tagName, value: el.value };
+`;
 
 export function parseArgs(argv) {
   const options = { app: DEFAULT_APP, out: DEFAULT_OUT, require: false, port: DEFAULT_PORT };
@@ -243,6 +269,43 @@ async function main() {
     }
     steps.push("ctrl-p-opens-palette");
     await shot(page, "2-command-palette");
+
+    // 4) 文字输入（execute/sync 路径）
+    //
+    // 断言方式是「独立回读」：写完文本后另走一次 WebDriver 的 property 读取，
+    // 确认文本真的留在输入框里——只信 execute 的返回值等于自说自话。
+    await page("/actions", "POST", keyChordActions([], "\uE00C")); // Esc 收起面板
+    await new Promise((r) => setTimeout(r, 400));
+
+    const typedText = "desktop-smoke";
+    const typed = await page("/execute/sync", "POST", {
+      script: SET_VALUE_SCRIPT,
+      args: [INPUT_SELECTOR, typedText],
+    });
+    if (!typed.value?.ok) {
+      throw new Error(`写入输入框失败: ${JSON.stringify(typed.value ?? typed).slice(0, 200)}`);
+    }
+
+    const inputs = await page("/elements", "POST", {
+      using: "css selector",
+      value: INPUT_SELECTOR,
+    });
+    const candidateIds = (inputs.value ?? []).map((e) => elementId(e)).filter(Boolean);
+    let readBack = null;
+    for (const id of candidateIds) {
+      const v = await page(`/element/${id}/property/value`);
+      if (v.value === typedText) {
+        readBack = v.value;
+        break;
+      }
+    }
+    if (readBack !== typedText) {
+      throw new Error(
+        `输入框回读不一致：期望 ${typedText}，实际 ${JSON.stringify(readBack)}（共 ${candidateIds.length} 个候选输入框）`,
+      );
+    }
+    steps.push("text-input-via-execute-sync");
+    await shot(page, "3-typed");
 
     console.log("desktop-smoke 通过：");
     for (const step of steps) console.log(`  ✓ ${step}`);
