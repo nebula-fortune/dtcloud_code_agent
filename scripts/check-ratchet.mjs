@@ -47,12 +47,227 @@ const RATCHETS = [
 // ── 计数助手（导出供单测） ──────────────────────────────────────────────────
 
 export function stripRustTestModules(source) {
-  // 约定：测试模块在文件尾部以顶层 `#[cfg(test)]\nmod ...` 出现。只切
-  // "顶格 #[cfg(test)] + 下一行顶格 mod "这一种形态——切多了会把生产代码
-  // 误排除（放宽基线），切少了只是保守多计（方向上永不误报减少）。
-  const match = source.match(/^#\[cfg\(test\)\]\r?\n^mod /m);
-  if (!match) return source;
-  return source.slice(0, match.index);
+  // 逐块移除**顶格** `#[cfg(test)]` 修饰的 `mod`，只删模块体本身，保留其
+  // 前后的全部内容。
+  //
+  // 旧实现是「从第一个顶格 cfg(test) 切到文件尾」。问题：若生产代码出现在
+  // 测试模块**之后**（中段插入测试模块、或测试后又有 impl），那部分会被一起
+  // 排除 → 计数偏低 → 棘轮把基线自动收紧 → 真实债务反而被掩盖。棘轮唯一
+  // 允许的失效方向是「多计」。
+  //
+  // 模块体边界用**Rust 感知的大括号配平**定位：跳过行/块注释（可嵌套）、
+  // 普通字符串与转义、原始字符串 `r#"…"#`（可含顶格 `}`）、字节/字符字面量。
+  // 只用「顶格 `}` 单独成行」做判断会被测试里 `const SRC: &str = r#"…"#`
+  // 这类内嵌代码样例骗到（提前收手 = 测试代码留在计数里 = 假失败）。
+  // 配不平则整块放弃剥离（原样保留 = 多计，安全方向）。
+  const ranges = [];
+  let from = 0;
+  while (from < source.length) {
+    const header = findCfgTestModule(source, from);
+    if (!header) break;
+    const end = moduleEnd(source, header.bodyStart);
+    if (end === null) break;
+    ranges.push([header.attrStart, end]);
+    from = end;
+  }
+  if (ranges.length === 0) return source;
+  let out = "";
+  let cursor = 0;
+  for (const [start, end] of ranges) {
+    out += source.slice(cursor, start);
+    cursor = end;
+  }
+  return out + source.slice(cursor);
+}
+
+/**
+ * 查找从 `from` 起的下一个顶格 `#[cfg(test)] mod …`。
+ * 命中返回 `{ attrStart, bodyStart }`（`bodyStart` 是模块体 `{` 的下标）。
+ */
+function findCfgTestModule(source, from) {
+  const re = /^#\[cfg\(\s*(?:test\b|all\(\s*test\b|any\(\s*test\b)[^\n]*/gm;
+  re.lastIndex = from;
+  let match;
+  while ((match = re.exec(source)) !== null) {
+    const attrStart = match.index;
+    let cursor = scanAttributeEnd(source, attrStart);
+    if (cursor === null) continue;
+    // 跳过属性/注释/空白，直到 `mod`
+    for (;;) {
+      cursor = skipTrivia(source, cursor);
+      if (cursor === null) break;
+      if (source.startsWith("#[", cursor)) {
+        cursor = scanAttributeEnd(source, cursor);
+        if (cursor === null) break;
+        continue;
+      }
+      break;
+    }
+    if (cursor === null) continue;
+    const modMatch = /^mod\s+[A-Za-z_][A-Za-z0-9_]*/.exec(source.slice(cursor, cursor + 256));
+    if (!modMatch) continue;
+    // 只处理带模块体的 `mod X {`；`mod X;`（外部文件）无体可剥。
+    const afterMod = cursor + modMatch[0].length;
+    const rest = skipTrivia(source, afterMod);
+    if (rest === null || source[rest] !== "{") continue;
+    return { attrStart, bodyStart: rest };
+  }
+  return null;
+}
+
+/** 跳过 `#[…]` 属性，返回 `]` 之后的下标。 */
+function scanAttributeEnd(source, attrStart) {
+  if (!source.startsWith("#[", attrStart)) return null;
+  let depth = 0;
+  for (let i = attrStart + 1; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === '"') {
+      const next = skipString(source, i);
+      if (next === null) return null;
+      i = next - 1;
+      continue;
+    }
+    if (ch === "[") depth += 1;
+    else if (ch === "]") {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return null;
+}
+
+/** 跳过空白与注释（行注释、可嵌套块注释）。 */
+function skipTrivia(source, from) {
+  let i = from;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      i += 1;
+      continue;
+    }
+    if (source.startsWith("//", i)) {
+      const nl = source.indexOf("\n", i);
+      i = nl === -1 ? source.length : nl + 1;
+      continue;
+    }
+    if (source.startsWith("/*", i)) {
+      i = skipBlockComment(source, i);
+      if (i === null) return null;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+/** 从 `openBrace` 开始配平大括号，返回模块体结束后的下标（跳过注释与字面量）。 */
+function moduleEnd(source, openBrace) {
+  let depth = 0;
+  let i = openBrace;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === "/" && source[i + 1] === "/") {
+      const nl = source.indexOf("\n", i);
+      i = nl === -1 ? source.length : nl + 1;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "*") {
+      i = skipBlockComment(source, i);
+      if (i === null) return null;
+      continue;
+    }
+    if (ch === "r" || ch === "b" || ch === "c") {
+      const next = skipRawOrByteString(source, i);
+      if (next !== null) {
+        i = next;
+        continue;
+      }
+    }
+    if (ch === '"') {
+      const next = skipString(source, i);
+      if (next === null) return null;
+      i = next;
+      continue;
+    }
+    if (ch === "'") {
+      const next = skipCharLiteral(source, i);
+      i = next === null ? i + 1 : next; // null = 生命周期标注，当普通字符跳过
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+    i += 1;
+  }
+  return null;
+}
+
+/** `r"…"` / `r#"…"#` / `b"…"` / `br#"…"#` / `c"…"` 的结束下标；非此类返回 null。 */
+function skipRawOrByteString(source, from) {
+  let i = from;
+  const isByteLike = source[i] === "b" || source[i] === "c";
+  if (isByteLike) i += 1;
+  if (source[i] === '"') return skipString(source, i); // b"…" / c"…"
+  if (source[i] !== "r") return null;
+  i += 1;
+  let hashes = 0;
+  while (source[i] === "#") {
+    hashes += 1;
+    i += 1;
+  }
+  if (source[i] !== '"') return null;
+  const terminator = `"${"#".repeat(hashes)}`;
+  const end = source.indexOf(terminator, i + 1);
+  return end === -1 ? null : end + terminator.length;
+}
+
+/** 普通字符串的结束下标（处理 `\` 转义）。 */
+function skipString(source, from) {
+  let i = from + 1;
+  while (i < source.length) {
+    if (source[i] === "\\") {
+      i += 2;
+      continue;
+    }
+    if (source[i] === '"') return i + 1;
+    i += 1;
+  }
+  return null;
+}
+
+/** 字符字面量的结束下标；是生命周期标注时返回 null。 */
+function skipCharLiteral(source, from) {
+  if (source[from + 1] === "\\") {
+    let i = from + 2;
+    while (i < source.length && source[i] !== "'") i += 1;
+    return i < source.length ? i + 1 : null;
+  }
+  // 'a'（单字符）
+  if (source[from + 2] === "'" && source[from + 1] !== "'") return from + 3;
+  return null;
+}
+
+/** 可嵌套块注释的结束下标。 */
+function skipBlockComment(source, from) {
+  let depth = 0;
+  let i = from;
+  while (i < source.length) {
+    if (source.startsWith("/*", i)) {
+      depth += 1;
+      i += 2;
+      continue;
+    }
+    if (source.startsWith("*/", i)) {
+      depth -= 1;
+      i += 2;
+      if (depth === 0) return i;
+      continue;
+    }
+    i += 1;
+  }
+  return null;
 }
 
 export function countUnwrapExpect(rustSource) {
