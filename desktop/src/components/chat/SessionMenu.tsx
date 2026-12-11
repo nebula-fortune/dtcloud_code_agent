@@ -3,6 +3,28 @@ import { useTranslation } from "react-i18next";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { useSessions } from "../../hooks/useSessions";
+import { tauriSessionRuntimeList } from "../../lib/tauri";
+
+/**
+ * 运行态 → i18n key。
+ *
+ * `idle` 与未知状态返回 null（不显示徽标）：没有在跑、也没有历史终态时画一个
+ * 「空闲」标签只是噪声。`done`/`failed` 是上一轮的终态，有信息量，保留。
+ */
+export function statusLabelKey(status?: string): string | null {
+  switch (status) {
+    case "running":
+      return "chat.sessions.status.running";
+    case "queued":
+      return "chat.sessions.status.queued";
+    case "done":
+      return "chat.sessions.status.done";
+    case "failed":
+      return "chat.sessions.status.failed";
+    default:
+      return null;
+  }
+}
 
 interface SessionMenuProps {
   /** 当前会话 id（来自 useChat），用于打「当前」徽标。 */
@@ -21,25 +43,36 @@ interface SessionMenuProps {
  * 对标 Codex app / Cursor 2.0 的「thread 列表 + 状态」：一眼看到有哪些会话、
  * 哪个是当前、各自有多少轮，点一下就切过去。
  *
- * 状态徽标只承诺我们真知道的事：
+ * 状态徽标：
  * - `当前` —— 来自后端 `active_session_id`
+ * - `运行中 / 排队中 / 完成 / 失败` —— 来自运行态注册表（`session_runtime_list`）
  * - `更新时间 + 消息数` —— 来自 session_store 的持久化字段
- * 运行中/待审批之类的运行态在 PR3（多线程并行）引入运行态注册表后再补，
- * 现在不假装知道。
  */
 export function SessionMenu({ sessionId, onSwitch, onNew, disabled }: SessionMenuProps) {
   const { t } = useTranslation();
   const { sessions, loading, refresh } = useSessions();
   const [open, setOpen] = useState(false);
+  const [runtimeById, setRuntimeById] = useState<Record<string, string>>({});
   const rootRef = useRef<HTMLDivElement | null>(null);
+
+  // 列表与运行态一起刷新：徽标只是附加信息，拿不到就退化为空（不影响切换）。
+  const refreshAll = useCallback(async () => {
+    await refresh();
+    try {
+      const rows = await tauriSessionRuntimeList();
+      setRuntimeById(Object.fromEntries(rows.map((row) => [row.session_id, row.status])));
+    } catch {
+      setRuntimeById({});
+    }
+  }, [refresh]);
 
   const toggle = useCallback(() => {
     setOpen((prev) => {
       const next = !prev;
-      if (next) void refresh();
+      if (next) void refreshAll();
       return next;
     });
-  }, [refresh]);
+  }, [refreshAll]);
 
   // 点击外部 / Esc 关闭
   useEffect(() => {
@@ -137,6 +170,20 @@ export function SessionMenu({ sessionId, onSwitch, onNew, disabled }: SessionMen
                         {t("chat.sessions.current")}
                       </span>
                     )}
+                    {(() => {
+                      const statusKey = statusLabelKey(runtimeById[session.id]);
+                      if (!statusKey) return null;
+                      const running = runtimeById[session.id] === "running";
+                      return (
+                        <span
+                          data-testid="session-status"
+                          data-status={runtimeById[session.id]}
+                          className={`shrink-0 text-[9px] ${running ? "text-primary" : "text-muted"}`}
+                        >
+                          {t(statusKey)}
+                        </span>
+                      );
+                    })()}
                   </span>
                   <span className="text-[10px] text-muted">
                     {session.updated_at} · {session.message_count} {t("chat.sessions.messages")}
