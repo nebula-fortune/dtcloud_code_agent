@@ -127,6 +127,12 @@ impl Tool for Grep {
 
         let base = args.path.unwrap_or_else(|| ".".to_string());
 
+        // 全盘范围会灌进海量无关命中并把会话卡住；workspace-write 下沙箱会拦，
+        // 但 --yolo 下没有这层保护，所以工具自身也要拒绝（omp 19.3.0 同款策略）。
+        if let Some(reason) = dtcloud_code_core::util::filesystem_root_scope_rejection(&base) {
+            return Err(dtcloud_code_core::error::CoreError::ToolError(reason));
+        }
+
         //档B remote workspace: `grep -rnE` over SSH. `-r` walks recursively
         // (matching the local search_dir walk), `-n` prints line numbers,
         // `-E` accepts POSIX ERE (the same syntax the agent writes). Context
@@ -308,6 +314,18 @@ mod tests {
         ));
         std::fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    /// 检索范围被指到文件系统根时直接拒绝，并给出缩窄建议。
+    #[tokio::test]
+    async fn grep_rejects_filesystem_root_scope() {
+        let err = Grep::new()
+            .execute(serde_json::json!({ "pattern": "x", "path": "/" }))
+            .await
+            .expect_err("root scope must be rejected");
+        let msg = err.to_string();
+        assert!(msg.contains("filesystem root"), "got: {msg}");
+        assert!(msg.contains("拒绝"), "应给出可执行的缩窄建议, got: {msg}");
     }
 
     #[tokio::test]

@@ -252,6 +252,11 @@ Default is preview-only — pass apply=true to write. Pass expect_tag from your 
             ..args
         };
         let path_str = args.path.clone();
+
+        // 与检索类工具同策略：拒绝把改写目标指到文件系统根。
+        if let Some(reason) = dtcloud_code_core::util::filesystem_root_scope_rejection(&path_str) {
+            return Err(CoreError::ToolError(reason));
+        }
         let pattern_str = args.pattern.clone();
         let apply = args.apply;
         let meta = tokio::fs::metadata(&path_str)
@@ -363,6 +368,16 @@ mod tests {
             .unwrap()
             .extend(extra.as_object().cloned().unwrap());
         AstEdit.execute(args).await.map_err(|e| e.to_string())
+    }
+
+    /// 改写目标指到文件系统根：在读文件之前就拒绝。
+    #[tokio::test]
+    async fn rejects_filesystem_root_target() {
+        let err = AstEdit
+            .execute(json!({ "path": "/", "pattern": PATTERN, "replacement": REPLACEMENT }))
+            .await
+            .expect_err("root target must be rejected");
+        assert!(err.to_string().contains("filesystem root"), "got: {err}");
     }
 
     #[tokio::test]

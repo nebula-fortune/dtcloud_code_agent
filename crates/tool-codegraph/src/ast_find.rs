@@ -364,6 +364,11 @@ Returns path + 1-based line/column + byte offsets + captures; paginate with offs
 
         let limit = args.limit.clamp(1, MAX_LIMIT);
         let root = args.root.clone().unwrap_or_else(|| ".".to_string());
+
+        // 全盘 AST 扫描比 grep 更贵（每文件都要 parse）：同样拒绝根范围。
+        if let Some(reason) = dtcloud_code_core::util::filesystem_root_scope_rejection(&root) {
+            return Err(CoreError::ToolError(reason));
+        }
         let exts = ext_set(lang_filter);
         let mut files = Vec::new();
         let mut files_truncated = false;
@@ -440,6 +445,15 @@ mod tests {
             .unwrap()
             .extend(extra.as_object().cloned().unwrap());
         AstFind.execute(args).await
+    }
+
+    /// 全盘 AST 扫描比 grep 更贵（每文件都要 parse）：根范围一律拒绝。
+    #[tokio::test]
+    async fn rejects_filesystem_root_scope() {
+        let err = run(json!({ "root": "/" }))
+            .await
+            .expect_err("root scope must be rejected");
+        assert!(err.to_string().contains("filesystem root"), "got: {err}");
     }
 
     #[tokio::test]

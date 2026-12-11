@@ -19,7 +19,10 @@ pub use atomic::{atomic_write, atomic_write_with_mode};
 pub use base64::base64_encode;
 pub use env::safe_env_subset;
 pub use image::{read_image_base64, ImageAttachmentData};
-pub use paths::{dtcloud_data_dir, dtcloud_data_dir_or_temp, home_dir, normalize_display_path};
+pub use paths::{
+    dtcloud_data_dir, dtcloud_data_dir_or_temp, filesystem_root_scope_rejection, home_dir,
+    normalize_display_path,
+};
 pub use redact::redact_secrets;
 
 /// Test-only: serialize tests that must mutate the process-global cwd via
