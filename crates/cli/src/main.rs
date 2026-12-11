@@ -307,6 +307,10 @@ enum Commands {
         #[command(subcommand)]
         action: commands::mcp_cmd::McpAction,
     },
+    /// Serve the Agent Client Protocol (ACP) over stdio so external hosts
+    /// (Orca, Zed, JetBrains, Neovim, Emacs) can drive this agent as a chat.
+    /// stdout carries protocol only; logs go to stderr.
+    Acp,
     /// Manage trusted workspace directories (add/list).
     Trust {
         #[command(subcommand)]
@@ -820,6 +824,16 @@ async fn main() -> anyhow::Result<()> {
         Some(Commands::Daemon { command }) => commands::daemon::run(command).await?,
         Some(Commands::Plugin { action }) => commands::plugin::run(action).await?,
         Some(Commands::Mcp { action }) => commands::mcp_cmd::run(action).await?,
+        Some(Commands::Acp) => {
+            commands::acp_serve::serve(
+                cli.model.as_deref(),
+                cli.max_steps,
+                cli.yolo,
+                cli.sandbox,
+                cli.ask_for_approval,
+            )
+            .await?
+        }
         Some(Commands::Trust { action }) => commands::trust_cmd::run(action)?,
         Some(Commands::Feishu {
             addr,
