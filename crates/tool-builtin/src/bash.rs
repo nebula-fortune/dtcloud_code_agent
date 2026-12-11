@@ -243,6 +243,22 @@ fn normalize_bare_ampersand(cmd: &str) -> String {
             i += ch.len_utf8();
             continue;
         }
+        // Rule 0：重定向里的 `&` 不是命令分隔符，原样保留。
+        //
+        // `2>&1` / `>&2` / `<&0`（前一字节是 `>` 或 `<`）与 `&>` / `&>>`
+        // （后一字节是 `>`）都是**合法重定向**。把它们改写成 `&&` 会让 shell
+        // 直接语法错——实测 `python3 -m unittest discover -v 2>&1` 被改成了
+        // `2>&&1`，bash 报「未预期的记号 &」。
+        if i > 0 && matches!(bytes[i - 1], b'>' | b'<') {
+            out.push('&');
+            i += 1;
+            continue;
+        }
+        if bytes.get(i + 1) == Some(&b'>') {
+            out.push('&');
+            i += 1;
+            continue;
+        }
         // Rule 1: adjacent '&' in input.
         if i > 0 && bytes[i - 1] == b'&' {
             out.push('&');
@@ -1091,6 +1107,32 @@ mod tests {
         assert_eq!(
             normalize_bare_ampersand("make build && make test"),
             "make build && make test"
+        );
+    }
+
+    /// 回归：shell 重定向里的 `&` 是语法成分，不是分隔符。
+    ///
+    /// 实测事故：`python3 -m unittest discover -v 2>&1` 被改写成 `2>&&1`，
+    /// bash 报「未预期的记号 &」，模型得多花一轮重试。
+    #[test]
+    fn normalize_preserves_shell_redirections() {
+        assert_eq!(
+            normalize_bare_ampersand("python3 -m unittest discover -v 2>&1"),
+            "python3 -m unittest discover -v 2>&1"
+        );
+        assert_eq!(normalize_bare_ampersand("cmd >&2"), "cmd >&2");
+        assert_eq!(normalize_bare_ampersand("cmd <&0"), "cmd <&0");
+        assert_eq!(normalize_bare_ampersand("cmd &>out.log"), "cmd &>out.log");
+        assert_eq!(normalize_bare_ampersand("cmd &>>out.log"), "cmd &>>out.log");
+        // 重定向之后若还有真正的「自然语言 and」，那个仍然要改写。
+        assert_eq!(
+            normalize_bare_ampersand("make 2>&1 & make test"),
+            "make 2>&1 && make test"
+        );
+        // 与中文参数共存互不影响。
+        assert_eq!(
+            normalize_bare_ampersand("python3 脚本.py 参数 2>&1"),
+            "python3 脚本.py 参数 2>&1"
         );
     }
 
