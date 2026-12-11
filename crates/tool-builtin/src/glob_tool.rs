@@ -77,6 +77,11 @@ impl Tool for Glob {
         })?;
 
         let base = args.path.unwrap_or_else(|| ".".to_string());
+
+        // 与 grep 同策略：拒绝把 glob 锚在文件系统根上（详见 util::paths）。
+        if let Some(reason) = dtcloud_code_core::util::filesystem_root_scope_rejection(&base) {
+            return Err(dtcloud_code_core::error::CoreError::ToolError(reason));
+        }
         let pattern = args.pattern;
 
         //档B remote workspace: `find base -name pattern`. `find` walks recursively
@@ -184,6 +189,16 @@ mod tests {
         ));
         std::fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    /// 与 grep 同策略：锚在文件系统根上的 glob 一律拒绝。
+    #[tokio::test]
+    async fn glob_rejects_filesystem_root_scope() {
+        let err = Glob::new()
+            .execute(serde_json::json!({ "pattern": "*.rs", "path": "/" }))
+            .await
+            .expect_err("root scope must be rejected");
+        assert!(err.to_string().contains("filesystem root"), "got: {err}");
     }
 
     #[tokio::test]

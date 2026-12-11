@@ -105,3 +105,117 @@ pub fn normalize_display_path(path: &Path) -> String {
     let s = path.display().to_string();
     strip_verbatim_prefix(&s).unwrap_or(s)
 }
+
+/// 检索类工具拒绝「解析到文件系统根」的搜索范围。
+///
+/// 模型偶尔给出 `/`、`/usr/..`、`../../..` 之类把范围放大到整个磁盘的参数。
+/// `workspace-write` 下沙箱会拦，但 `danger-full-access`（`--yolo`）下没有这层
+/// 保护——一次全盘 `grep` 能把会话卡住几分钟，还灌进海量无关命中。
+///
+/// 判定发生在**解析之后**：`/usr/..` 与足够深的 `../../..` 都会折叠到根。
+/// 路径不存在时退化为词法规约，保证这类参数仍被识别。
+///
+/// 返回 `Some(拒绝原因)` 表示应拒绝；`None` 表示放行（空参数交给调用方按
+/// 默认值处理）。
+#[must_use]
+pub fn filesystem_root_scope_rejection(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = Path::new(trimmed);
+    // 先尽量 canonicalize（吃掉符号链接与 `..`）；失败时用词法规约兜底，
+    // 这样 `/usr/..` 即使不可访问也能识别为根。
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| lexical_absolute(path));
+    if !is_filesystem_root(&resolved) {
+        return None;
+    }
+    Some(format!(
+        "refusing to search the filesystem root ({}): it would scan the whole disk, \
+         flood the result with unrelated matches, and stall the session.\n\
+         拒绝在整个文件系统根 ({}) 上搜索。请把 path 缩小到具体目录（例如项目子目录），\
+         或先用 ls / glob 定位目标文件再对该路径检索。",
+        resolved.display(),
+        resolved.display()
+    ))
+}
+
+/// 路径是否就是文件系统根：Unix 的 `/`，Windows 的 `C:\`。
+fn is_filesystem_root(path: &Path) -> bool {
+    let mut components = path.components();
+    match components.next() {
+        Some(std::path::Component::RootDir) => components.next().is_none(),
+        Some(std::path::Component::Prefix(_)) => {
+            matches!(components.next(), Some(std::path::Component::RootDir))
+                && components.next().is_none()
+        }
+        _ => false,
+    }
+}
+
+/// 词法规约：按 cwd 展开相对路径并消掉 `.` / `..`，不做任何 fs 访问。
+fn lexical_absolute(path: &Path) -> PathBuf {
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from(std::path::MAIN_SEPARATOR.to_string()))
+            .join(path)
+    };
+    let mut out = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    #[test]
+    fn filesystem_root_itself_is_rejected() {
+        assert!(filesystem_root_scope_rejection("/").is_some());
+    }
+
+    #[test]
+    fn root_reached_through_dotdot_is_rejected() {
+        assert!(filesystem_root_scope_rejection("/usr/..").is_some());
+        assert!(filesystem_root_scope_rejection("/etc/../..").is_some());
+    }
+
+    #[test]
+    fn deep_relative_escape_is_rejected() {
+        // 从当前目录往上走到根：层数按 cwd 深度推算，避免依赖具体检出位置。
+        let depth = std::env::current_dir()
+            .map(|cwd| cwd.components().count())
+            .unwrap_or(4);
+        let escape = "../".repeat(depth + 1);
+        assert!(
+            filesystem_root_scope_rejection(&escape).is_some(),
+            "足够深的 ../ 应被识别为根: {escape}"
+        );
+    }
+
+    #[test]
+    fn ordinary_scopes_pass() {
+        assert!(filesystem_root_scope_rejection(".").is_none());
+        assert!(filesystem_root_scope_rejection("src").is_none());
+        assert!(filesystem_root_scope_rejection("crates/core").is_none());
+        assert!(filesystem_root_scope_rejection("/tmp").is_none());
+        assert!(filesystem_root_scope_rejection("").is_none());
+    }
+
+    #[test]
+    fn is_filesystem_root_matches_only_the_root() {
+        assert!(is_filesystem_root(Path::new("/")));
+        assert!(!is_filesystem_root(Path::new("/tmp")));
+        assert!(!is_filesystem_root(Path::new(".")));
+    }
+}
