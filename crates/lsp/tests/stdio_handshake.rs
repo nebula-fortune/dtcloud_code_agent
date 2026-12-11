@@ -12,6 +12,10 @@
 //! 假服务器为什么靠 PATH 注入而不是绝对路径：`LanguageServer::command` 是
 //! `&'static str`（服务器表在编译期固定），而 `require_on_path` 正是扫 `$PATH`
 //! 定位可执行文件——把临时目录前置进 PATH 即可，无需改生产代码。
+//!
+//! Windows 的 PATH 查找要求可执行文件带扩展名（.exe/.cmd…），无扩展名的
+//! shebang 脚本无法被 CreateProcess 启动，因此整个用例只在 Unix 上成立。
+#![cfg(unix)]
 
 use dtcloud_code_lsp::client::LspClient;
 use dtcloud_code_lsp::detect::LanguageServer;

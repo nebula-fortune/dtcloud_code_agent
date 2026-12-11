@@ -259,6 +259,7 @@ mod tests {
         assert!(symlink_refusal("p.txt", &plain).is_none());
     }
 
+    #[cfg(unix)]
     fn mode_of(path: &Path) -> u32 {
         use std::os::unix::fs::PermissionsExt;
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777

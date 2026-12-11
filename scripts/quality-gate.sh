@@ -62,19 +62,34 @@ fi
 #（能刷新 DB）；失败时回落 --offline（缓存库全量校验，语义不减，仅
 # 可能滞后最新公告），并在输出中显著标注要求人工知悉。
 #
-# 参数位置敏感（cargo-deny 0.19 起）：
+# 参数位置敏感：
 #   - `--manifest-path` / `--offline` 是**全局**选项，必须位于子命令之前；
-#   - `--config` 是 **`check` 的子命令选项**，必须位于 `check` 之后。
-# 旧写法把两者混进同一个 "$@" 放在 check 之前，0.19 会对 desktop/probe
-# 两份清单报 `unexpected argument '--config'`——该错误随后被离线回落分支
-# 吞掉，表现为「检查通过」但实际什么都没验。
+#   - `--config` 的位置**跨版本不同**：0.19 是 `check` 的子命令选项，0.22 又
+#     移回全局选项（写在 `check` 之后会 `unexpected argument '--config'`）。
+# 写死任一种都会让另一版本上的三条 deny 检查整体失效（参数解析错误被下面的
+# 离线回落吞掉，表现为「检查通过」而实际什么都没验）。这里探测一次，两种
+# 布局各用各的位置。
 #
 # 用法：deny_check [manifest-path] [config-path]
+deny_config_after_check=""
+
+# 用退出码而不是 `| grep -q`：grep 命中即退出会关闭管道，cargo-deny 收到
+# SIGPIPE，在 `set -o pipefail` 下这条管道被判为失败，探测随之误判。
+if cargo deny check --config /dev/null --help >/dev/null 2>&1; then
+    deny_config_after_check="1"
+fi
+
 deny_check() {
     local manifest="${1:-}" config="${2:-}"
     local -a global=() check_opts=()
     [[ -n "$manifest" ]] && global=(--manifest-path "$manifest")
-    [[ -n "$config" ]] && check_opts=(--config "$config")
+    if [[ -n "$config" ]]; then
+        if [[ -n "$deny_config_after_check" ]]; then
+            check_opts=(--config "$config")
+        else
+            global+=(--config "$config")
+        fi
+    fi
     if ! cargo deny "${global[@]}" check "${check_opts[@]}" advisories licenses bans sources; then
         echo "WARN: cargo deny 联网运行失败——回落离线缓存 advisory-db（检查语义不变，公告库可能滞后，建议网络恢复后重跑刷新）" >&2
         cargo deny --offline "${global[@]}" check "${check_opts[@]}" advisories licenses bans sources
