@@ -31,6 +31,8 @@ use dtcloud_code_core::agent::{Agent, AgentConfig, StreamEvent};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
+mod updates;
+
 /// 对齐的 ACP 协议版本（dsh acp 实测返回 1）。
 const PROTOCOL_VERSION: u64 = 1;
 
@@ -311,38 +313,80 @@ async fn forward_updates<W>(
 where
     W: AsyncWrite + Unpin,
 {
+    let mut projector = updates::UpdateProjector::new(message_id);
     let mut summary = None;
-    while let Some(event) = rx.recv().await {
-        let update = match event {
-            StreamEvent::TextDelta(text) if !text.is_empty() => json!({
-                "sessionUpdate": "agent_message_chunk",
-                "messageId": message_id,
-                "content": { "type": "text", "text": text }
-            }),
-            StreamEvent::ReasoningDelta(text) if !text.is_empty() => json!({
-                "sessionUpdate": "agent_thought_chunk",
-                "messageId": message_id,
-                "content": { "type": "text", "text": text }
-            }),
-            // TurnSummary 不单独发通知，作为 prompt 响应的 usage 回给宿主
-            // （ACP 的 usage 需要 totalTokens/inputTokens/outputTokens 三个必填数）。
-            StreamEvent::TurnSummary(turn) => {
-                summary = Some(turn);
-                continue;
+    // 内容不满阈值时靠 ticker 兜底冲出，避免长尾一段字卡到 turn 结束才出现。
+    let mut ticker = tokio::time::interval(updates::FLUSH_INTERVAL);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    ticker.tick().await; // interval 的第一次 tick 立即可用，先消费掉
+
+    loop {
+        tokio::select! {
+            // biased：事件优先于 ticker，保证同一批事件的顺序不被定时器插队。
+            biased;
+            incoming = rx.recv() => {
+                let Some(event) = incoming else { break };
+                let out = match event {
+                    StreamEvent::TextDelta(text) => {
+                        projector.push(updates::ChunkKind::Message, &text)
+                    }
+                    StreamEvent::ReasoningDelta(text) => {
+                        projector.push(updates::ChunkKind::Thought, &text)
+                    }
+                    StreamEvent::ToolCall { name, id, arguments } => {
+                        let mut batch = projector.flush();
+                        batch.push(updates::tool_call_update(&name, &id, &arguments));
+                        batch
+                    }
+                    StreamEvent::ToolResult { name, id, result, success } => {
+                        let mut batch = projector.flush();
+                        batch.push(updates::tool_result_update(&name, &id, &result, success));
+                        batch
+                    }
+                    // TurnSummary 不单独发通知，作为 prompt 响应的 usage 回给宿主
+                    // （ACP 的 usage 需要 totalTokens/inputTokens/outputTokens 三个必填数）。
+                    StreamEvent::TurnSummary(turn) => {
+                        summary = Some(turn);
+                        continue;
+                    }
+                    StreamEvent::Done => {
+                        let _ = emit_updates(writer, session_id, projector.flush()).await;
+                        break;
+                    }
+                    _ => continue,
+                };
+                if !emit_updates(writer, session_id, out).await {
+                    break;
+                }
             }
-            StreamEvent::Done => break,
-            _ => continue,
-        };
+            _ = ticker.tick(), if projector.has_pending() => {
+                if !emit_updates(writer, session_id, projector.flush()).await {
+                    break;
+                }
+            }
+        }
+    }
+    // 通道关闭时可能还有积压（例如取消路径没有 Done）：补冲一次。
+    let _ = emit_updates(writer, session_id, projector.flush()).await;
+    summary
+}
+
+/// 写一批 update；返回 false 表示传输已断（调用方应停止继续读事件）。
+async fn emit_updates<W>(writer: &mut W, session_id: &str, updates: Vec<Value>) -> bool
+where
+    W: AsyncWrite + Unpin,
+{
+    for update in updates {
         let note = json!({
             "jsonrpc": "2.0",
             "method": "session/update",
             "params": { "sessionId": session_id, "update": update }
         });
         if write_message(writer, &note).await.is_err() {
-            break;
+            return false;
         }
     }
-    summary
+    true
 }
 
 /// turn 聚合 → ACP `usage`（三个必填计数；缓存/思考 token 该版本非必需，先不填）。
@@ -579,6 +623,58 @@ mod tests {
         drop(client_write);
         drop(lines);
         let _ = timeout(Duration::from_secs(10), server_task).await;
+    }
+
+    /// 转发级端到端：文本先出、工具卡片按 tool_call → tool_call_update 顺序，
+    /// 且工具事件前会把积压文本冲出去（否则宿主先看到卡片、后看到上下文）。
+    #[tokio::test]
+    async fn forward_updates_orders_text_before_tool_cards() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        tx.send(StreamEvent::TextDelta("checking".into()))
+            .expect("send text");
+        tx.send(StreamEvent::ToolCall {
+            name: "read_file".into(),
+            id: "call-1".into(),
+            arguments: "{\"path\":\"a.txt\"}".into(),
+        })
+        .expect("send tool_call");
+        tx.send(StreamEvent::ToolResult {
+            name: "read_file".into(),
+            id: "call-1".into(),
+            result: "file body".into(),
+            success: true,
+        })
+        .expect("send tool_result");
+        tx.send(StreamEvent::Done).expect("send done");
+        drop(tx);
+
+        let mut sink: Vec<u8> = Vec::new();
+        let summary = forward_updates(&mut rx, &mut sink, "sess-1", "turn-1").await;
+        assert!(summary.is_none(), "没有 TurnSummary 时返回 None");
+
+        let text = String::from_utf8(sink).expect("utf8");
+        let updates: Vec<Value> = text
+            .lines()
+            .map(|line| {
+                let msg: Value = serde_json::from_str(line).expect("json");
+                assert_eq!(msg["method"], "session/update");
+                assert_eq!(msg["params"]["sessionId"], "sess-1");
+                msg["params"]["update"].clone()
+            })
+            .collect();
+
+        assert_eq!(
+            updates.len(),
+            3,
+            "文本 + tool_call + tool_call_update: {updates:?}"
+        );
+        assert_eq!(updates[0]["sessionUpdate"], "agent_message_chunk");
+        assert_eq!(updates[0]["content"]["text"], "checking");
+        assert_eq!(updates[1]["sessionUpdate"], "tool_call");
+        assert_eq!(updates[1]["toolCallId"], "call-1");
+        assert_eq!(updates[1]["kind"], "read");
+        assert_eq!(updates[2]["sessionUpdate"], "tool_call_update");
+        assert_eq!(updates[2]["status"], "completed");
     }
 
     #[test]
