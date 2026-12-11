@@ -16,6 +16,9 @@ pub fn run() {
             // 启动时恢复上次打开的项目路径（在 desktop/mobile 都执行，
             // 实际写入只在 set_project_path 时发生）。
             commands::restore_last_project_path();
+            // 事件信封要标注会话 id（前端按会话路由），信封在序列化时统一注入，
+            // 因此这里只需把唯一的 AppHandle 记下来。
+            commands::remember_app_handle(app.handle());
 
             // 显式设置窗口图标：Linux dev 模式没有 .desktop 入口，
             // 不设置则任务栏回退为 WebKit 默认图标，与应用内品牌图标不一致。

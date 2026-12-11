@@ -70,6 +70,8 @@ export interface EditorTab {
 export interface ChatEvent {
   event_type: import("@dtcloud/shared-ui/types/chat").ChatStreamEvent["type"];
   data: string;
+  /** 事件所属会话；后端信封统一注入。缺失时（老后端/共享 daemon）按「无路由信息」处理。 */
+  session_id?: string;
 }
 
 // 模型配置类型已下沉 shared-ui（desktop/webui 共用），此处 re-export 保持既有导入路径兼容。
