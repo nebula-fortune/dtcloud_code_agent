@@ -6,6 +6,7 @@ mod apply_patch;
 mod ask_user;
 mod auto_fix;
 mod bash;
+pub mod bg_registry;
 mod browser_tool;
 mod change_dir;
 mod check_quota;

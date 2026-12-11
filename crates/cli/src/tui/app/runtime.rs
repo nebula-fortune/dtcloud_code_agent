@@ -276,6 +276,8 @@ impl TuiRuntime {
                 break;
             }
         }
+        // 退出前把仍存活的后台任务报出来（只报告，不终止）。
+        dtcloud_code_tool_builtin::bg_registry::report_surviving();
         Ok(())
     }
 

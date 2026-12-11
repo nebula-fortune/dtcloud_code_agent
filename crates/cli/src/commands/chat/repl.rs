@@ -983,6 +983,9 @@ pub(super) async fn run_repl(
 
     // LSP 池收口：REPL 退出前优雅关全部 server 子进程（防孤儿泄漏）。
     dtcloud_code_tool_builtin::shutdown_lsp_pool().await;
+    // 后台任务只报告不终止：pid 契约上归调用方，静默杀掉会砸掉「留 dev
+    // server 给用户手动验证」这类用法；这里只让「起过什么」不再静默。
+    dtcloud_code_tool_builtin::bg_registry::report_surviving();
     Ok(())
 }
 

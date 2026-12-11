@@ -748,6 +748,11 @@ impl Bash {
             Some(p) => p.clone(),
             None => "<no log: $HOME unset>".to_string(),
         };
+        // 登记（只记录、不终止）：退出时把仍存活的后台任务报给用户，避免
+        // 「agent 起过什么」在长会话里彻底失忆。命令预览在这里就取好——后面
+        // 它被 move 进 spawn 闭包了。
+        let command_preview = preview_command(command);
+        let log_for_registry = log_path_opt.clone();
 
         let cmd_for_spawn = command.to_string();
         // 后台受限路径需要 policy；仅在 Windows 沙箱路径消费（Linux 走下方
@@ -862,10 +867,28 @@ impl Bash {
             ))
         })?;
 
+        // 登记成功启动的后台任务（仅记录，不做任何终止）。
+        crate::bg_registry::register(crate::bg_registry::BackgroundJob {
+            pid,
+            command: command_preview,
+            log: log_for_registry,
+        });
+
         Ok(format!(
             "Started in background.\npid: {pid}\nlog: {log_path_display}\nFollow output with: tail -f {log_path_display}"
         ))
     }
+}
+
+/// 把命令压成单行并截断，作为登记表里的「这是哪条命令」。
+fn preview_command(command: &str) -> String {
+    const MAX: usize = 120;
+    let single_line: String = command.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single_line.chars().count() <= MAX {
+        return single_line;
+    }
+    let truncated: String = single_line.chars().take(MAX).collect();
+    format!("{truncated}…")
 }
 
 // setsid(2) 将子进程脱离控制终端。内联声明以避免为单次调用引入 libc crate。

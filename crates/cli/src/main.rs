@@ -912,6 +912,10 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
+    // 统一在这里上报仍存活的后台任务：run 这类一次性命令没有独立退出钩子，
+    // repl / TUI 已各自报过的情况由 bg_registry 的一次性守卫去重。
+    dtcloud_code_tool_builtin::bg_registry::report_surviving();
+
     Ok(())
 }
 
