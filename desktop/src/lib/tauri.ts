@@ -70,10 +70,12 @@ export const tauriChatSend = (
   message: string,
   mode: "build" | "plan" = "build",
   expectedWorkspaceFingerprint?: string,
+  sessionId?: string,
 ) => invoke<void>("chat_send", {
   message,
   mode,
   expectedWorkspaceFingerprint: expectedWorkspaceFingerprint ?? null,
+  sessionId: sessionId ?? null,
 });
 
 export const tauriChatRegenerate = (mode: "build" | "plan" = "build") =>

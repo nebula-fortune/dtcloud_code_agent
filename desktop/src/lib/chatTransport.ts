@@ -135,6 +135,7 @@ export function createTauriChatTransport(
             message,
             meta?.mode ?? getDefaultMode(),
             meta?.expectedWorkspaceFingerprint,
+            sessionId,
           ),
         signal,
         sessionId,
