@@ -111,6 +111,16 @@ export const tauriSessionNew = () => invoke<string>("session_new");
 
 export const tauriActiveSessionId = () => invoke<string>("active_session_id");
 
+/** 会话运行态：并行下前端据此显示「运行中 / 排队中 / 完成 / 失败」。 */
+export interface SessionRuntimeDto {
+  session_id: string;
+  status: "idle" | "running" | "queued" | "done" | "failed";
+  elapsed_secs: number | null;
+}
+
+export const tauriSessionRuntimeList = () =>
+  invoke<SessionRuntimeDto[]>("session_runtime_list");
+
 // ── Daemon 连接模式（M4，RFC §D3 Desktop 行）──
 export const tauriGetDaemonConnectionMode = () =>
   invoke<string>("get_daemon_connection_mode");

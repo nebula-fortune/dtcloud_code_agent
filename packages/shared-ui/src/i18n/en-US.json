@@ -27,7 +27,13 @@
       "loading": "Loading…",
       "empty": "No saved sessions yet",
       "untitled": "Untitled session",
-      "messages": "messages"
+      "messages": "messages",
+      "status": {
+        "running": "Running",
+        "queued": "Queued",
+        "done": "Done",
+        "failed": "Failed"
+      }
     },
     "thinking": "Thinking {{time}}",
     "turnStatus": {

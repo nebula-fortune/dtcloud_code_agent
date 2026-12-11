@@ -27,7 +27,13 @@
       "loading": "加载中…",
       "empty": "还没有历史会话",
       "untitled": "未命名会话",
-      "messages": "条消息"
+      "messages": "条消息",
+      "status": {
+        "running": "运行中",
+        "queued": "排队中",
+        "done": "已完成",
+        "failed": "失败"
+      }
     },
     "thinking": "思考中 {{time}}",
     "turnStatus": {
