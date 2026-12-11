@@ -1,15 +1,17 @@
 # Batch 14 RFC：ACP 服务端出口——让 dtcode 被 Orca / Zed / JetBrains / Neovim、Emacs 驱动
 
-> 状态：**提案（待拍板）**。来源：自家计划
+> 状态：**提案（待拍板）**；S1 骨架已实现（!268）。P1/P2/P4 已由 S1 取证关闭
+> （见 §7），剩余 P3/P5 待宿主联调（S5）。来源：自家计划
 > [coding_agent_product_optimization_2026-10.md](coding_agent_product_optimization_2026-10.md) Batch 8 首条
 > 「ACP 适配器——一次接入 Zed/JetBrains/Neovim/Emacs，不自研 fork 先行 | 24h」；
 > 触发点是 2026-12-11 的 Orca 接入调研（Orca 只认内置 agent 目录，dtcode 既不在
 > 目录里、也没有 ACP 会话面，只能当终端跑）。
 >
-> 本仓现状锚点经实读核验（2026-12-11，master `6d26e197`）。协议面证据来自
-> Orca 1.4.304 安装包内的 ACP 客户端实现（`app.asar` 实检），**不是**官方 spec
-> 原文——本机网络受限拉不到 agentclientprotocol.com，S1 必须以官方 spec 复核
-> （见 §7 待证项 P1）。
+> 本仓现状锚点经实读核验（2026-12-11，master `6d26e197`）。协议面证据有两处
+> 本机来源：Orca 1.4.304 安装包内的 ACP 客户端实现（`app.asar` 实检），以及
+> dsh 安装包内的 `@deepseek-ai/dsh-acp`（MIT，含 TypeScript 源码）与官方
+> `@agentclientprotocol/sdk` 的 zod schema；另用 dsh 的 `acp` profile 做了一次
+> 真实握手。官方 spec 站点本机不可达，但 SDK 即规范的机器可读实现。
 
 ## 1. 问题
 
@@ -32,7 +34,7 @@ TUI"（`orca terminal create --command "dtcode chat"`），拿不到结构化的
 流式卡片、权限往返。反过来，接入 ACP 也顺带把"会话协议"这一层标准化了——
 以后接任何宿主都只写一遍。
 
-## 2. 上游语义（ACP，按 Orca 内置客户端实检）
+## 2. 上游语义（ACP，按 Orca / dsh 的本机实现实检）
 
 ACP = JSON-RPC 2.0，宿主是 client、我们是 agent（**方向与 MCP 相反**：MCP 里我们
 是 server 出工具，ACP 里我们是 server 出会话）。Orca 包里出现的方法名：
@@ -40,8 +42,8 @@ ACP = JSON-RPC 2.0，宿主是 client、我们是 agent（**方向与 MCP 相反
 | 类别 | 方法 | 说明 |
 | --- | --- | --- |
 | 必需 | `initialize` | 版本协商 + `agentCapabilities`（loadSession / promptCapabilities / mcpCapabilities） |
-| 必需 | `session/new` | 建会话，返回 `sessionId`（较新版本还带 `models` / `modes`） |
-| 必需 | `session/prompt` | 一次 turn；响应带 `stopReason`（end_turn / max_tokens / refusal / cancelled，取值待 P4 复核） |
+| 必需 | `session/new` | 建会话，返回 `sessionId` + `configOptions`；`modes` 是 schema 里另一个可选字段（早期推断的「`models`/`modes`」已证伪） |
+| 必需 | `session/prompt` | 一次 turn；响应带 `stopReason`（值域 end_turn / max_tokens / max_turn_requests / refusal / cancelled）与可选 `usage` |
 | 必需 | `session/update` | **通知**（无 id），agent→client 的流式事件 |
 | 必需 | `session/request_permission` | 权限请求，client 回选中的 `optionId` |
 | 必需 | `session/cancel` | 取消当前 turn |
@@ -53,10 +55,11 @@ ACP = JSON-RPC 2.0，宿主是 client、我们是 agent（**方向与 MCP 相反
 `agent_message_chunk`、`agent_thought_chunk`、`tool_call`、`tool_call_update`、
 `plan`、`available_commands_update`、`current_mode_update`、`session_info_update`。
 
-`session/request_permission` 的选项 kind 按 spec 是 `allow_once` / `allow_always` /
-`reject_once` / `reject_always` 四种（本地只验到方法名，kind 取值待 P4 复核）；
-与本仓 `Approval` 的四个变体结构上四对四，但 `AllowSession` / `AllowAlways`
-通常都落到 `allow_always`，或拆成两个 optionId 由宿主展示——映射在 S3 定稿。
+`session/request_permission` 的选项 kind 有四种（`allow_once` / `allow_always` /
+`reject_once` / `reject_always`），响应是 `{outcome:"selected", optionId}` 或
+`{outcome:"cancelled"}`。**dsh 只发 `allow_once` / `reject_once` 两种**，源码注释
+写明「永不从未知客户端响应推断持续授权」——本仓 S3 采用同一策略（见 D5b），
+`AllowSession` / `AllowAlways` 不在 ACP 面暴露。
 
 ## 3. 本仓现状（实读证据）
 
@@ -82,9 +85,11 @@ ACP = JSON-RPC 2.0，宿主是 client、我们是 agent（**方向与 MCP 相反
   之外的东西、不依赖 daemon、不隐式拉起）。与 `serve` 复用 HTTP/SSE 面反而会把
   两套协议绑死。
 - **D2 传输：stdio + 一行一条 JSON-RPC（NDJSON）**，stdout 只走协议、所有日志
-  `stderr`。⚠️ 分帧方式待 S1 用官方 spec + 一次真实宿主握手复核（§7 P1）。
+  `stderr`。已由 SDK 的 `ndJsonStream` 与一次真实 dsh 握手确认（§7 P1 关闭）。
 - **D3 进程/会话模型：一进程一连接，多 session 串行**。`session/new` 可建多个
-  会话，但同一时刻只跑一个 `session/prompt`（ACP 的 prompt 本身是串行语义）；
+  会话，但同一时刻只跑一个 `session/prompt`（ACP 的 prompt 本身是串行语义；
+  dsh 对同会话第二个 prompt 直接回 `invalidParams('a prompt is already in
+  flight')`，本仓 S4 照此显式拒绝，S1 靠单线程循环天然串行）；
   并发请求进队列而不是并行执行——dtcode 的 `Agent` 不是为并发 turn 设计的。
   每个 ACP session 对应一个 dtcode session id + 一个 `Agent` 实例（照
   `serve.rs:41` 的 per-session 装配）。
@@ -104,10 +109,12 @@ ACP = JSON-RPC 2.0，宿主是 client、我们是 agent（**方向与 MCP 相反
   文本 chunk 需**按帧合并**（沿用 `batcher.rs` 的阈值思路：≥N 字节或 ≥16ms 发一次），
   否则一个长回答会打爆宿主的渲染队列。
 - **D5 权限映射：实现 `AcpApprover: Approver`**。`prompt()` → 发
-  `session/request_permission`，四个 kind 与 `Approval` 四对四（`AllowSession` /
-  `AllowAlways` 是否合并成 `allow_always` 由 S3 决定，合并则信息有损、拆开则
-  宿主多一个按钮）；宿主的 `optionId` 回到 `Approval`。
-  **无响应/超时/连接断 → `Deny`（fail-closed）**。
+  `session/request_permission`，**只给 `allow_once` / `reject_once` 两个选项**
+  （D5b：照 dsh 的 one-shot 模型，不向未知客户端暴露「永久允许」，
+  `AllowSession` / `AllowAlways` 在 ACP 面不可达）；宿主的 `optionId` 回到
+  `Approval`，`{outcome:"cancelled"}` 视为 `Deny`。
+  **无响应/超时/连接断 → `Deny`（fail-closed）**。发请求前先 flush 已排队的
+  `session/update`，保证宿主先看到工具卡片再弹权限框（同 dsh 的 `drainUpdates`）。
   ACP 模式**不接受 `--yolo`**：宿主是我们的用户界面，绕过权限门等于把 sandbox
   交给第三方进程决定（与"所有文件操作必须经 permission gate"的纪律冲突）。
 - **D6 取消：`session/cancel` → `Agent::cancel_token().cancel()`**，turn 收敛后
@@ -143,15 +150,19 @@ ACP = JSON-RPC 2.0，宿主是 client、我们是 agent（**方向与 MCP 相反
 3. **Orca 内置**：把 dtcode 加进 Orca 的 canonical id 目录——需要 Orca 侧发版，
    作为长期目标，不在本工作包范围。
 
-## 7. 待证项（S1/S5 必须先回答）
+## 7. 结论与剩余待证
 
-| # | 问题 | 影响 | 怎么验 |
-| --- | --- | --- | --- |
-| P1 | ACP 的 stdio 分帧是 NDJSON 还是 LSP 式 `Content-Length`？ | 决定 S1 的读写循环 | 拉官方 spec（或 ACP SDK 源码）；本环境网络受限，需换机器/代理 |
-| P2 | `protocolVersion` 当前取值与向后兼容策略 | `initialize` 协商 | 同上；同时抓一次真实宿主握手报文 |
-| P3 | Orca 的 `agentCmdOverrides` 是否允许任意命令；`agent_unconfigured` 的判定条件；`dsh` 是否为 ACP 型适配器 | 决定 S5 路径 1 是否成立 | 在 Orca 里改设置后 `orca agent launch --agent dsh` 看回执 |
-| P4 | `session/update` 的 content block 结构（文本/图片/资源链接）、`tool_call` 的 status 枚举、`request_permission` 的 option kind、`stopReason` 取值 | S2/S3 映射细节 | 官方 spec + Orca 渲染行为 |
-| P5 | 宿主是否强制要求 `session/request_permission` 而非直接执行 | S3 交互设计 | 真实宿主跑一个写工具 |
+| # | 问题 | 状态 / 结论 |
+| --- | --- | --- |
+| P1 | stdio 分帧是 NDJSON 还是 LSP 式 `Content-Length`？ | **已关闭（S1）**：NDJSON。SDK 提供 `ndJsonStream`；dsh 实测一行一条消息 |
+| P2 | `protocolVersion` 取值与兼容策略 | **已关闭（S1）**：SDK 常量 `PROTOCOL_VERSION`，dsh 实测回 `1`；单版本实现按规范「同版本或最新支持版本」处理 |
+| P3 | Orca 的 `agentCmdOverrides` 是否允许任意命令、`agent_unconfigured` 判定、`dsh` 是否 ACP 型 | **待 S5**：需要在 Orca 设置里改完跑一次 `orca agent launch --agent dsh` |
+| P4 | `session/update` 的 content block、`tool_call` 形状、permission option kind、`stopReason` 值域 | **已关闭（S1）**：文本块 `{type:"text",text}`；`tool_call{toolCallId,title,kind,status,rawInput}`、`tool_call_update{toolCallId,status,content}`；permission 四种 kind / `{outcome:'selected',optionId}`；`stopReason` 见 §2 |
+| P5 | 宿主是否强制要求 `session/request_permission` 而非直接执行 | **待 S5**：需真实宿主跑一个写工具观察 |
+
+> 取证不经网络：dsh 安装包内含 `@deepseek-ai/dsh-acp` 的 TypeScript 源码与
+> `@agentclientprotocol/sdk` 的 zod schema（`asar` 解包即读），再加一次真实
+> `dsh acp` 握手。
 
 ## 8. 非目标
 
@@ -183,3 +194,20 @@ ACP = JSON-RPC 2.0，宿主是 client、我们是 agent（**方向与 MCP 相反
 | D5 | `--yolo` 在 ACP 下 | **不提供** |
 | D6 | 首个联调宿主 | **Zed（开放 registry）为主，Orca 借槽为辅** |
 | D7 | 工时 | **24h**（S1 8 / S2 4 / S3 4 / S4 4 / S5 4） |
+| D5b | ACP 权限选项 | **只发 `allow_once` / `reject_once`**（照 dsh：不从未知客户端响应推断持续授权；`AllowSession`/`AllowAlways` 不外露） |
+
+## 11. 实现记录（S1，!268，2026-12-11）
+
+- **协议面全部落到本机证据**：dsh 真机握手（NDJSON / `protocolVersion: 1` /
+  `session/new` 回 `configOptions` / `stopReason: end_turn`）+ dsh-acp 源码 +
+  SDK schema。RFC 初稿里「`models`/`modes`」与「失败回 refusal」两处推断被证伪，
+  已在上文改正。
+- **S1 落地范围**：`dtcode acp` 子命令、`initialize` / `session/new` /
+  `session/prompt`、文本与思考增量、`usage` 回填、能力位显式声明；主循环
+  泛型化以便内存 duplex 驱动端到端测试。
+- **安全**：拒绝 `--yolo` / `--sandbox danger-full-access` /
+  `--ask-for-approval never`（clap 全局旗标不守卫会被静默接受）。S1 尚无
+  `request_permission`，写工具因此 fail-closed 拒绝——S3 才出现「宿主批准」。
+- **意外约束**：给子命令挂自有 `--model/--max-steps` 会让 clap 在 Windows
+  debug 构建下渲染**任意**子命令 help 时栈溢出（命令树已接近 1MB 主线程栈），
+  已改为复用全局旗标；后续新增带参数子命令会遇到同一个坑。
