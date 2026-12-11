@@ -11,10 +11,51 @@ pub struct FileNode {
     pub is_dir: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Deserialize, Clone)]
 pub struct ToolEvent {
     pub event_type: String,
     pub data: String,
+}
+
+/// 进程内唯一的 AppHandle：事件信封靠它读「当前会话 id」。
+///
+/// 3a 阶段只有一条活跃会话，因此从 `AppState.session_id` 读到的就是本轮会话。
+/// **3b 引入并行后必须改成「按 turn 传入会话 id」**——这是届时唯一要替换的点，
+/// 也是现在不把这层逻辑散到 19 个构造点的原因（散开就改不动了）。
+static APP_HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
+pub fn remember_app_handle(app: &tauri::AppHandle) {
+    let _ = APP_HANDLE.set(app.clone());
+}
+
+/// 当前会话 id；拿不到时返回空串，前端据此视为「无路由信息」并放行。
+fn current_event_session() -> String {
+    use tauri::Manager;
+    let Some(app) = APP_HANDLE.get() else {
+        return String::new();
+    };
+    let state = app.state::<AppState>();
+    // 先绑到局部：直接 return match 里的临时 guard 活不到函数返回。
+    let session = match state.session_id.try_lock() {
+        Ok(guard) => guard.clone(),
+        Err(_) => String::new(),
+    };
+    session
+}
+
+impl Serialize for ToolEvent {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut event = serializer.serialize_struct("ToolEvent", 3)?;
+        event.serialize_field("event_type", &self.event_type)?;
+        event.serialize_field("data", &self.data)?;
+        // 会话 id 由信封统一注入：调用方只关心事件类型与数据。
+        event.serialize_field("session_id", &current_event_session())?;
+        event.end()
+    }
 }
 
 /// 全局状态：持有构建 agent 的组件（provider + registry + config）。

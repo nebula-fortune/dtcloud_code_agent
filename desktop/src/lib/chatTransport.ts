@@ -62,6 +62,22 @@ export function toCanonicalEvent(event: ChatEvent): ChatStreamEvent | null {
  * 事件经 chat-event 通道到达），这里桥接为 useChatCore 消费的 async iterable：
  * 事件进内部队列，generator 逐个产出，done/error 或本地 abort 时结束并注销监听。
  */
+/**
+ * 事件是否属于**别的**会话。
+ *
+ * 后端信封带 `session_id`。单会话时它恒等于当前会话，看不出作用；一旦并行
+ * （3b）两轮同时跑，不按会话分流就会把 A 的 token 流水画进 B 的对话里。
+ *
+ * `session_id` 缺失（老后端 / 共享 daemon 路径）时放行——宁可多渲染，也不
+ * 因为字段缺失把整轮事件丢掉。
+ */
+export function isForeignEvent(raw: ChatEvent, expectedSessionId?: string): boolean {
+  if (!expectedSessionId) return false;
+  const incoming = raw.session_id;
+  if (!incoming) return false;
+  return incoming !== expectedSessionId;
+}
+
 export function createTauriChatTransport(
   getDefaultMode: () => AppMode,
 ): ChatTransport<DesktopChatMeta> {
@@ -69,6 +85,7 @@ export function createTauriChatTransport(
   async function* runTurn(
     invokeTurn: () => Promise<void>,
     signal: AbortSignal,
+    expectedSessionId?: string,
   ): AsyncGenerator<ChatStreamEvent> {
     const queue: Array<ChatStreamEvent | null> = [];
     let notify: (() => void) | null = null;
@@ -81,6 +98,7 @@ export function createTauriChatTransport(
     let unlisten: (() => void) | null = null;
     try {
       unlisten = await onChatEvent((raw) => {
+        if (isForeignEvent(raw, expectedSessionId)) return;
         const event = toCanonicalEvent(raw);
         if (event) push(event);
       });
@@ -110,7 +128,7 @@ export function createTauriChatTransport(
       const rows = await tauriChatHistory(sessionId);
       return rows.map((row) => ({ role: row.role, content: row.content, id: row.id, seq: row.seq }));
     },
-    send: (message, { meta, signal }) =>
+    send: (message, { meta, signal, sessionId }) =>
       runTurn(
         () =>
           tauriChatSend(
@@ -119,9 +137,10 @@ export function createTauriChatTransport(
             meta?.expectedWorkspaceFingerprint,
           ),
         signal,
+        sessionId,
       ),
-    regenerate: ({ meta, signal }) =>
-      runTurn(() => tauriChatRegenerate(meta?.mode ?? getDefaultMode()), signal),
+    regenerate: ({ meta, signal, sessionId }) =>
+      runTurn(() => tauriChatRegenerate(meta?.mode ?? getDefaultMode()), signal, sessionId),
     cancel: () => tauriChatCancel(),
     // 恢复提示：desktop 后端按 AppState 的隐式会话 id 查询/注入。
     loadPendingTurn: () => tauriChatPendingTurn(),
