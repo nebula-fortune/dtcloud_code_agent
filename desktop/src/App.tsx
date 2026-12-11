@@ -281,6 +281,36 @@ function AppContent() {
             </>
           )}
 
+          {/* 三栏重排：左=活动栏+侧栏，中=AI 对话，右=代码/终端。
+              对话是主舞台（对标 Codex app / Cursor 2.0 的 agent-first 布局），
+              代码退到右侧作为「查看与审阅」区。 */}
+          {chatVisible && (
+            <>
+              {/* 侧栏与对话之间的拖拽手柄：向左拖 = 对话变宽 */}
+              <ResizeHandle direction="horizontal" onResize={resizeChat} />
+
+              {/* AI 聊天面板 */}
+              <aside
+                ref={chatAsideRef}
+                className="bg-surface border-r border-border shrink-0 min-w-0"
+                style={{ width: compactLayout ? Math.min(chatWidth, 340) : chatWidth }}
+                data-testid="chat-panel"
+              >
+                <ErrorBoundary name="ChatPanel">
+                  <Suspense fallback={<LoadingSkeleton />}>
+                    <ChatPanel
+                      onSendReady={handleSendReady}
+                      onOpenChangeView={handleOpenChangeView}
+                      mode={mode}
+                      onModeChange={setMode}
+                      onClose={toggleChat}
+                    />
+                  </Suspense>
+                </ErrorBoundary>
+              </aside>
+            </>
+          )}
+
           <main ref={editorMainRef} className="flex min-w-[360px] flex-1 flex-col">
             <ErrorBoundary name="CodeEditor">
               {tabs.length === 0 ? (
@@ -336,32 +366,6 @@ function AppContent() {
             </div>
           </main>
 
-          {chatVisible && (
-            <>
-              {/* 编辑器与聊天面板之间的拖拽手柄 */}
-              <ResizeHandle direction="horizontal" onResize={resizeChat} />
-
-              {/* AI 聊天面板 */}
-              <aside
-                ref={chatAsideRef}
-                className="bg-surface border-l border-border shrink-0 min-w-0"
-                style={{ width: compactLayout ? Math.min(chatWidth, 340) : chatWidth }}
-                data-testid="chat-panel"
-              >
-                <ErrorBoundary name="ChatPanel">
-                  <Suspense fallback={<LoadingSkeleton />}>
-                    <ChatPanel
-                      onSendReady={handleSendReady}
-                      onOpenChangeView={handleOpenChangeView}
-                      mode={mode}
-                      onModeChange={setMode}
-                      onClose={toggleChat}
-                    />
-                  </Suspense>
-                </ErrorBoundary>
-              </aside>
-            </>
-          )}
         </div>
 
         <StatusBar mode={mode} projectPath={projectPath} />
