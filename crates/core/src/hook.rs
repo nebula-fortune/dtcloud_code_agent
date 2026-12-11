@@ -440,9 +440,13 @@ mod tests {
             "echo project",
         );
 
-        // 空受信列表 = 不受信：项目级被拦，全局层保留。
-        let exe = load_executor_gated(Some(global_dir), Some(&ws), &[])
-            .expect("global hook should build an executor");
+        // 判定为不受信：项目级被拦，全局层保留。
+        let exe = load_executor_gated(
+            Some(global_dir),
+            Some(&ws),
+            dtcloud_code_config::trust::TrustStatus::Untrusted,
+        )
+        .expect("global hook should build an executor");
         assert_eq!(
             count_event(&exe, HookEvent::PreToolUse),
             1,
@@ -474,9 +478,12 @@ mod tests {
             "echo project",
         );
 
-        let entries = vec![ws.to_string_lossy().to_string()];
-        let exe = load_executor_gated(Some(global_dir), Some(&ws), &entries)
-            .expect("trusted workspace loads both layers");
+        let exe = load_executor_gated(
+            Some(global_dir),
+            Some(&ws),
+            dtcloud_code_config::trust::TrustStatus::Trusted,
+        )
+        .expect("trusted workspace loads both layers");
         assert_eq!(count_event(&exe, HookEvent::PreToolUse), 1);
         assert_eq!(count_event(&exe, HookEvent::UserPromptSubmit), 1);
 
@@ -492,11 +499,16 @@ mod tests {
         let ws = root.join("ws");
         write_hooks_file(&ws.join(".dtcloud-code"), "pre_tool_use", "echo project");
 
-        let pattern = format!("{}/*", root.to_string_lossy().replace('\\', "/"));
-        let exe = load_executor_gated(None, Some(&ws), &[pattern]);
+        // 单 `*` 在信任层就不是受支持的通配 → 判定为不受信；这里只验证闸门
+        // 拿到非 Trusted 时不会加载项目层。
+        let exe = load_executor_gated(
+            None,
+            Some(&ws),
+            dtcloud_code_config::trust::TrustStatus::Untrusted,
+        );
         assert!(
             exe.is_none(),
-            "project hook must not load when the only entry is a single-star pattern"
+            "project hook must not load when the workspace is not trusted"
         );
 
         std::fs::remove_dir_all(&root).ok();
@@ -513,8 +525,13 @@ mod tests {
         let ws = root.join("ws");
         std::fs::create_dir_all(&ws).unwrap();
 
-        let exe = load_executor_gated(Some(global_dir), Some(&ws), &[])
-            .expect("global hook should build an executor");
+        // 判成什么都不该有影响：项目文件不存在时无内容可拦。
+        let exe = load_executor_gated(
+            Some(global_dir),
+            Some(&ws),
+            dtcloud_code_config::trust::TrustStatus::Untrusted,
+        )
+        .expect("global hook should build an executor");
         assert_eq!(count_event(&exe, HookEvent::PreToolUse), 1);
 
         std::fs::remove_dir_all(&root).ok();
@@ -552,38 +569,48 @@ pub fn load_default_executor() -> Option<std::sync::Arc<HookExecutor>> {
     match std::env::current_dir() {
         Ok(cwd) => {
             let entries = dtcloud_code_config::trust::trusted_paths();
-            load_executor_gated(global_dir, Some(&cwd), &entries)
+            let status = dtcloud_code_config::trust::trust_status_with(&cwd, &entries);
+            load_executor_gated(global_dir, Some(&cwd), status)
         }
         // cwd 不可读时没有可判定的项目层：沿用旧行为只挂全局候选。
-        Err(_) => load_executor_gated(global_dir, None, &[]),
+        Err(_) => load_executor_gated(
+            global_dir,
+            None,
+            dtcloud_code_config::trust::TrustStatus::Untrusted,
+        ),
     }
 }
 
 /// 信任门控后的候选装配（[`load_default_executor`] 的可测内核）：
-/// `entries` 是用户级受信路径快照（生产 = `trust::trusted_paths()`，测试直接
-/// 注入，避免耦合进程 HOME / cwd）。项目级文件存在但工作区不受信 → 跳过
-/// 项目层并在末尾触发一次性提示；文件不存在时无内容可拦，不提示。
+/// `project_trust` 是项目层的信任判定（生产 = `trust::trust_status_with`，
+/// 测试直接注入，避免耦合进程 HOME / cwd / 指纹库）。项目级文件存在但不是
+/// `Trusted` → 跳过项目层并按状态触发一次性提示；文件不存在时无内容可拦，不提示。
 fn load_executor_gated(
     global_dir: Option<std::path::PathBuf>,
     workspace: Option<&std::path::Path>,
-    entries: &[String],
+    project_trust: dtcloud_code_config::trust::TrustStatus,
 ) -> Option<std::sync::Arc<HookExecutor>> {
+    use dtcloud_code_config::trust::TrustStatus;
+
     let mut candidates: Vec<std::path::PathBuf> = Vec::new();
     if let Some(data_dir) = global_dir {
         candidates.push(data_dir.join("hooks.json"));
     }
-    let mut project_gated = false;
+    let mut gated: Option<TrustStatus> = None;
     if let Some(ws) = workspace {
         let project = ws.join(".dtcloud-code").join("hooks.json");
-        if project.exists() && !dtcloud_code_config::trust::path_is_trusted(ws, entries) {
-            project_gated = true;
-        } else {
-            candidates.push(project);
+        if project.exists() {
+            // 内容感知：路径受信但 hooks 内容变了（git pull / 切分支）同样拦下。
+            if project_trust == TrustStatus::Trusted {
+                candidates.push(project);
+            } else {
+                gated = Some(project_trust);
+            }
         }
     }
     let executor = load_executor_from(&candidates);
-    if project_gated {
-        dtcloud_code_config::trust::note_untrusted_once();
+    if let Some(status) = gated {
+        dtcloud_code_config::trust::note_blocked_once(status);
     }
     executor
 }

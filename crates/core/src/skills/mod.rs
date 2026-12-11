@@ -112,6 +112,26 @@ impl SkillRegistry {
         cwd: &Path,
         compat: &dtcloud_code_config::SkillCompatConfig,
     ) {
+        self.load_all_from_with_compat_gated(home, cwd, compat, true);
+    }
+
+    /// [`load_all_from_with_compat`] 的可控内核。
+    ///
+    /// `include_project = false` 时跳过**项目层**的 skills（含 `.dtcloud-code/
+    /// skills` 与项目级兼容目录），只保留 builtin + 用户级 + 全局兼容目录。
+    /// 生产路径 [`Self::load_all`] 按工作区信任状态决定这一位；测试传 `true`
+    /// 以保持既有断言（测试本来就把临时目录当受信工作区）。
+    ///
+    /// 为什么要区分：项目 skills 的 `SKILL.md` 可以带 `allowed-tools` 授予工具
+    /// 权限（经 `use_skill` 的 skill-acl 出口生效），克隆一个陌生仓库就等于让
+    /// 它的作者替我们授权工具——必须与 hooks / MCP 同属一道信任闸门。
+    pub fn load_all_from_with_compat_gated(
+        &mut self,
+        home: &Path,
+        cwd: &Path,
+        compat: &dtcloud_code_config::SkillCompatConfig,
+        include_project: bool,
+    ) {
         // 1. 先加载预装 skills（builtin: 命名空间）
         self.load_builtin();
 
@@ -119,11 +139,13 @@ impl SkillRegistry {
         const LOOSE_NS: Option<&str> = Some("skills");
         let global_dir = home.join(".dtcloud-code").join("skills");
         self.load_from_dir(&global_dir, LOOSE_NS);
-        let project_dir = cwd.join(".dtcloud-code").join("skills");
-        self.load_from_dir(&project_dir, LOOSE_NS);
+        if include_project {
+            let project_dir = cwd.join(".dtcloud-code").join("skills");
+            self.load_from_dir(&project_dir, LOOSE_NS);
+        }
 
         // 3. 兼容 OpenCode/Claude Code/Agents 目录（受 skill_compat 开关控制）
-        self.load_compat_dirs(home, cwd, compat);
+        self.load_compat_dirs(home, cwd, compat, include_project);
     }
 
     /// 从编译时嵌入的 builtin_skills/ 加载预装 skills。
@@ -170,19 +192,23 @@ impl SkillRegistry {
         home: &Path,
         cwd: &Path,
         compat: &dtcloud_code_config::SkillCompatConfig,
+        include_project: bool,
     ) {
         const LOOSE_NS: Option<&str> = Some("skills");
 
-        // 项目级兼容目录
-        let project_compat: [(PathBuf, bool); 4] = [
-            (cwd.join(".opencode").join("skills"), compat.opencode),
-            (cwd.join(".claude").join("skills"), compat.claude),
-            (cwd.join(".agents").join("skills"), compat.agents),
-            (cwd.join(".atomcode").join("skills"), compat.atomcode),
-        ];
-        for (dir, enabled) in &project_compat {
-            if *enabled {
-                self.load_from_dir(dir, LOOSE_NS);
+        // 项目级兼容目录（未受信工作区整层跳过：它们和 .dtcloud-code/skills
+        // 一样是「克隆来的仓库自带的 skills」）
+        if include_project {
+            let project_compat: [(PathBuf, bool); 4] = [
+                (cwd.join(".opencode").join("skills"), compat.opencode),
+                (cwd.join(".claude").join("skills"), compat.claude),
+                (cwd.join(".agents").join("skills"), compat.agents),
+                (cwd.join(".atomcode").join("skills"), compat.atomcode),
+            ];
+            for (dir, enabled) in &project_compat {
+                if *enabled {
+                    self.load_from_dir(dir, LOOSE_NS);
+                }
             }
         }
 
@@ -213,7 +239,28 @@ impl SkillRegistry {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         // 读取 config.toml 的 [skill_compat] 开关，控制是否扫描外部生态目录。
         let compat = dtcloud_code_config::loader::load_or_auto(None).skill_compat;
-        self.load_all_from_with_compat(&home, &cwd, &compat);
+        // 项目 skills 属于项目可执行面（SKILL.md 的 allowed-tools 会授予工具
+        // 权限）：未受信或内容指纹不一致时整层跳过，用户级 / builtin 不受影响。
+        let include_project = dtcloud_code_config::trust::workspace_is_trusted(&cwd);
+        if !include_project && Self::project_skills_present(&cwd) {
+            dtcloud_code_config::trust::note_blocked_once(
+                dtcloud_code_config::trust::trust_status(&cwd),
+            );
+        }
+        self.load_all_from_with_compat_gated(&home, &cwd, &compat, include_project);
+    }
+
+    /// 项目层是否真的带了 skills（决定「已停用」提示要不要打，避免空目录刷屏）。
+    fn project_skills_present(cwd: &Path) -> bool {
+        [
+            ".dtcloud-code",
+            ".opencode",
+            ".claude",
+            ".agents",
+            ".atomcode",
+        ]
+        .iter()
+        .any(|dir| cwd.join(dir).join("skills").exists())
     }
 
     /// Load skills from a directory of SKILL.md files, applying a namespace
