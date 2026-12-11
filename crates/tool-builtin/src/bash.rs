@@ -231,11 +231,31 @@ fn normalize_bare_ampersand(cmd: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] != b'&' {
-            // `&` is ASCII (0x26). Copying one byte at a time is safe here
-            // because every non-'&' byte either starts a non-multibyte
-            // char or is a continuation byte whose head byte we already
-            // pushed (so this branch is unreachable for it).
-            out.push(bytes[i] as char);
+            // 按**字符**整体拷贝。此前是 `out.push(bytes[i] as char)`——把每个
+            // 字节当成 Latin-1 码点，多字节 UTF-8 会被拆成一串字符（'买' 的
+            // 三个字节变成 "ä¹°"）。因为这条函数对**每条** bash 命令都跑，
+            // 结果是任何带非 ASCII 参数的命令在到达子进程前就已损坏。
+            // `&` 是 ASCII，按字节扫描的判断仍然成立；只有拷贝必须跨字符。
+            let Some(ch) = cmd[i..].chars().next() else {
+                break; // 不可能：i < bytes.len() 且 i 恒在字符边界上
+            };
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        // Rule 0：重定向里的 `&` 不是命令分隔符，原样保留。
+        //
+        // `2>&1` / `>&2` / `<&0`（前一字节是 `>` 或 `<`）与 `&>` / `&>>`
+        // （后一字节是 `>`）都是**合法重定向**。把它们改写成 `&&` 会让 shell
+        // 直接语法错——实测 `python3 -m unittest discover -v 2>&1` 被改成了
+        // `2>&&1`，bash 报「未预期的记号 &」。
+        if i > 0 && matches!(bytes[i - 1], b'>' | b'<') {
+            out.push('&');
+            i += 1;
+            continue;
+        }
+        if bytes.get(i + 1) == Some(&b'>') {
+            out.push('&');
             i += 1;
             continue;
         }
@@ -414,9 +434,15 @@ fn escape_win32_argv_token(s: &str) -> String {
                 }
                 i += 1;
             }
-            b => {
-                out.push(b as char);
-                i += 1;
+            _ => {
+                // 与 normalize_bare_ampersand 同一类问题：逐字节 `b as char`
+                // 会把多字节 UTF-8 拆成 Latin-1 字符（Windows 上带中文参数的
+                // 命令行同样会被毁）。按字符整体拷贝。
+                let Some(ch) = s[i..].chars().next() else {
+                    break; // 不可能：i < len 且 i 恒在字符边界上
+                };
+                out.push(ch);
+                i += ch.len_utf8();
             }
         }
     }
@@ -1084,6 +1110,53 @@ mod tests {
         );
     }
 
+    /// 回归：shell 重定向里的 `&` 是语法成分，不是分隔符。
+    ///
+    /// 实测事故：`python3 -m unittest discover -v 2>&1` 被改写成 `2>&&1`，
+    /// bash 报「未预期的记号 &」，模型得多花一轮重试。
+    #[test]
+    fn normalize_preserves_shell_redirections() {
+        assert_eq!(
+            normalize_bare_ampersand("python3 -m unittest discover -v 2>&1"),
+            "python3 -m unittest discover -v 2>&1"
+        );
+        assert_eq!(normalize_bare_ampersand("cmd >&2"), "cmd >&2");
+        assert_eq!(normalize_bare_ampersand("cmd <&0"), "cmd <&0");
+        assert_eq!(normalize_bare_ampersand("cmd &>out.log"), "cmd &>out.log");
+        assert_eq!(normalize_bare_ampersand("cmd &>>out.log"), "cmd &>>out.log");
+        // 重定向之后若还有真正的「自然语言 and」，那个仍然要改写。
+        assert_eq!(
+            normalize_bare_ampersand("make 2>&1 & make test"),
+            "make 2>&1 && make test"
+        );
+        // 与中文参数共存互不影响。
+        assert_eq!(
+            normalize_bare_ampersand("python3 脚本.py 参数 2>&1"),
+            "python3 脚本.py 参数 2>&1"
+        );
+    }
+
+    /// 回归：多字节 UTF-8 必须原样保留。
+    ///
+    /// 旧实现逐字节 `bytes[i] as char`（按 Latin-1 变字符），'买' 的三个字节
+    /// 会变成 "ä¹°"——这条函数对**每条** bash 命令都跑，于是任何带非 ASCII
+    /// 参数的命令在子进程收到前就已经损坏（用户可见症状：中文变乱码）。
+    #[test]
+    fn normalize_preserves_multibyte_characters() {
+        assert_eq!(normalize_bare_ampersand("echo 买牛奶"), "echo 买牛奶");
+        assert_eq!(
+            normalize_bare_ampersand("python3 脚本.py 参数"),
+            "python3 脚本.py 参数"
+        );
+        // `&` 改写与中文保真必须同时成立。
+        assert_eq!(
+            normalize_bare_ampersand("echo 买牛奶 & echo 好的"),
+            "echo 买牛奶 && echo 好的"
+        );
+        // emoji（4 字节）同理。
+        assert_eq!(normalize_bare_ampersand("echo 🚀"), "echo 🚀");
+    }
+
     #[test]
     fn normalize_keeps_trailing_background_ampersand() {
         // User/LLM genuinely means "background this": don't change.
@@ -1656,6 +1729,20 @@ mod tests {
     #[test]
     fn win32_token_space_gets_quoted() {
         assert_eq!(escape_win32_argv_token("echo hi"), "\"echo hi\"");
+    }
+
+    /// 回归：Windows 侧同一类字节转字符问题——多字节 UTF-8 不得被拆成
+    /// Latin-1 字符（带中文参数的命令行在 Windows 上同样会被毁）。
+    #[test]
+    fn win32_token_preserves_multibyte_characters() {
+        assert_eq!(escape_win32_argv_token("买牛奶"), "买牛奶");
+        // 含空格时加引号，但内容仍然保真。
+        assert_eq!(escape_win32_argv_token("echo 买牛奶"), "\"echo 买牛奶\"");
+        // CRT 引用规则往返：解析回来必须与原文逐字节一致。
+        let command = "python3 脚本.py 参数&其它";
+        let token = escape_win32_argv_token(command);
+        let argv = parse_win32_command_line(&format!("bash -c {token}"));
+        assert_eq!(argv.get(2).map(String::as_str), Some(command));
     }
 
     #[test]
