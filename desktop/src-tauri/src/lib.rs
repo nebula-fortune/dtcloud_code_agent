@@ -81,6 +81,8 @@ pub fn run() {
             commands::session_open,
             commands::session_new,
             commands::active_session_id,
+            // 会话运行态（每会话取消令牌与状态）：并行的地基，UI 接入在下个增量
+            commands::session_runtime_list,
             // daemon 连接模式（M4）
             commands::get_daemon_connection_mode,
             commands::set_daemon_connection_mode,

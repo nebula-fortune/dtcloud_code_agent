@@ -25,6 +25,9 @@ pub struct AppState {
     pub provider: Mutex<Option<Arc<dyn dtcloud_code_core::provider::Provider>>>,
     pub registry: Mutex<Option<Arc<dtcloud_code_core::tool::Registry>>>,
     pub session_id: Mutex<String>,
+    /// 会话运行态注册表（每会话取消令牌 + 状态）：并行（PR3）的地基。
+    /// `chat_cancel_token` 保留作兜底，正常路径走这里的会话级令牌。
+    pub runtime: Mutex<super::runtime_registry::SessionRuntimeMap>,
     pub initialized: Mutex<bool>,
     pub mcp_manager: Mutex<dtcloud_code_plugin::process::McpProcessManager>,
     /// 当前 chat turn 的取消令牌。agent 每次 chat_send 重建，
@@ -42,6 +45,7 @@ impl Default for AppState {
             provider: Mutex::new(None),
             registry: Mutex::new(None),
             session_id: Mutex::new(String::new()),
+            runtime: Mutex::new(super::runtime_registry::SessionRuntimeMap::new()),
             initialized: Mutex::new(false),
             mcp_manager: Mutex::new(dtcloud_code_plugin::process::McpProcessManager::new()),
             chat_cancel_token: Mutex::new(tokio_util::sync::CancellationToken::new()),

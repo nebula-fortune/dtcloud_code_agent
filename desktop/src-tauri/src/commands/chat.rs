@@ -429,7 +429,14 @@ async fn run_local_turn(
 
     // 存取消令牌：chat_cancel 触发它，core 的 turn 循环 / 流式读取 /
     // 工具执行路径都会响应该 token（CancellationToken clone 共享状态）。
-    *state.chat_cancel_token.lock().await = agent.cancel_token();
+    // 同时登记到会话注册表——同一份令牌按会话存放，取消因此不会串台。
+    let agent_cancel = agent.cancel_token();
+    *state.chat_cancel_token.lock().await = agent_cancel.clone();
+    {
+        let session_id = state.session_id.lock().await.clone();
+        let mut map = state.runtime.lock().await;
+        super::runtime_registry::begin_turn_with(&mut map, &session_id, agent_cancel);
+    }
 
     // 设置沙箱
     let cwd = std::env::current_dir()
@@ -485,6 +492,17 @@ async fn run_local_turn(
     // 等转发结束
     let _ = forwarder.await;
 
+    // 写入终态：取消与失败都记为 failed（前端据此区分「跑完了」与「被打断」）。
+    {
+        let terminal = match &result {
+            Ok(()) => super::runtime_registry::SessionStatus::Done,
+            Err(_) => super::runtime_registry::SessionStatus::Failed,
+        };
+        let session_id = state.session_id.lock().await.clone();
+        let mut map = state.runtime.lock().await;
+        super::runtime_registry::finish_turn(&mut map, &session_id, terminal);
+    }
+
     match result {
         Ok(()) => Ok(()),
         Err(dtcloud_code_core::error::CoreError::Cancelled) => {
@@ -520,7 +538,16 @@ pub async fn chat_cancel(state: State<'_, AppState>) -> Result<(), String> {
     if super::daemon::is_shared_mode().await {
         return super::daemon::daemon_chat_cancel(&state).await;
     }
-    state.chat_cancel_token.lock().await.cancel();
+    // 按会话取消：只触发当前会话登记的那份令牌。注册表里没有记录时
+    // （老路径/共享 daemon）回落到全局令牌，保持既有行为不退化。
+    let session_id = state.session_id.lock().await.clone();
+    let cancelled = {
+        let mut map = state.runtime.lock().await;
+        super::runtime_registry::cancel_turn(&mut map, &session_id)
+    };
+    if !cancelled {
+        state.chat_cancel_token.lock().await.cancel();
+    }
     Ok(())
 }
 
