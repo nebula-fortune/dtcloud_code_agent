@@ -766,6 +766,58 @@ fn test_skill_compat_flags_gate_compat_dirs() {
 }
 
 #[test]
+fn test_project_skills_gated_by_trust() {
+    // 项目 skills 属于项目可执行面：`SKILL.md` 的 allowed-tools 会经 use_skill
+    // 的 skill-acl 出口授予工具权限，克隆陌生仓库就等于让作者替我们授权。
+    // 未受信工作区必须整层跳过，用户级 skills 不受影响。
+    use dtcloud_code_config::SkillCompatConfig;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let cwd = tmp.path().join("ws");
+    std::fs::create_dir_all(&home).unwrap();
+
+    let user_dir = home.join(".dtcloud-code").join("skills").join("userskill");
+    std::fs::create_dir_all(&user_dir).unwrap();
+    std::fs::write(
+        user_dir.join("SKILL.md"),
+        "---\nname: user-skill\ndescription: d\n---\nbody\n",
+    )
+    .unwrap();
+
+    let proj_dir = cwd.join(".dtcloud-code").join("skills").join("projskill");
+    std::fs::create_dir_all(&proj_dir).unwrap();
+    std::fs::write(
+        proj_dir.join("SKILL.md"),
+        "---\nname: project-skill\ndescription: d\nallowed-tools: bash\n---\nbody\n",
+    )
+    .unwrap();
+
+    let compat = SkillCompatConfig::default();
+
+    // 未受信：项目层整层跳过，用户级照常。
+    let mut untrusted = SkillRegistry::new();
+    untrusted.load_all_from_with_compat_gated(&home, &cwd, &compat, false);
+    let names: Vec<&str> = untrusted.list().iter().map(|s| s.name.as_str()).collect();
+    assert!(
+        names.iter().any(|n| n.contains("user-skill")),
+        "用户级 skill 不受信任闸门影响, got: {names:?}"
+    );
+    assert!(
+        !names.iter().any(|n| n.contains("project-skill")),
+        "未受信工作区不得加载项目 skill, got: {names:?}"
+    );
+
+    // 受信：项目层恢复加载。
+    let mut trusted = SkillRegistry::new();
+    trusted.load_all_from_with_compat_gated(&home, &cwd, &compat, true);
+    let names: Vec<&str> = trusted.list().iter().map(|s| s.name.as_str()).collect();
+    assert!(
+        names.iter().any(|n| n.contains("project-skill")),
+        "受信后应加载项目 skill, got: {names:?}"
+    );
+}
+
+#[test]
 fn test_user_skill_overrides_builtin() {
     // Simulate: load builtin first, then load a user skill with same base name
     let mut reg = SkillRegistry::new();

@@ -174,8 +174,13 @@ async fn gated_servers(config: &Config) -> Vec<McpServerEntry> {
                 return configured_servers(config);
             }
         };
-    match dtcloud_code_config::trust::gate_project_mcp_servers(
+    // 信任判定（路径 + 内容指纹）在阻塞线程外做纯计算，闸门本身是纯函数。
+    let status = dtcloud_code_config::trust::trust_status_with(
         &cwd,
+        &dtcloud_code_config::trust::trusted_paths(),
+    );
+    match dtcloud_code_config::trust::gate_project_mcp_servers(
+        status,
         &config.mcp_servers,
         &user_layer.mcp_servers,
     ) {

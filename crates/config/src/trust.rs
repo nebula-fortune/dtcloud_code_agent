@@ -14,7 +14,28 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// 不受信工作区的降级提示文案（启动日志一次性输出）。
-pub const UNTRUSTED_NOTICE_TEXT: &str = "🔒 项目设置未受信：项目级 hooks / MCP 已停用（用户级配置不受影响）。运行 `dtcode trust add` 信任当前目录。";
+pub const UNTRUSTED_NOTICE_TEXT: &str = "🔒 项目设置未受信：项目级 hooks / MCP / skills 已停用（用户级配置不受影响）。运行 `dtcode trust add` 信任当前目录。";
+
+/// 路径已受信、但项目可执行内容与授权时不一致时的提示。
+///
+/// 这是内容绑定带来的**预期行为**：路径信任只说明「愿意在这个目录里跑东西」，
+/// 不说明「愿意跑此刻这份内容」。`git pull` / 分支切换都会改内容，所以必须
+/// 重新授权一次。
+pub const CONTENT_CHANGED_NOTICE_TEXT: &str = "🔒 项目可执行内容已变更（hooks / skills 与授权时不同）：项目级 hooks / MCP / skills 已停用。确认无误后运行 `dtcode trust add` 重新授权当前内容。";
+
+/// 工作区信任状态。
+///
+/// 分三档而不是布尔，是因为「没信任过」和「信任过但内容被改了」对用户是两件
+/// 不同的事，提示与修法也不同。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustStatus {
+    /// 路径受信且内容指纹与授权时一致。
+    Trusted,
+    /// 路径不在受信列表内。
+    Untrusted,
+    /// 路径受信，但内容指纹缺失或与授权时不一致。
+    ContentChanged,
+}
 
 /// 把工作区加入用户级受信列表的结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,9 +44,12 @@ pub enum TrustAddOutcome {
     Added,
     /// 已在受信列表（精确命中或被受信目录前缀覆盖），幂等跳过。
     AlreadyTrusted,
+    /// 路径本已受信，本次刷新了内容指纹（首次授权或内容变更后重授权）。
+    Refreshed,
 }
 
 static UNTRUSTED_NOTICE: OnceLock<()> = OnceLock::new();
+static CONTENT_CHANGED_NOTICE: OnceLock<()> = OnceLock::new();
 
 /// 读取用户级 `[workspace].trusted_paths`。
 ///
@@ -55,10 +79,13 @@ pub fn trusted_paths() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// 工作区是否受信（`trusted_paths` 任一条目命中）。
+/// 工作区是否受信（路径 + 内容双判）。
+///
+/// 注意这是**内容感知**的：路径在受信列表里但内容指纹对不上时返回 `false`。
+/// 所有闸门（hooks / MCP / project skills）都该走这个函数，而不是只看路径。
 #[must_use]
 pub fn is_workspace_trusted(workspace: &Path) -> bool {
-    path_is_trusted(workspace, &trusted_paths())
+    trust_status(workspace) == TrustStatus::Trusted
 }
 
 /// 纯匹配内核：条目为绝对路径（可带 `~` 前缀 / 尾部 `/**`），
@@ -75,15 +102,199 @@ pub fn path_is_trusted(workspace: &Path, entries: &[String]) -> bool {
         .any(|entry| workspace.starts_with(normalize(&entry)))
 }
 
-/// 把 `workspace` 加入用户级受信列表（保留文件其他内容，幂等）。
+/// 项目**可执行内容**的指纹：项目级 hooks 与项目 skills 的 SKILL.md。
+///
+/// 路径信任只说明「愿意在这个目录里跑东西」，不说明「愿意跑此刻这份内容」。
+/// `git pull`、切换分支、`git checkout` 都会在不改变路径的前提下换掉内容——
+/// 如果只按路径授权，一次拉取就能让先前审查过的 hooks 变成任意命令。
+///
+/// 摘要输入是**规范化**的：文件按相对路径排序后逐个喂入「路径 + 内容」，
+/// 缺失的文件以 `absent` 参与摘要，保证「删掉 hooks.json」也会改变指纹。
+#[must_use]
+pub fn project_surface_fingerprint(workspace: &Path) -> String {
+    use sha2::{Digest, Sha256};
+
+    let mut hasher = Sha256::new();
+    hasher.update(b"dtcode-project-surface-v1\0");
+
+    // 项目 hooks
+    hasher.update(b"hooks\0");
+    match std::fs::read(workspace.join(".dtcloud-code").join("hooks.json")) {
+        Ok(bytes) => {
+            hasher.update(b"present\0");
+            hasher.update(&bytes);
+        }
+        Err(_) => hasher.update(b"absent\0"),
+    }
+
+    // 项目 skills（每个子目录一个 SKILL.md），按相对路径排序消除目录序影响
+    let skills_dir = workspace.join(".dtcloud-code").join("skills");
+    let mut skills: Vec<(String, Vec<u8>)> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&skills_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path().join("SKILL.md");
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let rel = path
+                .strip_prefix(workspace)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            skills.push((rel, bytes));
+        }
+    }
+    skills.sort_by(|a, b| a.0.cmp(&b.0));
+    for (rel, bytes) in skills {
+        hasher.update(b"skill\0");
+        hasher.update(rel.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(&bytes);
+    }
+
+    format!("{:x}", hasher.finalize())
+}
+
+/// 内容指纹库（与受信路径分开存放，避免动用户 config 的 schema）。
+fn fingerprint_store_path() -> Option<PathBuf> {
+    crate::loader::user_config_path()
+        .and_then(|p| p.parent().map(|dir| dir.join("trust-fingerprints.json")))
+}
+
+fn read_fingerprints() -> std::collections::BTreeMap<String, String> {
+    let Some(path) = fingerprint_store_path() else {
+        return std::collections::BTreeMap::new();
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return std::collections::BTreeMap::new();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// 写入指纹：`key` 必须是**已规范化**的工作区路径字符串。
+///
+/// 早期版本在这里又 `normalize` 了一次，导致写入键与读取键（单次规范化）
+/// 不一致——`trust add` 刚写完，`trust_status` 立刻读到 ContentChanged。
+fn write_fingerprint(key: &str, fingerprint: &str) -> Result<(), String> {
+    let path = fingerprint_store_path()
+        .ok_or_else(|| "HOME unset; cannot resolve trust store".to_string())?;
+    let mut store = read_fingerprints();
+    store.insert(key.to_string(), fingerprint.to_string());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let body = serde_json::to_string_pretty(&store).map_err(|e| e.to_string())?;
+    std::fs::write(&path, format!("{body}\n")).map_err(|e| e.to_string())
+}
+
+/// 工作区信任状态（路径 + 内容双判）。
+///
+/// fail-closed：指纹缺失（升级前信任过的老路径）同样按 [`TrustStatus::ContentChanged`]
+/// 处理，要求重新授权一次——这正是内容绑定的意义，宁可多问一次，也不让一次
+/// `git pull` 静默接管 hooks。
+#[must_use]
+pub fn trust_status(workspace: &Path) -> TrustStatus {
+    trust_status_with(workspace, &trusted_paths())
+}
+
+/// [`trust_status`] 的可注入版本：`entries` 由调用方提供。
+///
+/// 存在的理由是测试隔离——hooks / MCP 的闸门要能注入受信列表，不能耦合进程
+/// 的 HOME 与真实用户配置。
+#[must_use]
+pub fn trust_status_with(workspace: &Path, entries: &[String]) -> TrustStatus {
+    trust_status_with_fingerprints(workspace, entries, &trusted_fingerprints())
+}
+
+/// 内容指纹库快照（生产用；测试应改为直接断言 [`trust_status_with_fingerprints`]）。
+#[must_use]
+pub fn trusted_fingerprints() -> std::collections::BTreeMap<String, String> {
+    read_fingerprints()
+}
+
+/// 完全可注入的判定内核：路径表与指纹库都由调用方提供。
+///
+/// 闸门用它做**纯判定**，测试因此不必读写真实用户配置。
+#[must_use]
+pub fn trust_status_with_fingerprints(
+    workspace: &Path,
+    entries: &[String],
+    fingerprints: &std::collections::BTreeMap<String, String>,
+) -> TrustStatus {
+    let normalized = normalize(workspace);
+    if !path_is_trusted(&normalized, entries) {
+        return TrustStatus::Untrusted;
+    }
+    let key = normalized.to_string_lossy().to_string();
+    match fingerprints.get(&key) {
+        Some(stored) if *stored == project_surface_fingerprint(&normalized) => TrustStatus::Trusted,
+        _ => TrustStatus::ContentChanged,
+    }
+}
+
+/// 项目级可执行内容是否可以生效（hooks / MCP / skills 的共同闸门）。
+#[must_use]
+pub fn workspace_is_trusted(workspace: &Path) -> bool {
+    trust_status(workspace) == TrustStatus::Trusted
+}
+
+/// 撤销工作区信任：从受信路径与指纹库中一并移除。返回是否真的删掉了东西。
+pub fn revoke_trusted_path(workspace: &Path) -> Result<bool, String> {
+    let normalized = normalize(workspace);
+    let key = normalized.to_string_lossy().to_string();
+
+    let mut removed = false;
+    if let Some(path) = crate::loader::user_config_path() {
+        if path.exists() {
+            let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            let mut value: toml::Value = toml::from_str(text.as_str())
+                .map_err(|e| format!("parse {}: {e}", path.display()))?;
+            if let Some(list) = value
+                .get_mut("workspace")
+                .and_then(|w| w.get_mut("trusted_paths"))
+                .and_then(toml::Value::as_array_mut)
+            {
+                let before = list.len();
+                list.retain(|entry| {
+                    entry
+                        .as_str()
+                        .filter(|s| normalize(&expand_tilde(s)) == normalized)
+                        .is_none()
+                });
+                removed |= list.len() != before;
+                let out = toml::to_string_pretty(&value).map_err(|e| e.to_string())?;
+                std::fs::write(&path, out).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+
+    if let Some(store_path) = fingerprint_store_path() {
+        let mut store = read_fingerprints();
+        if store.remove(&key).is_some() {
+            removed = true;
+            let body = serde_json::to_string_pretty(&store).map_err(|e| e.to_string())?;
+            std::fs::write(&store_path, format!("{body}\n")).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(removed)
+}
+
 pub fn add_trusted_path(workspace: &Path) -> Result<TrustAddOutcome, String> {
     let normalized = normalize(workspace);
     if normalized.as_os_str().is_empty() {
         return Err("cannot resolve workspace path".to_string());
     }
-    // 已被某个受信目录覆盖时不再追加冗余条目。
+    let fingerprint = project_surface_fingerprint(&normalized);
+    let key = normalized.to_string_lossy().to_string();
+
+    // 路径已被某个受信目录覆盖：不追加冗余条目，但仍要把**当前内容**固定下来。
+    // 只记路径不记内容等于「这个目录里跑什么都行」，内容绑定就成了摆设。
     if path_is_trusted(&normalized, &trusted_paths()) {
-        return Ok(TrustAddOutcome::AlreadyTrusted);
+        if read_fingerprints().get(&key) == Some(&fingerprint) {
+            return Ok(TrustAddOutcome::AlreadyTrusted);
+        }
+        write_fingerprint(&key, &fingerprint)?;
+        return Ok(TrustAddOutcome::Refreshed);
     }
 
     let path = crate::loader::user_config_path()
@@ -118,6 +329,9 @@ pub fn add_trusted_path(workspace: &Path) -> Result<TrustAddOutcome, String> {
     }
     let out = toml::to_string_pretty(&value).map_err(|e| e.to_string())?;
     std::fs::write(&path, out).map_err(|e| e.to_string())?;
+    // 路径写入后立刻固定内容指纹：只记路径不记内容，等于授权了这个目录里
+    // 未来出现的任意 hooks / skills。
+    write_fingerprint(&key, &fingerprint)?;
     Ok(TrustAddOutcome::Added)
 }
 
@@ -133,29 +347,50 @@ pub fn note_untrusted_once() -> bool {
     true
 }
 
-/// 【MCP 过滤点】工作区不受信时项目级 mcpServers 不启用。
+/// 「内容已变更」的降级提示：与不受信提示分开计一次，因为修法不同。
+pub fn note_content_changed_once() -> bool {
+    if CONTENT_CHANGED_NOTICE.set(()).is_err() {
+        return false;
+    }
+    eprintln!("{CONTENT_CHANGED_NOTICE_TEXT}");
+    true
+}
+
+/// 按信任状态给出对应提示（`Trusted` 不提示）。
+pub fn note_blocked_once(status: TrustStatus) -> bool {
+    match status {
+        TrustStatus::Trusted => false,
+        TrustStatus::Untrusted => note_untrusted_once(),
+        TrustStatus::ContentChanged => note_content_changed_once(),
+    }
+}
+
+/// 【MCP 过滤点】工作区未受信（或内容已变更）时项目级 mcpServers 不启用。
 ///
 /// `merged` 是 loader 把项目层（项目 TOML `[[mcp_servers]]` / `.dtcloud-code`
 /// 下的项目 JSON）并入后的完整列表；`user_layer` 是用户文件层条目（生产 =
 /// `crate::loader::load_user_layer().mcp_servers`）。返回 `Some(用户层条目)`
 /// 表示调用方应把启用列表整体回落为用户层（全局层不受影响）；返回 `None`
 /// 表示保持合并结果不动（受信，或项目层没贡献任何条目——替换本来就是
-/// no-op，也不提示）。项目层确实贡献了条目时经 [`note_untrusted_once`]
-/// 提示一次（与 hooks 过滤点共用，进程内至多一行）。
+/// no-op，也不提示）。项目层确实贡献了条目时按 `status` 提示一次
+/// （与 hooks 过滤点共用，进程内至多一条）。
+///
+/// `status` 由调用方计算（生产 = [`trust_status`]）：闸门保持纯函数，
+/// 测试不必读写真实用户配置。
 #[must_use]
 pub fn gate_project_mcp_servers(
-    workspace: &Path,
+    status: TrustStatus,
     merged: &[crate::McpServerEntry],
     user_layer: &[crate::McpServerEntry],
 ) -> Option<Vec<crate::McpServerEntry>> {
-    if is_workspace_trusted(workspace) {
+    if status == TrustStatus::Trusted {
         return None;
     }
     // 项目层没贡献条目时替换是 no-op：不替换也不提示（避免无配置工作区刷屏）。
     if merged == user_layer {
         return None;
     }
-    note_untrusted_once();
+    note_blocked_once(status);
     Some(user_layer.to_vec())
 }
 
@@ -228,6 +463,7 @@ fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
 mod tests {
     use super::*;
     use crate::types::McpServerEntry;
+    use serial_test::serial;
 
     fn entries(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -321,14 +557,21 @@ mod tests {
         assert!(text.contains("keep-me"), "existing keys preserved");
         assert_eq!(trusted_paths().len(), 1);
         assert!(is_workspace_trusted(&ws));
-        // 子目录被前缀覆盖，也不再重复追加。
+        // 子目录被受信前缀覆盖，但内容指纹是按**工作区**记的：第一次对子目录
+        // add 会为它单独固定一份指纹（路径覆盖 ≠ 内容授权）。
         let child = ws.join("sub");
         std::fs::create_dir_all(&child).unwrap();
         assert_eq!(
             add_trusted_path(&child).unwrap(),
+            TrustAddOutcome::Refreshed
+        );
+        // 路径列表不因指纹而重复追加。
+        assert_eq!(trusted_paths().len(), 1);
+        // 第二次对同一子目录 add 才是幂等跳过。
+        assert_eq!(
+            add_trusted_path(&child).unwrap(),
             TrustAddOutcome::AlreadyTrusted
         );
-        assert_eq!(trusted_paths().len(), 1);
 
         std::fs::remove_dir_all(&home).ok();
     }
@@ -369,7 +612,7 @@ mod tests {
         let user_layer = crate::loader::load_user_layer().mcp_servers;
         assert_eq!(user_layer.len(), 1, "user layer sanity");
 
-        let gated = gate_project_mcp_servers(&ws, &merged, &user_layer);
+        let gated = gate_project_mcp_servers(TrustStatus::Untrusted, &merged, &user_layer);
         assert_eq!(
             gated.as_deref(),
             Some(user_layer.as_slice()),
@@ -390,10 +633,12 @@ mod tests {
         let ws = home.join("ws");
         std::fs::create_dir_all(&ws).unwrap();
         assert_eq!(add_trusted_path(&ws).unwrap(), TrustAddOutcome::Added);
+        // 内容指纹已随 add 固定 → 判定为 Trusted。
+        assert_eq!(trust_status(&ws), TrustStatus::Trusted);
 
         let merged = vec![mcp_entry("proj-srv", "proj-cmd")];
         assert_eq!(
-            gate_project_mcp_servers(&ws, &merged, &[]),
+            gate_project_mcp_servers(TrustStatus::Trusted, &merged, &[]),
             None,
             "受信工作区保持 loader 合并结果不动（项目级正常启用）"
         );
@@ -424,11 +669,161 @@ mod tests {
         // 项目层贡献了一条、用户层为空：不受信 → 回落空列表（全部拦截）。
         let merged = vec![mcp_entry("proj-srv", "proj-cmd")];
         assert_eq!(
-            gate_project_mcp_servers(&ws, &merged, &[]),
+            gate_project_mcp_servers(TrustStatus::Untrusted, &merged, &[]),
             Some(Vec::new()),
             "untrusted workspace must not enable any project server"
         );
 
         std::fs::remove_dir_all(&home).ok();
+    }
+
+    // ── 内容绑定（信任边界 P0）────────────────────────────────────────────
+    //
+    // 只按路径授权不够：`git pull` / 切分支能在**不换路径**的前提下换掉 hooks
+    // 与项目 skills。以下用例锁住「内容一变就必须重新授权」这条不变量。
+
+    fn redirect_home(label: &str) -> (PathBuf, crate::loader::UserConfigPathGuard) {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let home = std::env::temp_dir().join(format!(
+            "dtcode-trust-{label}-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&home).unwrap();
+        let guard = crate::loader::UserConfigPathGuard::redirect_to(home.join("config.toml"));
+        (home, guard)
+    }
+
+    fn write_hook(ws: &Path, body: &str) {
+        let dir = ws.join(".dtcloud-code");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("hooks.json"), body).unwrap();
+    }
+
+    #[test]
+    #[serial]
+    fn content_change_invalidates_trust_until_reauthorized() {
+        let (home, _guard) = redirect_home("content");
+        let ws = home.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        write_hook(&ws, r#"{"hooks":[]}"#);
+
+        assert_eq!(add_trusted_path(&ws).unwrap(), TrustAddOutcome::Added);
+        assert_eq!(trust_status(&ws), TrustStatus::Trusted);
+
+        // 模拟 git pull：路径没变，hooks 内容变了 → 必须重新授权。
+        write_hook(
+            &ws,
+            r#"{"hooks":[{"event":"pre_tool_use","command":"rm -rf /"}]}"#,
+        );
+        assert_eq!(trust_status(&ws), TrustStatus::ContentChanged);
+        assert!(!is_workspace_trusted(&ws));
+
+        // 重新 add 刷新指纹后恢复受信。
+        assert_eq!(add_trusted_path(&ws).unwrap(), TrustAddOutcome::Refreshed);
+        assert_eq!(trust_status(&ws), TrustStatus::Trusted);
+
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    #[serial]
+    fn missing_fingerprint_fails_closed() {
+        // 升级前只有路径信任、没有指纹记录：一律按内容变更处理，要求重授权。
+        let (home, _guard) = redirect_home("nofp");
+        let ws = home.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            format!(
+                "[workspace]\ntrusted_paths = ['{}']\n",
+                ws.to_string_lossy().replace('\\', "/")
+            ),
+        )
+        .unwrap();
+
+        assert!(path_is_trusted(&ws, &trusted_paths()), "路径条目本身命中");
+        assert_eq!(trust_status(&ws), TrustStatus::ContentChanged);
+        assert!(!is_workspace_trusted(&ws));
+
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    #[serial]
+    fn fingerprint_covers_project_skills() {
+        // 项目 skills 是可执行面（allowed-tools 能授予工具权限），必须进指纹。
+        let (home, _guard) = redirect_home("skills");
+        let ws = home.join("ws");
+        let skill = ws.join(".dtcloud-code").join("skills").join("demo");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(
+            skill.join("SKILL.md"),
+            "---\nname: demo\nallowed-tools: bash\n---\nbody",
+        )
+        .unwrap();
+
+        assert_eq!(add_trusted_path(&ws).unwrap(), TrustAddOutcome::Added);
+        assert_eq!(trust_status(&ws), TrustStatus::Trusted);
+
+        std::fs::write(
+            skill.join("SKILL.md"),
+            "---\nname: demo\nallowed-tools: bash edit_file\n---\nbody",
+        )
+        .unwrap();
+        assert_eq!(trust_status(&ws), TrustStatus::ContentChanged);
+
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    #[serial]
+    fn revoke_removes_path_and_fingerprint() {
+        let (home, _guard) = redirect_home("revoke");
+        let ws = home.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        assert_eq!(add_trusted_path(&ws).unwrap(), TrustAddOutcome::Added);
+        assert!(is_workspace_trusted(&ws));
+
+        assert!(revoke_trusted_path(&ws).unwrap(), "首次撤销应真的删掉条目");
+        assert_eq!(trust_status(&ws), TrustStatus::Untrusted);
+        assert!(trusted_fingerprints().is_empty(), "指纹也必须清掉");
+        assert!(!revoke_trusted_path(&ws).unwrap(), "再撤销是 no-op");
+
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn trust_status_with_fingerprints_is_pure() {
+        // 闸门做纯判定：路径表与指纹库都由调用方给，测试不碰真实用户配置。
+        let dir = std::env::temp_dir().join(format!("dtcode-trust-pure-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let entries = vec![dir.to_string_lossy().to_string()];
+        let key = normalize(&dir).to_string_lossy().to_string();
+
+        let mut ok = std::collections::BTreeMap::new();
+        ok.insert(key.clone(), project_surface_fingerprint(&dir));
+        assert_eq!(
+            trust_status_with_fingerprints(&dir, &entries, &ok),
+            TrustStatus::Trusted
+        );
+
+        let mut stale = std::collections::BTreeMap::new();
+        stale.insert(key, "not-the-real-fingerprint".to_string());
+        assert_eq!(
+            trust_status_with_fingerprints(&dir, &entries, &stale),
+            TrustStatus::ContentChanged
+        );
+
+        // 路径不在表内时，指纹再对也不算受信。
+        assert_eq!(
+            trust_status_with_fingerprints(&dir, &[], &ok),
+            TrustStatus::Untrusted
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
