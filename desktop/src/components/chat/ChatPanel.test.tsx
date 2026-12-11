@@ -13,6 +13,9 @@ describe("ChatPanel queue preview", () => {
     removeFromQueue.mockReset();
     retryLastTurn.mockReset();
     vi.mocked(useChat).mockReturnValue({
+      sessionId: undefined,
+      switchSession: vi.fn(),
+      newSession: vi.fn(),
       messages: [],
       turnStatus: "running",
       turnSummary: null,
@@ -54,6 +57,9 @@ describe("ChatPanel queue preview", () => {
 
   it("limits long histories and reveals earlier messages on demand", () => {
     vi.mocked(useChat).mockReturnValue({
+      sessionId: undefined,
+      switchSession: vi.fn(),
+      newSession: vi.fn(),
       messages: Array.from({ length: 65 }, (_, index) => ({ id: `m-${index + 1}`, role: "assistant" as const, content: `历史 ${index + 1}` })),
       turnStatus: null,
       turnSummary: null,
@@ -89,6 +95,9 @@ describe("ChatPanel queue preview", () => {
 
   it("shows one completed timeline row with duration and failure summary", () => {
     vi.mocked(useChat).mockReturnValue({
+      sessionId: undefined,
+      switchSession: vi.fn(),
+      newSession: vi.fn(),
       messages: [],
       turnStatus: "failed",
       turnSummary: null,
@@ -132,6 +141,9 @@ describe("ChatPanel queue preview", () => {
   it("shows an auditable turn summary", () => {
     const onOpenChangeView = vi.fn();
     vi.mocked(useChat).mockReturnValue({
+      sessionId: undefined,
+      switchSession: vi.fn(),
+      newSession: vi.fn(),
       messages: [],
       turnStatus: "completed",
       turnSummary: {
@@ -181,6 +193,9 @@ describe("ChatPanel queue preview", () => {
   it("reviews and applies a fresh plan handoff", () => {
     const applyPlan = vi.fn();
     vi.mocked(useChat).mockReturnValue({
+      sessionId: undefined,
+      switchSession: vi.fn(),
+      newSession: vi.fn(),
       messages: [],
       turnStatus: "completed",
       turnSummary: null,

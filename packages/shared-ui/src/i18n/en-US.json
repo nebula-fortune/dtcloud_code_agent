@@ -20,6 +20,15 @@
   },
   "chat": {
     "title": "AI Chat",
+    "sessions": {
+      "title": "Sessions",
+      "new": "New",
+      "current": "Current",
+      "loading": "Loading…",
+      "empty": "No saved sessions yet",
+      "untitled": "Untitled session",
+      "messages": "messages"
+    },
     "thinking": "Thinking {{time}}",
     "turnStatus": {
       "queued": "Queued",

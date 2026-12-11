@@ -9,6 +9,7 @@ import { InputArea } from "@dtcloud/shared-ui/components/chat/InputArea";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { useChat } from "../../hooks/useChat";
+import { SessionMenu } from "./SessionMenu";
 import { tauriGetProjectPath, tauriSearchFiles } from "../../lib/tauri";
 import { useNextStepSuggestion } from "@dtcloud/shared-ui/hooks/useNextStepSuggestion";
 import type { AppMode } from "../../types";
@@ -60,6 +61,12 @@ export function ChatPanel({ onSendReady, onOpenChangeView, mode = "build", onMod
         <div className="text-xs font-semibold text-content">{t("chat.title")}</div>
         <div className="text-[10px] text-muted">{t("chat.ready")}</div>
       </div>
+      <SessionMenu
+        sessionId={chat.sessionId}
+        onSwitch={chat.switchSession}
+        onNew={chat.newSession}
+        disabled={chat.streaming}
+      />
       {onClose && (
         <Tooltip content={t("chat.close")}>
           <button

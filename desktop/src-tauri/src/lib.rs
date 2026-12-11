@@ -76,6 +76,11 @@ pub fn run() {
             commands::chat_cancel,
             commands::chat_pending_turn,
             commands::chat_resume_turn,
+            // 会话线程：历史读取 / 切换 / 新建（左侧线程列表的后端）
+            commands::chat_history,
+            commands::session_open,
+            commands::session_new,
+            commands::active_session_id,
             // daemon 连接模式（M4）
             commands::get_daemon_connection_mode,
             commands::set_daemon_connection_mode,
