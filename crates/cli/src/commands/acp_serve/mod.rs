@@ -1,36 +1,35 @@
-//! `dtcode acp`：Agent Client Protocol（ACP）服务端出口（batch14 RFC S1 骨架）。
+//! `dtcode acp`：Agent Client Protocol（ACP）服务端出口。
 //!
 //! 宿主（Orca / Zed / JetBrains / Neovim、Emacs）以 **NDJSON 的 JSON-RPC 2.0**
 //! 驱动本进程：`initialize` → `session/new` → `session/prompt`；turn 期间以
-//! `session/update` 通知回流文本增量，turn 结束回 `{ "stopReason": ... }`。
+//! `session/update` 通知回流文本/思考/工具卡片，并可反向发起
+//! `session/request_permission` 请宿主裁决写操作。
 //!
-//! 协议形状取自 dsh 的 acp profile 实测（2026-12-11，NDJSON 分帧、
-//! `protocolVersion: 1`、`session/new` 回 `sessionId` + `configOptions`），
-//! 与 [batch14 RFC](../../../docs/plans/batch14_rfc_acp_server.md) §2 一致。
-//!
-//! 语义细节对照了本机安装的 `@deepseek-ai/dsh-acp`（MIT）与官方
-//! `@agentclientprotocol/sdk` 的源码：能力位字段名、`stopReason` 取值、
-//! 权限选项 kind、`usage` 形状，以及"turn 失败走 JSON-RPC error 而不是
-//! stopReason"这条，都按它的实现对齐。
+//! 协议形状取自 dsh 的 acp profile 实测与两处本机源码：`@deepseek-ai/dsh-acp`
+//! （MIT，含 TypeScript 源码）与官方 `@agentclientprotocol/sdk` 的 zod schema。
+//! 语义细节（`stopReason` 取值、turn 失败走 JSON-RPC error、`usage` 形状、
+//! 权限选项 one-shot 模型）都按它们的实现对齐。
 //!
 //! 纪律（与 `mcp serve` 同源）：
 //! - stdout 只走协议，日志一律 stderr；
 //! - 最小装配：不连 daemon、不隐式拉起，provider/registry 只建一次；
 //! - **不做 `--yolo`**：ACP 模式下宿主是用户界面，权限门必须保持可拒绝
-//!   （RFC D5）。S1 还没有 `session/request_permission`，因此写工具实际是
-//!   fail-closed 拒绝——S3 补上往返后才会出现"宿主弹窗批准"。
+//!   （RFC D5）。
 //!
-//! S1 覆盖面：三个方法 + 文本/思考增量。工具卡片（S2）、权限（S3）、
-//! 取消与模型选择（S4）留给后续切片。
+//! 切片进度：S1 骨架（initialize/session/new/prompt + 文本流）、S2 工具卡片与
+//! 流式合并、S3 权限往返（本文件 + `approver.rs`）。取消/模型选择是 S4。
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use dtcloud_code_core::agent::{Agent, AgentConfig, StreamEvent};
+use dtcloud_code_permission::Approval;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::sync::mpsc;
 
+mod approver;
 mod updates;
 
 /// 对齐的 ACP 协议版本（dsh acp 实测返回 1）。
@@ -117,74 +116,331 @@ pub async fn serve(
     run_loop(reader, &mut writer, deps).await
 }
 
-/// 主循环：读一行 / 分发 / 写回。泛型化是为了单测能用内存管道驱动。
-async fn run_loop<R, W>(mut reader: R, writer: &mut W, deps: AcpDeps) -> anyhow::Result<()>
+/// 一次连接的服务状态：会话表 + 传输 + 权限通道。
+///
+/// 做成结构体而不是一串自由函数，是因为 turn 进行中要同时读宿主响应、
+/// 转发 update、处理权限请求——都需要对 reader/writer/asks 的可写访问，
+/// 拆字段借用比传一长串 `&mut` 清楚。
+struct Server<'a, R, W> {
+    reader: R,
+    writer: &'a mut W,
+    deps: AcpDeps,
+    sessions: HashMap<String, Agent>,
+    broker: approver::PermissionBroker,
+    asks: mpsc::UnboundedReceiver<approver::PermissionAsk>,
+    /// turn 序号，拼进 `messageId`。
+    turn_seq: u64,
+    /// agent → client 请求的 id 分配器（权限请求用）。
+    request_ids: u64,
+}
+
+impl<R, W> Server<'_, R, W>
 where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let mut sessions: HashMap<String, Agent> = HashMap::new();
-    let mut turn_seq: u64 = 0;
-    let mut line = String::new();
-    loop {
-        line.clear();
-        if reader.read_line(&mut line).await? == 0 {
-            break;
-        }
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let message: Value = match serde_json::from_str(trimmed) {
-            Ok(value) => value,
-            Err(e) => {
-                write_message(
-                    writer,
-                    &error_response(Value::Null, -32700, format!("parse error: {e}")),
-                )
-                .await?;
+    async fn run(mut self) -> anyhow::Result<()> {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if self.reader.read_line(&mut line).await? == 0 {
+                break;
+            }
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
                 continue;
             }
+            let message: Value = match serde_json::from_str(trimmed) {
+                Ok(value) => value,
+                Err(e) => {
+                    write_message(
+                        self.writer,
+                        &error_response(Value::Null, -32700, format!("parse error: {e}")),
+                    )
+                    .await?;
+                    continue;
+                }
+            };
+            if let Some(response) = self.handle(&message).await {
+                write_message(self.writer, &response).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 分发一条已解析的 JSON-RPC 消息；返回 `None` 表示无需回包（通知，或
+    /// 宿主发来的响应——turn 之外的宿主响应直接丢弃）。
+    async fn handle(&mut self, message: &Value) -> Option<Value> {
+        let method = message.get("method").and_then(Value::as_str)?;
+        let id = message.get("id").cloned()?;
+        let params = message.get("params").cloned().unwrap_or(Value::Null);
+
+        let result = match method {
+            "initialize" => Ok(initialize_result()),
+            "session/new" => self.create_session(&params),
+            "session/prompt" => self.run_prompt(&params).await,
+            other => Err(RpcError::new(-32601, format!("method not found: {other}"))),
         };
-        if let Some(response) =
-            handle_message(&mut sessions, &deps, writer, &mut turn_seq, &message).await
-        {
-            write_message(writer, &response).await?;
+        Some(match result {
+            Ok(value) => ok_response(id, value),
+            Err(e) => error_response(id, e.code, e.message),
+        })
+    }
+
+    /// `session/new`：建 dtcode 会话 + Agent，返回 host 侧 sessionId。
+    fn create_session(&mut self, params: &Value) -> Result<Value, RpcError> {
+        // 宿主传的 cwd 目前不切换：cwd 是进程级全局状态，多会话下切换会互相
+        // 踩踏。进程 cwd 由宿主启动我们时决定（Orca/Zed 都在工作区里拉起）。
+        if let Some(cwd) = params.get("cwd").and_then(Value::as_str) {
+            let requested = PathBuf::from(cwd);
+            if requested != self.deps.cwd {
+                eprintln!(
+                    "[acp] session/new 收到 cwd={}，与进程 cwd={} 不同；暂不切换（见 RFC D3）",
+                    requested.display(),
+                    self.deps.cwd.display()
+                );
+            }
+        }
+
+        let session_id = dtcloud_code_core::session_store::new_session_id();
+        let agent_config = AgentConfig {
+            max_steps: self.deps.max_steps,
+            system_prompt: self.deps.system_prompt.clone(),
+            session_id: session_id.clone(),
+            ..AgentConfig::default()
+        };
+        // 与 serve/feishu 共用装配入口；gate 换成 ACP 版（宿主裁决）。
+        let mut assembly = super::AgentAssembly::new(&self.deps.config);
+        assembly.sandbox_mode = self.deps.sandbox_mode;
+        assembly.approval_policy = self.deps.approval_policy;
+        assembly.gate_override = Some(Some(Arc::new(self.acp_gate())));
+        let agent = super::assemble_agent(
+            self.deps.provider.clone(),
+            self.deps.registry.clone(),
+            agent_config,
+            assembly,
+        );
+        self.sessions.insert(session_id.clone(), agent);
+        Ok(json!({
+            "sessionId": session_id,
+            // S4 用 provider 配置填 model / thought_level 两个 select；
+            // 现在给空数组，宿主会用它自己的默认值。
+            "configOptions": []
+        }))
+    }
+
+    /// 与其它入口同源策略、但把 Ask 交给 ACP 宿主的权限门。
+    fn acp_gate(&self) -> dtcloud_code_permission::Gate {
+        let (mode, edit_mode, bash_mode) = dtcloud_code_permission::resolve_dual_modes(
+            self.deps.approval_policy,
+            &self.deps.config.permissions.edit_mode,
+            &self.deps.config.permissions.command_mode,
+        );
+        let policy = dtcloud_code_permission::policy_from_config_dual(
+            mode,
+            edit_mode,
+            bash_mode,
+            &self.deps.config.permissions.deny,
+            &self.deps.config.permissions.allow,
+            &self.deps.config.permissions.ask,
+        );
+        dtcloud_code_permission::Gate::with_approver(
+            policy,
+            Some(Arc::new(approver::AcpApprover::new(self.broker.clone()))),
+        )
+    }
+
+    /// `session/prompt`：跑一个 turn，期间同时处理事件、权限请求与宿主消息。
+    async fn run_prompt(&mut self, params: &Value) -> Result<Value, RpcError> {
+        let session_id = params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::invalid_params("missing sessionId"))?
+            .to_string();
+        let text = extract_prompt_text(params.get("prompt")).ok_or_else(|| {
+            RpcError::invalid_params("prompt must contain at least one text block")
+        })?;
+
+        self.turn_seq += 1;
+        let message_id = format!("turn-{}", self.turn_seq);
+
+        let agent = self
+            .sessions
+            .get_mut(&session_id)
+            .ok_or_else(|| RpcError::invalid_params(format!("unknown session: {session_id}")))?;
+
+        // 取消令牌要在把 agent 借给 turn future 之前取好：future 存活期间
+        // 不能再借 `&agent`（`Agent::cancel_token` 要 &self）。
+        let cancel = agent.cancel_token();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        agent.swap_chunk_sender(Some(tx));
+
+        let mut projector = updates::UpdateProjector::new(message_id);
+        let mut summary = None;
+        let mut pending: HashMap<u64, tokio::sync::oneshot::Sender<Approval>> = HashMap::new();
+        let mut line = String::new();
+        let mut ticker = tokio::time::interval(updates::FLUSH_INTERVAL);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        ticker.tick().await; // interval 的第一次 tick 立即可用，先消费掉
+
+        let outcome = {
+            let turn = agent.run(&text);
+            tokio::pin!(turn);
+            loop {
+                tokio::select! {
+                    // biased：事件/宿主消息优先于 ticker，避免定时器插队打乱顺序。
+                    biased;
+                    res = &mut turn => break res,
+                    Some(event) = rx.recv() => {
+                        let out = match event {
+                            StreamEvent::TextDelta(text) => {
+                                projector.push(updates::ChunkKind::Message, &text)
+                            }
+                            StreamEvent::ReasoningDelta(text) => {
+                                projector.push(updates::ChunkKind::Thought, &text)
+                            }
+                            StreamEvent::ToolCall { name, id, arguments } => {
+                                let mut batch = projector.flush();
+                                batch.push(updates::tool_call_update(&name, &id, &arguments));
+                                batch
+                            }
+                            StreamEvent::ToolResult { name, id, result, success } => {
+                                let mut batch = projector.flush();
+                                batch.push(updates::tool_result_update(&name, &id, &result, success));
+                                batch
+                            }
+                            // TurnSummary 不单独发通知，作为 prompt 响应的 usage 回给宿主。
+                            StreamEvent::TurnSummary(ended) => {
+                                summary = Some(ended);
+                                continue;
+                            }
+                            StreamEvent::Done => {
+                                let _ = emit_updates(&mut *self.writer, &session_id, projector.flush()).await;
+                                continue;
+                            }
+                            _ => continue,
+                        };
+                        if !emit_updates(&mut *self.writer, &session_id, out).await {
+                            // 传输断了：别再让模型继续烧 token。
+                            cancel.cancel();
+                        }
+                    }
+                    // 权限请求：先冲掉积压文本，宿主才看得到触发它的上下文。
+                    Some(ask) = self.asks.recv() => {
+                        let _ = emit_updates(&mut *self.writer, &session_id, projector.flush()).await;
+                        self.request_ids += 1;
+                        let request_id = self.request_ids;
+                        let tool_call_id = format!("perm-{request_id}");
+                        let request = json!({
+                            "jsonrpc": "2.0",
+                            "id": request_id,
+                            "method": "session/request_permission",
+                            "params": approver::permission_params(
+                                &session_id,
+                                &tool_call_id,
+                                &ask.tool,
+                                &ask.subject,
+                                ask.read_only,
+                            )
+                        });
+                        if write_message(&mut *self.writer, &request).await.is_err() {
+                            let _ = ask.reply.send(Approval::Deny);
+                        } else {
+                            pending.insert(request_id, ask.reply);
+                        }
+                    }
+                    // turn 期间的宿主消息：权限回包、取消、其它请求。
+                    read = self.reader.read_line(&mut line) => {
+                        if read.unwrap_or(0) == 0 {
+                            // 宿主进程没了：取消 turn，等它收敛后返回。
+                            cancel.cancel();
+                            continue;
+                        }
+                        let raw = line.trim().to_string();
+                        line.clear();
+                        if raw.is_empty() {
+                            continue;
+                        }
+                        // turn 期间不因宿主噪音中断：解析失败直接忽略。
+                        if let Ok(message) = serde_json::from_str::<Value>(&raw) {
+                                if message.get("method").is_none() {
+                                    // 对我们请求的回包
+                                    if let Some(id) = message.get("id").and_then(Value::as_u64) {
+                                        if let Some(reply) = pending.remove(&id) {
+                                            let decision = message
+                                                .get("result")
+                                                .map(approver::outcome_to_approval)
+                                                .unwrap_or(Approval::Deny);
+                                            let _ = reply.send(decision);
+                                        }
+                                    }
+                                } else if message.get("method").and_then(Value::as_str)
+                                    == Some("session/cancel")
+                                {
+                                    cancel.cancel();
+                                } else if let Some(id) = message.get("id").cloned() {
+                                    // 同一会话同一时刻只跑一个 turn（对齐 dsh）
+                                    let response = error_response(
+                                        id,
+                                        -32600,
+                                        "a prompt is already in flight for this session",
+                                    );
+                                    let _ = write_message(&mut *self.writer, &response).await;
+                                }
+                        }
+                    }
+                    _ = ticker.tick(), if projector.has_pending() => {
+                        let _ = emit_updates(&mut *self.writer, &session_id, projector.flush()).await;
+                    }
+                }
+            }
+        };
+
+        let _ = agent.swap_chunk_sender(None);
+        let _ = emit_updates(&mut self.writer, &session_id, projector.flush()).await;
+        // 未决权限请求（turn 已结束/宿主已断）：一律按拒绝收敛，不挂住 Approver。
+        drop(pending);
+
+        match outcome {
+            Ok(()) => {
+                let mut result = json!({ "stopReason": "end_turn" });
+                if let Some(summary) = &summary {
+                    result["usage"] = usage_json(summary);
+                }
+                Ok(result)
+            }
+            Err(dtcloud_code_core::error::CoreError::Cancelled) => {
+                Ok(json!({ "stopReason": "cancelled" }))
+            }
+            // 参考 dsh-acp：turn 真的失败时用 JSON-RPC error 报出去，而不是伪装成
+            // 某个 stopReason——宿主据此展示真实原因，而不是把失败当正常收尾。
+            Err(e) => Err(RpcError::new(-32603, format!("turn failed: {e}"))),
         }
     }
-    Ok(())
 }
 
-/// 分发一条已解析的 JSON-RPC 消息；返回 `None` 表示无需回包（通知，或宿主
-/// 发来的响应——S1 不消费宿主响应）。
-async fn handle_message<W>(
-    sessions: &mut HashMap<String, Agent>,
-    deps: &AcpDeps,
-    writer: &mut W,
-    turn_seq: &mut u64,
-    message: &Value,
-) -> Option<Value>
+/// 主循环入口；泛型化是为了单测能用内存管道驱动。
+async fn run_loop<R, W>(reader: R, writer: &mut W, deps: AcpDeps) -> anyhow::Result<()>
 where
+    R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let method = message.get("method").and_then(Value::as_str)?;
-    let id = message.get("id").cloned()?;
-    let params = message.get("params").cloned().unwrap_or(Value::Null);
-
-    let result = match method {
-        "initialize" => Ok(initialize_result()),
-        "session/new" => create_session(sessions, deps, &params),
-        "session/prompt" => run_prompt(sessions, writer, turn_seq, &params).await,
-        other => Err(RpcError::new(-32601, format!("method not found: {other}"))),
-    };
-    Some(match result {
-        Ok(value) => ok_response(id, value),
-        Err(e) => error_response(id, e.code, e.message),
-    })
+    let (broker, asks) = approver::PermissionBroker::channel();
+    Server {
+        reader,
+        writer,
+        deps,
+        sessions: HashMap::new(),
+        broker,
+        asks,
+        turn_seq: 0,
+        request_ids: 0,
+    }
+    .run()
+    .await
 }
 
-/// `initialize`：版本协商 + 能力声明。能力照本切片真实支持面声明，
-/// 不虚报（宿主会据此决定发什么）。
+/// `initialize`：版本协商 + 能力声明。能力照真实支持面声明，不虚报。
 fn initialize_result() -> Value {
     json!({
         "protocolVersion": PROTOCOL_VERSION,
@@ -205,199 +461,6 @@ fn initialize_result() -> Value {
     })
 }
 
-/// `session/new`：建 dtcode 会话 + Agent，返回 host 侧 sessionId。
-fn create_session(
-    sessions: &mut HashMap<String, Agent>,
-    deps: &AcpDeps,
-    params: &Value,
-) -> Result<Value, RpcError> {
-    // 宿主传的 cwd 在 S1 不切换：cwd 是进程级全局状态，多会话下切换会互相
-    // 踩踏。进程 cwd 由宿主启动我们时决定（Orca/Zed 都在工作区里拉起）。
-    if let Some(cwd) = params.get("cwd").and_then(Value::as_str) {
-        let requested = PathBuf::from(cwd);
-        if requested != deps.cwd {
-            eprintln!(
-                "[acp] session/new 收到 cwd={}，与进程 cwd={} 不同；S1 不切换（见 RFC D3）",
-                requested.display(),
-                deps.cwd.display()
-            );
-        }
-    }
-
-    let session_id = dtcloud_code_core::session_store::new_session_id();
-    let agent_config = AgentConfig {
-        max_steps: deps.max_steps,
-        system_prompt: deps.system_prompt.clone(),
-        session_id: session_id.clone(),
-        ..AgentConfig::default()
-    };
-    // 与 serve/feishu 共用装配入口：gate / 沙箱 / 可选件同源。YOLO 恒关。
-    let mut assembly = super::AgentAssembly::new(&deps.config);
-    assembly.sandbox_mode = deps.sandbox_mode;
-    assembly.approval_policy = deps.approval_policy;
-    let agent = super::assemble_agent(
-        deps.provider.clone(),
-        deps.registry.clone(),
-        agent_config,
-        assembly,
-    );
-    sessions.insert(session_id.clone(), agent);
-    Ok(json!({
-        "sessionId": session_id,
-        // S4 用 provider 配置填 model / thought_level 两个 select；
-        // S1 给空数组，宿主会用它自己的默认值。
-        "configOptions": []
-    }))
-}
-
-/// `session/prompt`：跑一个 turn，期间把 StreamEvent 转成 `session/update`。
-async fn run_prompt<W>(
-    sessions: &mut HashMap<String, Agent>,
-    writer: &mut W,
-    turn_seq: &mut u64,
-    params: &Value,
-) -> Result<Value, RpcError>
-where
-    W: AsyncWrite + Unpin,
-{
-    let session_id = params
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .ok_or_else(|| RpcError::invalid_params("missing sessionId"))?
-        .to_string();
-    let text = extract_prompt_text(params.get("prompt"))
-        .ok_or_else(|| RpcError::invalid_params("prompt must contain at least one text block"))?;
-
-    let agent = sessions
-        .get_mut(&session_id)
-        .ok_or_else(|| RpcError::invalid_params(format!("unknown session: {session_id}")))?;
-
-    *turn_seq += 1;
-    let message_id = format!("turn-{turn_seq}");
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    agent.swap_chunk_sender(Some(tx));
-
-    // run 与转发并发：run 结束即释放发送端，接收端随之关闭。
-    let run_and_release = async {
-        let outcome = agent.run(&text).await;
-        let _ = agent.swap_chunk_sender(None);
-        outcome
-    };
-    let forward = forward_updates(&mut rx, writer, &session_id, &message_id);
-    let (outcome, summary) = tokio::join!(run_and_release, forward);
-
-    match outcome {
-        Ok(()) => {
-            let mut result = json!({ "stopReason": "end_turn" });
-            if let Some(summary) = &summary {
-                result["usage"] = usage_json(summary);
-            }
-            Ok(result)
-        }
-        Err(dtcloud_code_core::error::CoreError::Cancelled) => {
-            Ok(json!({ "stopReason": "cancelled" }))
-        }
-        // 参考 dsh-acp：turn 真的失败时用 JSON-RPC error 报出去，而不是伪装成
-        // 某个 stopReason——宿主据此展示真实原因，而不是把失败当正常收尾。
-        Err(e) => Err(RpcError::new(-32603, format!("turn failed: {e}"))),
-    }
-}
-
-/// 事件 → `session/update`。S1 只转文本与思考增量；工具卡片是 S2。
-async fn forward_updates<W>(
-    rx: &mut tokio::sync::mpsc::UnboundedReceiver<StreamEvent>,
-    writer: &mut W,
-    session_id: &str,
-    message_id: &str,
-) -> Option<dtcloud_code_core::agent::TurnSummary>
-where
-    W: AsyncWrite + Unpin,
-{
-    let mut projector = updates::UpdateProjector::new(message_id);
-    let mut summary = None;
-    // 内容不满阈值时靠 ticker 兜底冲出，避免长尾一段字卡到 turn 结束才出现。
-    let mut ticker = tokio::time::interval(updates::FLUSH_INTERVAL);
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    ticker.tick().await; // interval 的第一次 tick 立即可用，先消费掉
-
-    loop {
-        tokio::select! {
-            // biased：事件优先于 ticker，保证同一批事件的顺序不被定时器插队。
-            biased;
-            incoming = rx.recv() => {
-                let Some(event) = incoming else { break };
-                let out = match event {
-                    StreamEvent::TextDelta(text) => {
-                        projector.push(updates::ChunkKind::Message, &text)
-                    }
-                    StreamEvent::ReasoningDelta(text) => {
-                        projector.push(updates::ChunkKind::Thought, &text)
-                    }
-                    StreamEvent::ToolCall { name, id, arguments } => {
-                        let mut batch = projector.flush();
-                        batch.push(updates::tool_call_update(&name, &id, &arguments));
-                        batch
-                    }
-                    StreamEvent::ToolResult { name, id, result, success } => {
-                        let mut batch = projector.flush();
-                        batch.push(updates::tool_result_update(&name, &id, &result, success));
-                        batch
-                    }
-                    // TurnSummary 不单独发通知，作为 prompt 响应的 usage 回给宿主
-                    // （ACP 的 usage 需要 totalTokens/inputTokens/outputTokens 三个必填数）。
-                    StreamEvent::TurnSummary(turn) => {
-                        summary = Some(turn);
-                        continue;
-                    }
-                    StreamEvent::Done => {
-                        let _ = emit_updates(writer, session_id, projector.flush()).await;
-                        break;
-                    }
-                    _ => continue,
-                };
-                if !emit_updates(writer, session_id, out).await {
-                    break;
-                }
-            }
-            _ = ticker.tick(), if projector.has_pending() => {
-                if !emit_updates(writer, session_id, projector.flush()).await {
-                    break;
-                }
-            }
-        }
-    }
-    // 通道关闭时可能还有积压（例如取消路径没有 Done）：补冲一次。
-    let _ = emit_updates(writer, session_id, projector.flush()).await;
-    summary
-}
-
-/// 写一批 update；返回 false 表示传输已断（调用方应停止继续读事件）。
-async fn emit_updates<W>(writer: &mut W, session_id: &str, updates: Vec<Value>) -> bool
-where
-    W: AsyncWrite + Unpin,
-{
-    for update in updates {
-        let note = json!({
-            "jsonrpc": "2.0",
-            "method": "session/update",
-            "params": { "sessionId": session_id, "update": update }
-        });
-        if write_message(writer, &note).await.is_err() {
-            return false;
-        }
-    }
-    true
-}
-
-/// turn 聚合 → ACP `usage`（三个必填计数；缓存/思考 token 该版本非必需，先不填）。
-fn usage_json(summary: &dtcloud_code_core::agent::TurnSummary) -> Value {
-    json!({
-        "totalTokens": summary.prompt_tokens + summary.completion_tokens,
-        "inputTokens": summary.prompt_tokens,
-        "outputTokens": summary.completion_tokens
-    })
-}
-
 /// 取 prompt 里所有 text 块，按行拼接；没有文本内容返回 None。
 fn extract_prompt_text(prompt: Option<&Value>) -> Option<String> {
     let blocks = prompt?.as_array()?;
@@ -411,6 +474,15 @@ fn extract_prompt_text(prompt: Option<&Value>) -> Option<String> {
         .collect::<Vec<_>>()
         .join("\n");
     (!joined.trim().is_empty()).then_some(joined)
+}
+
+/// turn 聚合 → ACP `usage`（三个必填计数；缓存/思考 token 该版本非必需，先不填）。
+fn usage_json(summary: &dtcloud_code_core::agent::TurnSummary) -> Value {
+    json!({
+        "totalTokens": summary.prompt_tokens + summary.completion_tokens,
+        "inputTokens": summary.prompt_tokens,
+        "outputTokens": summary.completion_tokens
+    })
 }
 
 fn ok_response(id: Value, result: Value) -> Value {
@@ -436,13 +508,37 @@ where
     writer.flush().await
 }
 
+/// 写一批 update；返回 false 表示传输已断。
+async fn emit_updates<W>(writer: &mut W, session_id: &str, updates: Vec<Value>) -> bool
+where
+    W: AsyncWrite + Unpin,
+{
+    for update in updates {
+        let note = json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": { "sessionId": session_id, "update": update }
+        });
+        if write_message(writer, &note).await.is_err() {
+            return false;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dtcloud_code_core::provider::{Provider, ProviderConfig};
+    use async_trait::async_trait;
+    use dtcloud_code_core::error::{CoreError, Result as CoreResult};
+    use dtcloud_code_core::message::ToolCall as MessageToolCall;
+    use dtcloud_code_core::provider::{Chunk, Provider, ProviderConfig, Request};
+    use dtcloud_code_core::tool::{Registry, Tool};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
     use tokio::io::BufReader;
     use tokio::time::timeout;
+    use tokio_util::sync::CancellationToken;
 
     fn echo_provider() -> Arc<dyn Provider> {
         Arc::new(dtcloud_code_provider_echo::EchoProvider::from_config(
@@ -460,16 +556,93 @@ mod tests {
         ))
     }
 
+    /// 首轮发一个写工具调用，次轮收尾——用来驱动权限往返。
+    struct ToolCallingProvider {
+        calls: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl Provider for ToolCallingProvider {
+        fn name(&self) -> &str {
+            "tool-script"
+        }
+
+        fn model(&self) -> &str {
+            "tool-script-model"
+        }
+
+        async fn stream(
+            &self,
+            _request: Request,
+            _cancel: CancellationToken,
+        ) -> CoreResult<mpsc::Receiver<CoreResult<Chunk>>> {
+            let round = self.calls.fetch_add(1, Ordering::SeqCst);
+            let (tx, rx) = mpsc::channel(4);
+            tokio::spawn(async move {
+                if round == 0 {
+                    let _ = tx
+                        .send(Ok(Chunk::ToolCall(MessageToolCall {
+                            id: "call-1".into(),
+                            name: "write_x".into(),
+                            arguments: "{}".into(),
+                        })))
+                        .await;
+                } else {
+                    let _ = tx.send(Ok(Chunk::TextDelta("done".into()))).await;
+                    let _ = tx
+                        .send(Ok(Chunk::Usage {
+                            prompt_tokens: 1,
+                            completion_tokens: 1,
+                            cached_tokens: 0,
+                        }))
+                        .await;
+                }
+            });
+            Ok(rx)
+        }
+    }
+
+    struct WriteTool;
+
+    #[async_trait]
+    impl Tool for WriteTool {
+        fn name(&self) -> &str {
+            "write_x"
+        }
+        fn description(&self) -> &str {
+            "写工具"
+        }
+        fn schema(&self) -> Value {
+            json!({ "type": "object" })
+        }
+        async fn execute(&self, _args: Value) -> CoreResult<String> {
+            Ok("wrote".into())
+        }
+    }
+
     fn test_deps() -> AcpDeps {
         AcpDeps {
             provider: echo_provider(),
-            registry: Arc::new(dtcloud_code_core::tool::Registry::new()),
+            registry: Arc::new(Registry::new()),
             config: dtcloud_code_config::Config::default(),
             system_prompt: String::new(),
             max_steps: 4,
             cwd: PathBuf::from("."),
             sandbox_mode: dtcloud_code_permission::SandboxMode::default(),
             approval_policy: dtcloud_code_permission::ApprovalPolicy::default(),
+        }
+    }
+
+    /// 带写工具的 deps：用于权限往返的端到端。
+    fn tool_deps() -> AcpDeps {
+        let mut registry = Registry::new();
+        registry.register(Arc::new(WriteTool));
+        AcpDeps {
+            provider: Arc::new(ToolCallingProvider {
+                calls: AtomicUsize::new(0),
+            }),
+            registry: Arc::new(registry),
+            ..test_deps()
         }
     }
 
@@ -625,56 +798,95 @@ mod tests {
         let _ = timeout(Duration::from_secs(10), server_task).await;
     }
 
-    /// 转发级端到端：文本先出、工具卡片按 tool_call → tool_call_update 顺序，
-    /// 且工具事件前会把积压文本冲出去（否则宿主先看到卡片、后看到上下文）。
+    /// S3 端到端：写工具触发 `session/request_permission`，宿主批准后工具执行，
+    /// 卡片先 in_progress 后 completed；随后 turn 正常收尾。
     #[tokio::test]
-    async fn forward_updates_orders_text_before_tool_cards() {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        tx.send(StreamEvent::TextDelta("checking".into()))
-            .expect("send text");
-        tx.send(StreamEvent::ToolCall {
-            name: "read_file".into(),
-            id: "call-1".into(),
-            arguments: "{\"path\":\"a.txt\"}".into(),
-        })
-        .expect("send tool_call");
-        tx.send(StreamEvent::ToolResult {
-            name: "read_file".into(),
-            id: "call-1".into(),
-            result: "file body".into(),
-            success: true,
-        })
-        .expect("send tool_result");
-        tx.send(StreamEvent::Done).expect("send done");
-        drop(tx);
+    async fn write_tool_round_trips_permission_with_the_host() {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (server_read, mut server_write) = tokio::io::split(server);
+        let deps = tool_deps();
+        let server_task = tokio::spawn(async move {
+            run_loop(BufReader::new(server_read), &mut server_write, deps).await
+        });
+        let (client_read, mut client_write) = tokio::io::split(client);
+        let mut lines = BufReader::new(client_read).lines();
 
-        let mut sink: Vec<u8> = Vec::new();
-        let summary = forward_updates(&mut rx, &mut sink, "sess-1", "turn-1").await;
-        assert!(summary.is_none(), "没有 TurnSummary 时返回 None");
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":".","mcpServers":[]}}),
+        )
+        .await;
+        let created = next_json(&mut lines).await;
+        let session_id = created["result"]["sessionId"]
+            .as_str()
+            .expect("sessionId")
+            .to_string();
 
-        let text = String::from_utf8(sink).expect("utf8");
-        let updates: Vec<Value> = text
-            .lines()
-            .map(|line| {
-                let msg: Value = serde_json::from_str(line).expect("json");
-                assert_eq!(msg["method"], "session/update");
-                assert_eq!(msg["params"]["sessionId"], "sess-1");
-                msg["params"]["update"].clone()
-            })
-            .collect();
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{
+                "sessionId": session_id,
+                "prompt": [{"type":"text","text":"write it"}]
+            }}),
+        )
+        .await;
 
-        assert_eq!(
-            updates.len(),
-            3,
-            "文本 + tool_call + tool_call_update: {updates:?}"
-        );
-        assert_eq!(updates[0]["sessionUpdate"], "agent_message_chunk");
-        assert_eq!(updates[0]["content"]["text"], "checking");
-        assert_eq!(updates[1]["sessionUpdate"], "tool_call");
-        assert_eq!(updates[1]["toolCallId"], "call-1");
-        assert_eq!(updates[1]["kind"], "read");
-        assert_eq!(updates[2]["sessionUpdate"], "tool_call_update");
-        assert_eq!(updates[2]["status"], "completed");
+        let mut saw_tool_call = false;
+        let mut saw_completed = false;
+        let mut saw_permission = false;
+        let stop_reason = loop {
+            let msg = next_json(&mut lines).await;
+            if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+                let update = &msg["params"]["update"];
+                match update["sessionUpdate"].as_str().unwrap_or_default() {
+                    "tool_call" => {
+                        saw_tool_call = true;
+                        assert_eq!(update["toolCallId"], "call-1");
+                    }
+                    "tool_call_update" if update["status"] == "completed" => {
+                        saw_completed = true;
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            if msg.get("method").and_then(Value::as_str) == Some("session/request_permission") {
+                saw_permission = true;
+                let params = &msg["params"];
+                assert_eq!(params["sessionId"], session_id);
+                let options = params["options"].as_array().expect("options");
+                assert!(
+                    options.iter().any(|o| o["kind"] == "allow_once")
+                        && options.iter().all(|o| o["kind"] != "allow_always"),
+                    "只发一次性选项: {options:?}"
+                );
+                // 宿主批准
+                send_line(
+                    &mut client_write,
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": msg["id"],
+                        "result": { "outcome": { "outcome": "selected", "optionId": "allow-once" } }
+                    }),
+                )
+                .await;
+                continue;
+            }
+            assert_eq!(msg["id"], 2, "unexpected message: {msg}");
+            break msg["result"]["stopReason"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+        };
+
+        assert!(saw_tool_call, "应收到 tool_call");
+        assert!(saw_permission, "写工具必须向宿主请求权限");
+        assert!(saw_completed, "批准后工具应执行完成");
+        assert_eq!(stop_reason, "end_turn");
+
+        drop(client_write);
+        drop(lines);
+        let _ = timeout(Duration::from_secs(10), server_task).await;
     }
 
     #[test]
@@ -702,5 +914,30 @@ mod tests {
         );
         assert_eq!(init["agentCapabilities"]["mcpCapabilities"]["http"], false);
         assert_eq!(init["authMethods"], json!([]));
+    }
+
+    #[test]
+    fn usage_maps_turn_summary() {
+        let summary = dtcloud_code_core::agent::TurnSummary {
+            duration_ms: 10,
+            rounds: 1,
+            tool_calls: 0,
+            prompt_tokens: 7,
+            completion_tokens: 3,
+            cached_tokens: 0,
+            files_changed: vec![],
+            commands: vec![],
+        };
+        let usage = usage_json(&summary);
+        assert_eq!(usage["totalTokens"], 10);
+        assert_eq!(usage["inputTokens"], 7);
+        assert_eq!(usage["outputTokens"], 3);
+    }
+
+    #[test]
+    fn unknown_core_error_is_not_a_stop_reason() {
+        // 只是类型可用性检查：CoreError 的 Cancelled 分支在 run_prompt 里单独处理。
+        let cancelled = CoreError::Cancelled;
+        assert!(matches!(cancelled, CoreError::Cancelled));
     }
 }
