@@ -61,6 +61,9 @@ pub async fn chat_send(
     message: String,
     mode: Option<String>,
     expected_workspace_fingerprint: Option<String>,
+    // 这一轮属于哪个会话。并行（3b）下前端必须显式指定；缺省回落到当前会话，
+    // 单会话调用方（老前端 / 测试）行为不变。
+    session_id: Option<String>,
 ) -> Result<(), String> {
     let plan_mode = match mode.as_deref().unwrap_or("build") {
         "build" => false,
@@ -79,6 +82,17 @@ pub async fn chat_send(
             );
         }
     }
+    // 显式会话：先跑初始化（首次调用会创建会话 id），再把显式 id 覆盖上去。
+    // 顺序反了会被 ensure_initialized 里的 new_session_id() 覆盖掉。
+    ensure_initialized(&state).await?;
+    if let Some(id) = session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        *state.session_id.lock().await = id.to_string();
+    }
+
     // 按字符(非字节)截断日志预览，避免中文消息在多字节字符中间切断 panic。
     let preview: String = message.chars().take(50).collect();
     eprintln!("[chat_send] 收到消息: {preview}");
@@ -334,6 +348,24 @@ async fn run_local_turn(
 ) -> Result<(), String> {
     ensure_initialized(state).await?;
 
+    // 并发上限（3b）：满了就排队等待，而不是让这一轮失败。排队期间把会话标成
+    // queued（前端显示「排队中」），拿到空位后由 begin_turn_with 改回 running。
+    let _turn_permit = match state.concurrency.try_acquire() {
+        Ok(permit) => permit,
+        Err(_) => {
+            let queued_session = state.session_id.lock().await.clone();
+            {
+                let mut map = state.runtime.lock().await;
+                super::runtime_registry::mark_queued(&mut map, &queued_session);
+            }
+            state
+                .concurrency
+                .acquire()
+                .await
+                .map_err(|e| format!("获取并发槽失败: {e}"))?
+        }
+    };
+
     // 取出组件（不持锁运行 agent）
     let provider = state
         .provider
@@ -453,17 +485,23 @@ async fn run_local_turn(
 
     // 启动事件转发（并行于 agent.run）
     let app_fwd = app.clone();
+    // 本轮会话 id：绑定到转发任务的 task-local，事件信封据此标注来源会话。
+    let turn_session = state.session_id.lock().await.clone();
     let forwarder = tokio::spawn(async move {
-        while let Some(event) = rx.recv().await {
-            let (event_type, data) = stream_event_payload(&event);
-            let _ = app_fwd.emit(
-                "chat-event",
-                ToolEvent {
-                    event_type: event_type.into(),
-                    data,
-                },
-            );
-        }
+        crate::commands::state::EVENT_SESSION
+            .scope(turn_session, async move {
+                while let Some(event) = rx.recv().await {
+                    let (event_type, data) = stream_event_payload(&event);
+                    let _ = app_fwd.emit(
+                        "chat-event",
+                        ToolEvent {
+                            event_type: event_type.into(),
+                            data,
+                        },
+                    );
+                }
+            })
+            .await;
     });
 
     // 运行 agent

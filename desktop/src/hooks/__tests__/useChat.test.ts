@@ -113,7 +113,7 @@ describe("useChat - 流式消息合并", () => {
       // send 内部会注册 onChatEvent handler
       await result.current.send("你好");
     });
-    expect(chatSendMock).toHaveBeenCalledWith("你好", "build", undefined);
+    expect(chatSendMock).toHaveBeenCalledWith("你好", "build", undefined, undefined);
 
     // 模拟后端推送 text 片段
     expect(capturedChatHandler).not.toBeNull();
@@ -385,7 +385,7 @@ describe("useChat - 连续消息队列", () => {
     });
 
     await waitFor(() => expect(chatSendMock).toHaveBeenCalledTimes(2));
-    expect(chatSendMock).toHaveBeenNthCalledWith(2, "第二条", "build", undefined);
+    expect(chatSendMock).toHaveBeenNthCalledWith(2, "第二条", "build", undefined, undefined);
     expect(result.current.pendingQueue.map((m) => m.text)).toEqual(["第三条"]);
   });
 
@@ -415,7 +415,7 @@ describe("useChat - 连续消息队列", () => {
     });
 
     await waitFor(() => expect(chatSendMock).toHaveBeenCalledTimes(2));
-    expect(chatSendMock).toHaveBeenNthCalledWith(2, "命令后的任务", "build", undefined);
+    expect(chatSendMock).toHaveBeenNthCalledWith(2, "命令后的任务", "build", undefined, undefined);
     expect(result.current.pendingQueue).toEqual([]);
   });
 });
@@ -428,7 +428,7 @@ describe("useChat - Plan 到 Build 交接", () => {
     });
 
     expect(workspaceFingerprintMock).toHaveBeenCalledTimes(1);
-    expect(chatSendMock).toHaveBeenCalledWith("设计登录流程", "plan", undefined);
+    expect(chatSendMock).toHaveBeenCalledWith("设计登录流程", "plan", undefined, undefined);
     await act(async () => {
       capturedChatHandler!({ event_type: "text", data: "## 方案\n修改登录模块" });
       capturedChatHandler!({ event_type: "done", data: "" });
@@ -483,6 +483,7 @@ describe("useChat - Plan 到 Build 交接", () => {
       expect.stringContaining("计划内容"),
       "build",
       "workspace-v1",
+      undefined,
     );
   });
 

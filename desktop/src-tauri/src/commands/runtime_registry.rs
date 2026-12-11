@@ -22,6 +22,8 @@ pub enum SessionStatus {
     Idle,
     /// 正在跑。
     Running,
+    /// 并发已满，排队等空位（不是失败）。
+    Queued,
     /// 上一轮成功结束。
     Done,
     /// 上一轮失败或被取消。
@@ -34,6 +36,7 @@ impl SessionStatus {
         match self {
             Self::Idle => "idle",
             Self::Running => "running",
+            Self::Queued => "queued",
             Self::Done => "done",
             Self::Failed => "failed",
         }
@@ -80,6 +83,13 @@ pub fn begin_turn_with(
 pub fn finish_turn(map: &mut SessionRuntimeMap, session_id: &str, status: SessionStatus) {
     let runtime = map.entry(session_id.to_string()).or_default();
     runtime.status = status;
+    runtime.started_at = None;
+}
+
+/// 并发已满时标记排队：**不是失败**，等拿到空位后由 `begin_turn_with` 改回 running。
+pub fn mark_queued(map: &mut SessionRuntimeMap, session_id: &str) {
+    let runtime = map.entry(session_id.to_string()).or_default();
+    runtime.status = SessionStatus::Queued;
     runtime.started_at = None;
 }
 
@@ -188,6 +198,19 @@ mod tests {
         finish_turn(&mut map, "s", SessionStatus::Failed);
         assert_eq!(map["s"].status, SessionStatus::Failed);
         assert!(map["s"].started_at.is_none());
+    }
+
+    #[test]
+    fn mark_queued_is_not_terminal() {
+        // 并发满时排队的会话不是失败：拿到空位后必须能改回 running。
+        let mut map = SessionRuntimeMap::new();
+        mark_queued(&mut map, "s");
+        assert_eq!(map["s"].status, SessionStatus::Queued);
+        assert!(map["s"].started_at.is_none(), "排队中没有开始时间");
+
+        let _ = start(&mut map, "s");
+        assert_eq!(map["s"].status, SessionStatus::Running);
+        assert!(map["s"].started_at.is_some());
     }
 
     #[test]

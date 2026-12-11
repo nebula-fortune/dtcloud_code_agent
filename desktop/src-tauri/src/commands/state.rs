@@ -11,6 +11,11 @@ pub struct FileNode {
     pub is_dir: bool,
 }
 
+/// 同时运行的 turn 上限。取 2 的理由：并行 agent 各自持有完整上下文，token
+/// 消耗成倍增长（实测单轮 GUI 会话已到 40 万 tokens），先给一个有实际收益又不
+/// 至于失控的档位；要改只需改这里。
+pub const MAX_CONCURRENT_TURNS: usize = 2;
+
 #[derive(Deserialize, Clone)]
 pub struct ToolEvent {
     pub event_type: String,
@@ -24,12 +29,27 @@ pub struct ToolEvent {
 /// 也是现在不把这层逻辑散到 19 个构造点的原因（散开就改不动了）。
 static APP_HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
+tokio::task_local! {
+    /// 本轮 turn 的会话 id：由转发任务用 `.scope()` 绑定。
+    ///
+    /// 用 task-local 而不是全局静态，是因为并行后两个 turn 的事件在同一个进程
+    /// 里交错发出——全局值会被另一个 turn 覆盖，task-local 天然按任务隔离。
+    pub static EVENT_SESSION: String;
+}
+
 pub fn remember_app_handle(app: &tauri::AppHandle) {
     let _ = APP_HANDLE.set(app.clone());
 }
 
-/// 当前会话 id；拿不到时返回空串，前端据此视为「无路由信息」并放行。
+/// 当前会话 id：优先取本轮 turn 绑定的 task-local，其次回落到 AppState。
+///
+/// 回落是必要的：斜杠命令（`/mode` 等）在 turn 之外发事件，那时没有 task-local。
 fn current_event_session() -> String {
+    if let Ok(id) = EVENT_SESSION.try_with(Clone::clone) {
+        if !id.is_empty() {
+            return id;
+        }
+    }
     use tauri::Manager;
     let Some(app) = APP_HANDLE.get() else {
         return String::new();
@@ -69,6 +89,8 @@ pub struct AppState {
     /// 会话运行态注册表（每会话取消令牌 + 状态）：并行（PR3）的地基。
     /// `chat_cancel_token` 保留作兜底，正常路径走这里的会话级令牌。
     pub runtime: Mutex<super::runtime_registry::SessionRuntimeMap>,
+    /// 并发闸门（3b）：最多允许同时跑这么多轮 turn，超出排队而不是报错。
+    pub concurrency: tokio::sync::Semaphore,
     pub initialized: Mutex<bool>,
     pub mcp_manager: Mutex<dtcloud_code_plugin::process::McpProcessManager>,
     /// 当前 chat turn 的取消令牌。agent 每次 chat_send 重建，
@@ -87,6 +109,7 @@ impl Default for AppState {
             registry: Mutex::new(None),
             session_id: Mutex::new(String::new()),
             runtime: Mutex::new(super::runtime_registry::SessionRuntimeMap::new()),
+            concurrency: tokio::sync::Semaphore::new(MAX_CONCURRENT_TURNS),
             initialized: Mutex::new(false),
             mcp_manager: Mutex::new(dtcloud_code_plugin::process::McpProcessManager::new()),
             chat_cancel_token: Mutex::new(tokio_util::sync::CancellationToken::new()),
