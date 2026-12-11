@@ -33,6 +33,11 @@ vi.mock("../../lib/tauri", () => ({
   tauriQaLookup: (q: string) => qaLookupMock(q),
   tauriQaRecordPending: async () => undefined,
   tauriWorkspaceFingerprint: (...args: unknown[]) => workspaceFingerprintMock(...args),
+  // 会话线程：返回空 id 让 useChat 保持 undefined，避免测试里额外触发历史回放。
+  tauriActiveSessionId: async () => "",
+  tauriSessionOpen: async () => [],
+  tauriSessionNew: async () => "sess-new",
+  tauriChatHistory: async () => [],
 }));
 
 import { useChat } from "../useChat";

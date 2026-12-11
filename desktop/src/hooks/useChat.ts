@@ -1,9 +1,12 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useChatCore } from "@dtcloud/shared-ui/hooks/useChatCore";
 import { formatSlashCommandHelp } from "@dtcloud/shared-ui/lib/slashCommands";
 import { fileReferencesIn } from "@dtcloud/shared-ui/lib/fileReferences";
 import {
+  tauriActiveSessionId,
+  tauriSessionNew,
+  tauriSessionOpen,
   tauriReadFile,
   tauriGetModelConfig,
   tauriSwitchModel,
@@ -41,8 +44,25 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
   // 单飞派发（dispatching 守卫）保证它始终对应当前 turn。
   const planFingerprintRef = useRef<string | undefined>(undefined);
 
+  // 会话切换：桌面端后端是隐式单会话，这里显式持有「当前会话 id」并传给
+  // useChatCore——core 在 sessionId 变化时调 transport.loadHistory 回放历史。
+  // 拿不到 id 时保持 undefined：core 既不回放也不报错，行为与改动前一致。
+  const [sessionId, setSessionId] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    tauriActiveSessionId()
+      .then((id) => {
+        if (alive && id) setSessionId(id);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const core = useChatCore<DesktopChatMeta>({
     transport,
+    sessionId,
     perfScope: "desktop",
     text: {
       // 后端结构化错误带 `[code] ` 前缀（如 plan_stale），展示层剥离，
@@ -281,7 +301,22 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
     );
   }, [onModeChange, planArtifact, coreStreaming, send, t]);
 
+  // 切到已有会话：后端 session_open 先把 AppState.session_id 换过去，随后
+  // setSessionId 触发 core 的历史回放（transport.loadHistory → chat_history）。
+  const switchSession = useCallback(async (id: string) => {
+    await tauriSessionOpen(id);
+    setSessionId(id);
+  }, []);
+
+  const newSession = useCallback(async () => {
+    const id = await tauriSessionNew();
+    setSessionId(id);
+  }, []);
+
   return {
+    sessionId,
+    switchSession,
+    newSession,
     messages: core.messages,
     turnStatus: core.turnStatus,
     streaming: coreStreaming,

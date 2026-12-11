@@ -20,6 +20,15 @@
   },
   "chat": {
     "title": "AI 对话",
+    "sessions": {
+      "title": "会话",
+      "new": "新建",
+      "current": "当前",
+      "loading": "加载中…",
+      "empty": "还没有历史会话",
+      "untitled": "未命名会话",
+      "messages": "条消息"
+    },
     "thinking": "思考中 {{time}}",
     "turnStatus": {
       "queued": "已排队",

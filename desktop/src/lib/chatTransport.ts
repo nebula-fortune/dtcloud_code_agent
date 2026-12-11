@@ -7,6 +7,7 @@ import type { AppMode, ChatEvent } from "../types";
 import {
   onChatEvent,
   tauriChatCancel,
+  tauriChatHistory,
   tauriChatPendingTurn,
   tauriChatRegenerate,
   tauriChatResumeTurn,
@@ -104,6 +105,11 @@ export function createTauriChatTransport(
   }
 
   return {
+    // 历史回放：useChatCore 在 sessionId 变化时调用，据此把切过去的会话显示出来。
+    loadHistory: async (sessionId) => {
+      const rows = await tauriChatHistory(sessionId);
+      return rows.map((row) => ({ role: row.role, content: row.content, id: row.id, seq: row.seq }));
+    },
     send: (message, { meta, signal }) =>
       runTurn(
         () =>

@@ -91,6 +91,24 @@ export const tauriChatPendingTurn = () =>
 export const tauriChatResumeTurn = () =>
   invoke<boolean>("chat_resume_turn");
 
+// ── 会话线程（历史 / 切换 / 新建）──
+export interface HistoryMessageDto {
+  role: "user" | "assistant" | "tool";
+  content: string;
+  id: string;
+  seq: number;
+}
+
+export const tauriChatHistory = (sessionId: string) =>
+  invoke<HistoryMessageDto[]>("chat_history", { sessionId });
+
+export const tauriSessionOpen = (sessionId: string) =>
+  invoke<HistoryMessageDto[]>("session_open", { sessionId });
+
+export const tauriSessionNew = () => invoke<string>("session_new");
+
+export const tauriActiveSessionId = () => invoke<string>("active_session_id");
+
 // ── Daemon 连接模式（M4，RFC §D3 Desktop 行）──
 export const tauriGetDaemonConnectionMode = () =>
   invoke<string>("get_daemon_connection_mode");
