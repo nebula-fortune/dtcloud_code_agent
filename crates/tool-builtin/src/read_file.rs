@@ -14,13 +14,26 @@ use std::sync::Arc;
 /// just because the file is on another host.
 pub struct ReadFile {
     remote: Option<Arc<RemoteTarget>>,
+    /// 本会话工作根：相对路径解析到它下面。并行 + worktree 隔离需要——
+    /// 进程 cwd 是全局的，两个会话各自 chdir 会互相踩。
+    workspace_root: Option<Arc<std::path::PathBuf>>,
 }
 
 impl ReadFile {
     /// Construct a local-only `read_file` (default).
     #[must_use]
     pub fn new() -> Self {
-        Self { remote: None }
+        Self {
+            remote: None,
+            workspace_root: None,
+        }
+    }
+
+    /// 指定本会话工作根（缺省 = 按进程 cwd 解析，行为与改动前一致）。
+    #[must_use]
+    pub fn with_workspace_root(mut self, root: Arc<std::path::PathBuf>) -> Self {
+        self.workspace_root = Some(root);
+        self
     }
 
     /// Attach a remote target so subsequent reads route over SSH. Consumes
@@ -119,7 +132,12 @@ impl Tool for ReadFile {
         // 不再整读再切片——schema 宣称 offset/limit 面向大文件，整读会让
         // 百 MB 文件白白进内存。`lines()` 按 \n / \r\n 切分并处理 UTF-8
         // 边界（非法 UTF-8 直接报错，不会切出半个字符）。
-        let file = tokio::fs::File::open(&args.path).await.map_err(|e| {
+        // 相对路径解析到本会话工作根；没有根时原样交给 fs（与改动前一致）。
+        let resolved = dtcloud_code_core::util::resolve_in_root(
+            self.workspace_root.as_deref().map(|p| p.as_path()),
+            &args.path,
+        );
+        let file = tokio::fs::File::open(&resolved).await.map_err(|e| {
             dtcloud_code_core::error::CoreError::ToolError(format!(
                 "failed to read {}: {}",
                 args.path, e
@@ -245,7 +263,31 @@ fn artifact_base_dir() -> std::path::PathBuf {
 mod tests {
     use super::*;
 
-    /// 剥掉输出尾部的 content-tag 行（并断言它存在）。
+    /// 配了工作根后，相对路径必须解析到**根下**，而不是进程 cwd。
+    ///
+    /// 这是并行 + worktree 隔离的前提：每个会话有自己的根，而进程 cwd 只有一个，
+    /// 谁也不能靠 chdir 抢（两个会话各自 chdir 正是并行要避免的事）。
+    #[tokio::test]
+    async fn relative_path_resolves_under_workspace_root() {
+        let root = std::env::temp_dir().join(format!("rooted-read-{}", std::process::id()));
+        let sub = root.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("x.txt"), "rooted content").unwrap();
+
+        let out = ReadFile::new()
+            .with_workspace_root(std::sync::Arc::new(root.clone()))
+            .execute(serde_json::json!({ "path": "sub/x.txt" }))
+            .await
+            .expect("read under root");
+        // read_file 逐行带行号前缀（`<n>\t<content>`），因此按行尾断言内容。
+        assert!(
+            strip_tag(&out).ends_with("\trooted content"),
+            "unexpected output: {out:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn strip_tag(out: &str) -> &str {
         let (body, tag_line) = out.rsplit_once('\n').unwrap_or((out, ""));
         assert!(

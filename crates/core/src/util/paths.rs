@@ -175,6 +175,71 @@ fn lexical_absolute(path: &Path) -> PathBuf {
     out
 }
 
+/// 把工具参数里的路径解析到**本会话的工作根**下。
+///
+/// 工具层的相对路径一直按进程 cwd 解析（`File::open("src/x.rs")`）。单工作区下没
+/// 问题，但并行 + worktree 隔离要求「每个 turn 有自己的工作根」，而进程 cwd 是
+/// 全局的——两个会话各自 `set_current_dir` 会互相踩，正是并行要避免的事。所以根
+/// 必须显式传入，在这里拼接。
+///
+/// 语义：
+/// - 绝对路径原样返回（能否落到根外由沙箱裁决，这里是纯路径运算）
+/// - `root` 为 `None` 时也原样返回，保持「没有工作根」时的既有行为
+/// - 不做 `..` 规约：越界由沙箱的 root 包含检查拦（`access_for` 返回 `None`）
+#[must_use]
+pub fn resolve_in_root(root: Option<&Path>, path: &str) -> PathBuf {
+    let candidate = Path::new(path);
+    if candidate.is_absolute() {
+        return candidate.to_path_buf();
+    }
+    match root {
+        Some(root) => root.join(candidate),
+        None => candidate.to_path_buf(),
+    }
+}
+
+#[cfg(test)]
+mod resolve_tests {
+    use super::*;
+
+    #[test]
+    fn relative_path_joins_the_root() {
+        let root = Path::new("/tmp/worktree-a");
+        assert_eq!(
+            resolve_in_root(Some(root), "src/main.rs"),
+            PathBuf::from("/tmp/worktree-a/src/main.rs")
+        );
+    }
+
+    #[test]
+    fn absolute_path_is_left_alone() {
+        // 绝对路径不受根影响：是否允许由沙箱判，不做隐式改写。
+        assert_eq!(
+            resolve_in_root(Some(Path::new("/tmp/worktree-a")), "/etc/hosts"),
+            PathBuf::from("/etc/hosts")
+        );
+    }
+
+    #[test]
+    fn no_root_keeps_legacy_behavior() {
+        // 没有工作根时行为必须与改动前一致（相对路径原样交给调用方）。
+        assert_eq!(
+            resolve_in_root(None, "src/main.rs"),
+            PathBuf::from("src/main.rs")
+        );
+    }
+
+    #[test]
+    fn dotdot_is_not_normalized_here() {
+        // 规约留给沙箱：这里若偷偷把 `..` 消掉，会把「越界尝试」变成「根内路径」，
+        // 反而掩盖了沙箱该拦的请求。
+        assert_eq!(
+            resolve_in_root(Some(Path::new("/tmp/worktree-a")), "../outside.txt"),
+            PathBuf::from("/tmp/worktree-a/../outside.txt")
+        );
+    }
+}
+
 #[cfg(test)]
 mod scope_tests {
     use super::*;

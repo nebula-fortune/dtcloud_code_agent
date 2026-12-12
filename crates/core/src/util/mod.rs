@@ -21,7 +21,7 @@ pub use env::safe_env_subset;
 pub use image::{read_image_base64, ImageAttachmentData};
 pub use paths::{
     dtcloud_data_dir, dtcloud_data_dir_or_temp, filesystem_root_scope_rejection, home_dir,
-    normalize_display_path,
+    normalize_display_path, resolve_in_root,
 };
 pub use redact::redact_secrets;
 
