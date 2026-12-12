@@ -593,16 +593,25 @@ async fn run_local_turn(
 /// core 的 agent 循环 / 流式读取 / 工具执行会响应并中止当前 turn。
 /// shared 模式下改为 daemon 侧 abort（与 WebUI cancel 同语义）。
 #[tauri::command]
-pub async fn chat_cancel(state: State<'_, AppState>) -> Result<(), String> {
+pub async fn chat_cancel(
+    state: State<'_, AppState>,
+    // 要取消哪个会话。并行（两路并用）下前端必须显式指定——否则只能按
+    // 「当前会话」取消，会把另一路正在跑的任务打断。缺省回落到当前会话，
+    // 单会话调用方行为不变。
+    session_id: Option<String>,
+) -> Result<(), String> {
     if super::daemon::is_shared_mode().await {
         return super::daemon::daemon_chat_cancel(&state).await;
     }
-    // 按会话取消：只触发当前会话登记的那份令牌。注册表里没有记录时
+    let target = match session_id.as_deref().map(str::trim) {
+        Some(id) if !id.is_empty() => id.to_string(),
+        _ => state.session_id.lock().await.clone(),
+    };
+    // 按会话取消：只触发该会话登记的那份令牌。注册表里没有记录时
     // （老路径/共享 daemon）回落到全局令牌，保持既有行为不退化。
-    let session_id = state.session_id.lock().await.clone();
     let cancelled = {
         let mut map = state.runtime.lock().await;
-        super::runtime_registry::cancel_turn(&mut map, &session_id)
+        super::runtime_registry::cancel_turn(&mut map, &target)
     };
     if !cancelled {
         state.chat_cancel_token.lock().await.cancel();

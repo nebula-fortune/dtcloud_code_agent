@@ -143,7 +143,7 @@ export function createTauriChatTransport(
       ),
     regenerate: ({ meta, signal, sessionId }) =>
       runTurn(() => tauriChatRegenerate(meta?.mode ?? getDefaultMode()), signal, sessionId),
-    cancel: () => tauriChatCancel(),
+    cancel: (sessionId) => tauriChatCancel(sessionId),
     // 恢复提示：desktop 后端按 AppState 的隐式会话 id 查询/注入。
     loadPendingTurn: () => tauriChatPendingTurn(),
     resumeTurn: () => tauriChatResumeTurn(),
