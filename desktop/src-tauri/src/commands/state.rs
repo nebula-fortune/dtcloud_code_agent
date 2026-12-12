@@ -91,6 +91,11 @@ pub struct AppState {
     pub runtime: Mutex<super::runtime_registry::SessionRuntimeMap>,
     /// 并发闸门（3b）：最多允许同时跑这么多轮 turn，超出排队而不是报错。
     pub concurrency: tokio::sync::Semaphore,
+    /// 按**工作根**缓存的工具注册表：工具实例的工作根在建表时固化，所以每根一套。
+    /// 空路径键代表「没有 worktree，直接用项目目录」。
+    pub registries: Mutex<
+        std::collections::HashMap<std::path::PathBuf, Arc<dtcloud_code_core::tool::Registry>>,
+    >,
     pub initialized: Mutex<bool>,
     pub mcp_manager: Mutex<dtcloud_code_plugin::process::McpProcessManager>,
     /// 当前 chat turn 的取消令牌。agent 每次 chat_send 重建，
@@ -110,6 +115,7 @@ impl Default for AppState {
             session_id: Mutex::new(String::new()),
             runtime: Mutex::new(super::runtime_registry::SessionRuntimeMap::new()),
             concurrency: tokio::sync::Semaphore::new(MAX_CONCURRENT_TURNS),
+            registries: Mutex::new(std::collections::HashMap::new()),
             initialized: Mutex::new(false),
             mcp_manager: Mutex::new(dtcloud_code_plugin::process::McpProcessManager::new()),
             chat_cancel_token: Mutex::new(tokio_util::sync::CancellationToken::new()),

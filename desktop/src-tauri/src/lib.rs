@@ -86,6 +86,9 @@ pub fn run() {
             commands::active_session_id,
             // 会话运行态（每会话取消令牌与状态）：并行的地基，UI 接入在下个增量
             commands::session_runtime_list,
+            // 会话独立工作区（worktree 隔离）：创建与释放
+            commands::session_worktree_create,
+            commands::session_worktree_release,
             // daemon 连接模式（M4）
             commands::get_daemon_connection_mode,
             commands::set_daemon_connection_mode,

@@ -373,12 +373,23 @@ async fn run_local_turn(
         .await
         .clone()
         .ok_or("provider 未初始化")?;
-    let registry = state
-        .registry
-        .lock()
-        .await
-        .clone()
-        .ok_or("registry 未初始化")?;
+    // 会话工作根：本会话若配了 worktree，文件工具与 bash 都应在它下面工作。
+    // 工具实例的工作根在建注册表时就固化了，所以按根取表；没有 worktree 时沿用
+    // 启动时缓存的那份（行为与改动前逐字一致）。
+    let turn_session = state.session_id.lock().await.clone();
+    let session_root = {
+        let map = state.runtime.lock().await;
+        super::runtime_registry::worktree_path(&map, &turn_session).map(Arc::new)
+    };
+    let registry = match session_root {
+        Some(root) => super::agent_components::registry_for_root(state, Some(root)).await?,
+        None => state
+            .registry
+            .lock()
+            .await
+            .clone()
+            .ok_or("registry 未初始化")?,
+    };
     let registry = if plan_mode {
         // 评审 C2②：白名单下沉 core::plan，与 serve plan preset 同一事实源。
         Arc::new(dtcloud_code_core::plan::build_read_only_registry(&registry))
