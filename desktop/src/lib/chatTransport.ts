@@ -12,6 +12,7 @@ import {
   tauriChatRegenerate,
   tauriChatResumeTurn,
   tauriChatSend,
+  tauriSessionEventsSince,
 } from "./tauri";
 
 /** desktop 端特有元数据：对话模式与 plan 应用时的工作区基线指纹。 */
@@ -146,5 +147,16 @@ export function createTauriChatTransport(
     // 恢复提示：desktop 后端按 AppState 的隐式会话 id 查询/注入。
     loadPendingTurn: () => tauriChatPendingTurn(),
     resumeTurn: () => tauriChatResumeTurn(),
+    // 切回仍在后台跑的会话时补缺口：把线上的 {event_type,data} 还原成 canonical。
+    loadEventsSince: async (sessionId, afterSeq) => {
+      const { head_seq: headSeq, events } = await tauriSessionEventsSince(sessionId, afterSeq);
+      const canonical: ChatStreamEvent[] = [];
+      for (const row of events) {
+        const parsed = toCanonicalEvent({ event_type: row.event_type, data: row.data } as ChatEvent);
+        // 坏负载丢弃（与实时路径同一套适配器判定，避免两条路对同一事件解释不同）。
+        if (parsed) canonical.push(parsed);
+      }
+      return { headSeq, events: canonical };
+    },
   };
 }

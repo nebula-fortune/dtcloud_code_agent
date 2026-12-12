@@ -147,6 +147,24 @@ export const tauriSessionWorktreeOrphans = () =>
 export const tauriSessionWorktreePrune = () =>
   invoke<number>("session_worktree_prune");
 
+/** 事件缓冲里的一条事件（seq 单调递增）。 */
+export interface BufferedEventDto {
+  seq: number;
+  event_type: string;
+  data: string;
+}
+
+/**
+ * 取某会话在 `afterSeq` 之后产生的事件。
+ *
+ * 传一个极大的 afterSeq 时事件为空、只用来读当前水位（切走时记 head）。
+ */
+export const tauriSessionEventsSince = (sessionId: string, afterSeq: number) =>
+  invoke<{ head_seq: number; events: BufferedEventDto[] }>("session_events_since", {
+    sessionId,
+    afterSeq,
+  });
+
 // ── Daemon 连接模式（M4，RFC §D3 Desktop 行）──
 export const tauriGetDaemonConnectionMode = () =>
   invoke<string>("get_daemon_connection_mode");
