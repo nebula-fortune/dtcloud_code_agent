@@ -15,12 +15,24 @@ use std::sync::Arc;
 /// `mkdir -p` in the same remote command.
 pub struct WriteFile {
     remote: Option<Arc<RemoteTarget>>,
+    /// 本会话工作根：相对路径解析到它下面（并行 + worktree 隔离需要）。
+    workspace_root: Option<Arc<std::path::PathBuf>>,
 }
 
 impl WriteFile {
     #[must_use]
     pub fn new() -> Self {
-        Self { remote: None }
+        Self {
+            remote: None,
+            workspace_root: None,
+        }
+    }
+
+    /// 指定本会话工作根（缺省 = 按进程 cwd 解析，行为与改动前一致）。
+    #[must_use]
+    pub fn with_workspace_root(mut self, root: Arc<std::path::PathBuf>) -> Self {
+        self.workspace_root = Some(root);
+        self
     }
 
     #[must_use]
@@ -101,8 +113,14 @@ impl Tool for WriteFile {
             // NB: 远程文件不接 LSP 诊断（server 在本地）。
         }
 
+        // 相对路径解析到本会话工作根；没有根时原样交给 fs（与改动前一致）。
+        let target = dtcloud_code_core::util::resolve_in_root(
+            self.workspace_root.as_deref().map(|p| p.as_path()),
+            &args.path,
+        );
+
         // Create parent directories.
-        if let Some(parent) = std::path::Path::new(&args.path).parent() {
+        if let Some(parent) = target.parent() {
             tokio::fs::create_dir_all(parent).await.map_err(|e| {
                 dtcloud_code_core::error::CoreError::ToolError(format!(
                     "failed to create dirs for {}: {}",
@@ -111,7 +129,7 @@ impl Tool for WriteFile {
             })?;
         }
 
-        crate::fs_atomic::atomic_write(std::path::Path::new(&args.path), args.content.as_bytes())
+        crate::fs_atomic::atomic_write(&target, args.content.as_bytes())
             .await
             .map_err(|e| {
                 crate::fs_atomic::symlink_refusal(&args.path, &e).unwrap_or_else(|| {
@@ -131,6 +149,29 @@ impl Tool for WriteFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 配了工作根后，相对路径必须写到**根下**（不是进程 cwd）。
+    ///
+    /// 与 read_file 的同名测试配对：写入侧若仍按 cwd 解析，并行会话会把改动落进
+    /// 主仓库——那正是 worktree 隔离要防的事。
+    #[tokio::test]
+    async fn relative_path_writes_under_workspace_root() {
+        let root = std::env::temp_dir().join(format!("rooted-write-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+
+        WriteFile::new()
+            .with_workspace_root(std::sync::Arc::new(root.clone()))
+            .execute(serde_json::json!({ "path": "deep/new.txt", "content": "hi" }))
+            .await
+            .expect("write under root");
+
+        // 关键断言：文件落在根下的深层目录（父目录自动创建），而不是 cwd。
+        let written = root.join("deep/new.txt");
+        assert!(written.exists(), "文件未落在工作根下: {written:?}");
+        assert_eq!(std::fs::read_to_string(&written).unwrap(), "hi");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     fn unique_tmp_path(label: &str) -> std::path::PathBuf {
         let mut p = std::env::temp_dir();

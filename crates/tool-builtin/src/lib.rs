@@ -140,14 +140,38 @@ pub fn all_builtins_with_sandbox(
     os_sandbox: Option<Arc<dtcloud_code_core::os_sandbox::OsSandboxPolicy>>,
     trash_rm: bool,
 ) -> Vec<Arc<dyn Tool>> {
+    all_builtins_with_workspace_root(remote, safe_env, os_sandbox, trash_rm, None)
+}
+
+/// 同上，额外指定**本会话工作根**：文件类工具的相对路径解析到它下面。
+///
+/// 并行 + worktree 隔离需要它——进程 cwd 是全局的，两个会话各自 chdir 会互相踩，
+/// 所以根必须显式传入。传 `None` 时行为与 `all_builtins_with_sandbox` 完全一致
+/// （旧签名转发到这里），既有调用点无需改动。
+#[must_use]
+pub fn all_builtins_with_workspace_root(
+    remote: Option<Arc<RemoteTarget>>,
+    safe_env: bool,
+    os_sandbox: Option<Arc<dtcloud_code_core::os_sandbox::OsSandboxPolicy>>,
+    trash_rm: bool,
+    workspace_root: Option<Arc<std::path::PathBuf>>,
+) -> Vec<Arc<dyn Tool>> {
     //档B file tools: attach the remote target when given so they route over SSH.
     let read_file = match &remote {
         Some(t) => read_file::ReadFile::new().with_remote(Arc::clone(t)),
         None => read_file::ReadFile::new(),
     };
+    let read_file = match &workspace_root {
+        Some(root) => read_file.with_workspace_root(Arc::clone(root)),
+        None => read_file,
+    };
     let write_file = match &remote {
         Some(t) => write_file::WriteFile::new().with_remote(Arc::clone(t)),
         None => write_file::WriteFile::new(),
+    };
+    let write_file = match &workspace_root {
+        Some(root) => write_file.with_workspace_root(Arc::clone(root)),
+        None => write_file,
     };
     let edit_file = match &remote {
         Some(t) => edit_file::EditFile::new().with_remote(Arc::clone(t)),
