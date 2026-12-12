@@ -36,6 +36,8 @@ const BINARY_PROBE_BYTES: usize = 64 * 1024;
 pub struct Grep {
     remote: Option<Arc<RemoteTarget>>,
     cancel: CancellationToken,
+    /// 本会话工作根：相对 base 解析到它下面（并行 + worktree 隔离需要）。
+    workspace_root: Option<Arc<std::path::PathBuf>>,
 }
 
 impl Grep {
@@ -44,7 +46,15 @@ impl Grep {
         Self {
             remote: None,
             cancel: CancellationToken::new(),
+            workspace_root: None,
         }
+    }
+
+    /// 指定本会话工作根（缺省 = 按进程 cwd 解析，行为与改动前一致）。
+    #[must_use]
+    pub fn with_workspace_root(mut self, root: Arc<std::path::PathBuf>) -> Self {
+        self.workspace_root = Some(root);
+        self
     }
 
     #[must_use]
@@ -132,6 +142,13 @@ impl Tool for Grep {
         if let Some(reason) = dtcloud_code_core::util::filesystem_root_scope_rejection(&base) {
             return Err(dtcloud_code_core::error::CoreError::ToolError(reason));
         }
+        // 相对 base 解析到本会话工作根；没有根时原样（行为与改动前一致）。
+        let base = dtcloud_code_core::util::resolve_in_root(
+            self.workspace_root.as_deref().map(|p| p.as_path()),
+            &base,
+        )
+        .display()
+        .to_string();
 
         //档B remote workspace: `grep -rnE` over SSH. `-r` walks recursively
         // (matching the local search_dir walk), `-n` prints line numbers,

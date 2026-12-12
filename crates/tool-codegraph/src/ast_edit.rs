@@ -33,7 +33,32 @@ const PREVIEW_MAX_ITEMS: usize = 5;
 const MAX_EDITS_DEFAULT: usize = 500;
 const MAX_EDITS_CAP: usize = 2000;
 
-pub struct AstEdit;
+pub struct AstEdit {
+    /// 本会话工作根：相对 `path` 参数解析到它下面（并行 + worktree 隔离需要）。
+    workspace_root: Option<std::sync::Arc<std::path::PathBuf>>,
+}
+
+impl AstEdit {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            workspace_root: None,
+        }
+    }
+
+    /// 指定本会话工作根（缺省 = 按进程 cwd 解析，行为与改动前一致）。
+    #[must_use]
+    pub fn with_workspace_root(mut self, root: std::sync::Arc<std::path::PathBuf>) -> Self {
+        self.workspace_root = Some(root);
+        self
+    }
+}
+
+impl Default for AstEdit {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 #[derive(Deserialize)]
 struct Args {
@@ -257,6 +282,13 @@ Default is preview-only — pass apply=true to write. Pass expect_tag from your 
         if let Some(reason) = dtcloud_code_core::util::filesystem_root_scope_rejection(&path_str) {
             return Err(CoreError::ToolError(reason));
         }
+        // 相对 path 解析到本会话工作根；没有根时原样（行为与改动前一致）。
+        let path_str = dtcloud_code_core::util::resolve_in_root(
+            self.workspace_root.as_deref().map(|p| p.as_path()),
+            &path_str,
+        )
+        .display()
+        .to_string();
         let pattern_str = args.pattern.clone();
         let apply = args.apply;
         let meta = tokio::fs::metadata(&path_str)
@@ -367,13 +399,16 @@ mod tests {
         args.as_object_mut()
             .unwrap()
             .extend(extra.as_object().cloned().unwrap());
-        AstEdit.execute(args).await.map_err(|e| e.to_string())
+        AstEdit::new()
+            .execute(args)
+            .await
+            .map_err(|e| e.to_string())
     }
 
     /// 改写目标指到文件系统根：在读文件之前就拒绝。
     #[tokio::test]
     async fn rejects_filesystem_root_target() {
-        let err = AstEdit
+        let err = AstEdit::new()
             .execute(json!({ "path": "/", "pattern": PATTERN, "replacement": REPLACEMENT }))
             .await
             .expect_err("root target must be rejected");

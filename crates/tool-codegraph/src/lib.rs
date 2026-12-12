@@ -34,6 +34,24 @@ use std::sync::Arc;
 /// Return all codegraph tools as an explicit array.
 #[must_use]
 pub fn all_codegraph_tools() -> Vec<Arc<dyn Tool>> {
+    all_codegraph_tools_with_workspace_root(None)
+}
+
+/// 同上，额外指定**本会话工作根**：ast_find / ast_edit 的相对路径解析到它下面。
+///
+/// 传 `None` 时行为与 `all_codegraph_tools` 完全一致（旧函数就是转发到这里），
+/// 既有调用点无需改动。
+pub fn all_codegraph_tools_with_workspace_root(
+    workspace_root: Option<Arc<std::path::PathBuf>>,
+) -> Vec<Arc<dyn Tool>> {
+    let ast_find = match &workspace_root {
+        Some(root) => ast_find::AstFind::new().with_workspace_root(Arc::clone(root)),
+        None => ast_find::AstFind::new(),
+    };
+    let ast_edit = match &workspace_root {
+        Some(root) => ast_edit::AstEdit::new().with_workspace_root(Arc::clone(root)),
+        None => ast_edit::AstEdit::new(),
+    };
     vec![
         Arc::new(list_symbols::ListSymbols),
         Arc::new(read_symbol::ReadSymbol),
@@ -48,8 +66,8 @@ pub fn all_codegraph_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(lsp_query::LspQuery),
         Arc::new(repo_map::RepoMap),
         Arc::new(ast_search::AstSearch),
-        Arc::new(ast_find::AstFind),
-        Arc::new(ast_edit::AstEdit),
+        Arc::new(ast_find),
+        Arc::new(ast_edit),
     ]
 }
 

@@ -18,12 +18,24 @@ use std::sync::Arc;
 /// round-trips for one-shot SSH); `edit_file` is single-file so it's proxied.
 pub struct EditFile {
     remote: Option<Arc<RemoteTarget>>,
+    /// 本会话工作根：相对路径解析到它下面（并行 + worktree 隔离需要）。
+    workspace_root: Option<Arc<std::path::PathBuf>>,
 }
 
 impl EditFile {
     #[must_use]
     pub fn new() -> Self {
-        Self { remote: None }
+        Self {
+            remote: None,
+            workspace_root: None,
+        }
+    }
+
+    /// 指定本会话工作根（缺省 = 按进程 cwd 解析，行为与改动前一致）。
+    #[must_use]
+    pub fn with_workspace_root(mut self, root: Arc<std::path::PathBuf>) -> Self {
+        self.workspace_root = Some(root);
+        self
     }
 
     #[must_use]
@@ -131,7 +143,15 @@ impl Tool for EditFile {
             return Ok(format!("Replaced {} occurrence(s) in {}", count, args.path));
         }
 
-        let content = tokio::fs::read_to_string(&args.path)
+        // 相对路径解析到本会话工作根；没有根时原样交给 fs（与改动前一致）。
+        // 注意：content-tag 仍用**原始参数**计算——read_file 记录 tag 时用的也是
+        // 原始参数，两边必须同一口径，否则 rooted/非 rooted 会算出不同 tag。
+        let target = dtcloud_code_core::util::resolve_in_root(
+            self.workspace_root.as_deref().map(|p| p.as_path()),
+            &args.path,
+        );
+
+        let content = tokio::fs::read_to_string(&target)
             .await
             .map_err(|e| tool_errors::read_failure(&args.path, &e))?;
 
@@ -177,7 +197,7 @@ impl Tool for EditFile {
             content.replacen(&args.old_string, &args.new_string, 1)
         };
 
-        crate::fs_atomic::atomic_write(std::path::Path::new(&args.path), new_content.as_bytes())
+        crate::fs_atomic::atomic_write(&target, new_content.as_bytes())
             .await
             .map_err(|e| {
                 crate::fs_atomic::symlink_refusal(&args.path, &e)

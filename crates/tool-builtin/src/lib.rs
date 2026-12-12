@@ -177,6 +177,10 @@ pub fn all_builtins_with_workspace_root(
         Some(t) => edit_file::EditFile::new().with_remote(Arc::clone(t)),
         None => edit_file::EditFile::new(),
     };
+    let edit_file = match &workspace_root {
+        Some(root) => edit_file.with_workspace_root(Arc::clone(root)),
+        None => edit_file,
+    };
     let ls = match &remote {
         Some(t) => ls::Ls::new().with_remote(Arc::clone(t)),
         None => ls::Ls::new(),
@@ -185,9 +189,17 @@ pub fn all_builtins_with_workspace_root(
         Some(t) => glob_tool::Glob::new().with_remote(Arc::clone(t)),
         None => glob_tool::Glob::new(),
     };
+    let glob = match &workspace_root {
+        Some(root) => glob.with_workspace_root(Arc::clone(root)),
+        None => glob,
+    };
     let grep = match &remote {
         Some(t) => grep_tool::Grep::new().with_remote(Arc::clone(t)),
         None => grep_tool::Grep::new(),
+    };
+    let grep = match &workspace_root {
+        Some(root) => grep.with_workspace_root(Arc::clone(root)),
+        None => grep,
     };
     let move_file = match &remote {
         Some(t) => move_file::MoveFile::new().with_remote(Arc::clone(t)),
@@ -211,6 +223,10 @@ pub fn all_builtins_with_workspace_root(
             .with_safe_env(safe_env)
             .with_workdir_override(Arc::clone(&workdir_override))
             .with_trash_rm(trash_rm),
+    };
+    let bash = match &workspace_root {
+        Some(root) => bash.with_workspace_root(Arc::clone(root)),
+        None => bash,
     };
     // OS 沙箱仅本地执行路径生效；远程目标下不注入（远端主机不受本地沙箱约束）
     let bash = match (os_sandbox, is_local) {

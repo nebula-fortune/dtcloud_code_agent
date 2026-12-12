@@ -33,7 +33,32 @@ const BINARY_PROBE_BYTES: usize = 64 * 1024;
 const EVIDENCE_COLUMNS: usize = 240;
 const MAX_LIMIT: usize = 200;
 
-pub struct AstFind;
+pub struct AstFind {
+    /// 本会话工作根：相对 `root` 参数解析到它下面（并行 + worktree 隔离需要）。
+    workspace_root: Option<std::sync::Arc<std::path::PathBuf>>,
+}
+
+impl AstFind {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            workspace_root: None,
+        }
+    }
+
+    /// 指定本会话工作根（缺省 = 按进程 cwd 解析，行为与改动前一致）。
+    #[must_use]
+    pub fn with_workspace_root(mut self, root: std::sync::Arc<std::path::PathBuf>) -> Self {
+        self.workspace_root = Some(root);
+        self
+    }
+}
+
+impl Default for AstFind {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 #[derive(Deserialize)]
 struct Args {
@@ -369,6 +394,13 @@ Returns path + 1-based line/column + byte offsets + captures; paginate with offs
         if let Some(reason) = dtcloud_code_core::util::filesystem_root_scope_rejection(&root) {
             return Err(CoreError::ToolError(reason));
         }
+        // 相对 root 解析到本会话工作根；没有根时原样（行为与改动前一致）。
+        let root = dtcloud_code_core::util::resolve_in_root(
+            self.workspace_root.as_deref().map(|p| p.as_path()),
+            &root,
+        )
+        .display()
+        .to_string();
         let exts = ext_set(lang_filter);
         let mut files = Vec::new();
         let mut files_truncated = false;
@@ -444,7 +476,7 @@ mod tests {
         args.as_object_mut()
             .unwrap()
             .extend(extra.as_object().cloned().unwrap());
-        AstFind.execute(args).await
+        AstFind::new().execute(args).await
     }
 
     /// 全盘 AST 扫描比 grep 更贵（每文件都要 parse）：根范围一律拒绝。
@@ -548,7 +580,7 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_lang_rejected() {
-        let err = AstFind
+        let err = AstFind::new()
             .execute(json!({ "pattern": "$A.unwrap()", "lang": "ruby" }))
             .await
             .unwrap_err();

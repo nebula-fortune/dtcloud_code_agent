@@ -75,6 +75,8 @@ pub struct Bash {
     /// `change_dir` 写入的工作目录覆盖：模型未显式传 `workdir` 时作为
     /// 子进程 cwd。进程全局 cwd 永不被修改（serve 多会话漂移修复）。
     workdir_override: Option<crate::change_dir::SharedWorkdir>,
+    /// 本会话工作根：显式 workdir 与 change_dir 覆盖都缺席时的默认工作目录。
+    workspace_root: Option<Arc<std::path::PathBuf>>,
     /// OS 级沙箱策略（Linux landlock + seccomp，`[sandbox].os`）。
     /// None = 不启用 OS 强制（默认）。每次 spawn 前 `prepare()`（父进程侧），
     /// pre_exec 里 apply（子进程侧，规避 fork 后 malloc）。
@@ -94,9 +96,19 @@ impl Bash {
             remote: None,
             safe_env: true,
             workdir_override: None,
+            workspace_root: None,
             os_sandbox: None,
             trash_rm: false,
         }
+    }
+
+    /// 指定本会话工作根：模型未显式传 `workdir`、`change_dir` 也没覆盖时，命令
+    /// 在这个目录下执行（并行 + worktree 隔离需要：进程 cwd 是全局的，两个会话
+    /// 各自 chdir 会互相踩）。
+    #[must_use]
+    pub fn with_workspace_root(mut self, root: Arc<std::path::PathBuf>) -> Self {
+        self.workspace_root = Some(root);
+        self
     }
 
     /// Attach a remote target so subsequent `execute` calls route the command
@@ -527,12 +539,18 @@ impl Tool for Bash {
         }
 
         // workdir（可选）：仅作用于本次子进程，不改进程全局 cwd。
-        // 未显式传 workdir 时回退到 change_dir 写入的共享覆盖。
-        let workdir = resolve_workdir(&args.workdir)?.or_else(|| {
-            self.workdir_override
-                .as_ref()
-                .and_then(|cell| cell.read().ok().and_then(|g| g.clone()))
-        });
+        // 回退顺序：显式参数 → change_dir 覆盖 → 本会话工作根。
+        let workdir = resolve_workdir(&args.workdir)?
+            .or_else(|| {
+                self.workdir_override
+                    .as_ref()
+                    .and_then(|cell| cell.read().ok().and_then(|g| g.clone()))
+            })
+            .or_else(|| {
+                self.workspace_root
+                    .as_deref()
+                    .map(|root| root.to_path_buf())
+            });
 
         // 档A remote workspace: route over SSH to the remote host. We reuse the
         // system `ssh` client (no SSH library) so the user's `~/.ssh/config`
@@ -1086,6 +1104,31 @@ async fn try_rewrite_rm_to_trash(command: &str) -> Option<Result<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 配了工作根且没有显式 workdir / change_dir 覆盖时，命令在工作根下执行。
+    ///
+    /// 这是并行 + worktree 隔离的落点：不给根的话子进程会继承进程 cwd，两个会话
+    /// 就会在同一个目录里互相踩。
+    #[tokio::test]
+    async fn workspace_root_becomes_default_workdir() {
+        let root = std::env::temp_dir().join(format!("rooted-bash-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+
+        let out = Bash::new()
+            .with_workspace_root(std::sync::Arc::new(root.clone()))
+            .execute(serde_json::json!({ "command": "pwd" }))
+            .await
+            .expect("bash under workspace root");
+
+        // 比较 canonicalize 后的路径：临时目录可能经符号链接（macOS /tmp）。
+        let want = root.canonicalize().unwrap_or_else(|_| root.clone());
+        let got = std::path::Path::new(out.trim())
+            .canonicalize()
+            .unwrap_or_else(|_| std::path::PathBuf::from(out.trim()));
+        assert_eq!(got, want, "pwd 应落在工作根下，实际输出: {out:?}");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     // ── normalize_bare_ampersand ─────────────────────────────────────
     // The LLM often hands us natural-language phrasings like
