@@ -37,7 +37,9 @@
       "worktree": {
         "create": "Run in isolated workspace",
         "keep": "Keep workspace",
-        "discard": "Delete workspace"
+        "discard": "Delete workspace",
+        "orphans": "{{count}} leftover workspace(s)",
+        "cleanup": "Clean up"
       }
     },
     "thinking": "Thinking {{time}}",

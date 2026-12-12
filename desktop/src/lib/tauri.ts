@@ -134,6 +134,19 @@ export const tauriSessionWorktreeCreate = (sessionId: string) =>
 export const tauriSessionWorktreeRelease = (sessionId: string, discard: boolean) =>
   invoke<boolean>("session_worktree_release", { sessionId, discard });
 
+/** 孤儿 worktree：磁盘上残留、注册表没记的受管工作区（多为进程崩溃留下的）。 */
+export interface OrphanWorktreeDto {
+  path: string;
+  branch: string;
+}
+
+export const tauriSessionWorktreeOrphans = () =>
+  invoke<OrphanWorktreeDto[]>("session_worktree_orphans");
+
+/** 清理所有孤儿 worktree，返回清理条数。 */
+export const tauriSessionWorktreePrune = () =>
+  invoke<number>("session_worktree_prune");
+
 // ── Daemon 连接模式（M4，RFC §D3 Desktop 行）──
 export const tauriGetDaemonConnectionMode = () =>
   invoke<string>("get_daemon_connection_mode");

@@ -6,7 +6,10 @@ import { useSessions } from "../../hooks/useSessions";
 import {
   tauriSessionRuntimeList,
   tauriSessionWorktreeCreate,
+  tauriSessionWorktreeOrphans,
+  tauriSessionWorktreePrune,
   tauriSessionWorktreeRelease,
+  type OrphanWorktreeDto,
   type SessionRuntimeDto,
 } from "../../lib/tauri";
 
@@ -58,9 +61,10 @@ export function SessionMenu({ sessionId, onSwitch, onNew, disabled }: SessionMen
   const { sessions, loading, refresh } = useSessions();
   const [open, setOpen] = useState(false);
   const [runtimeById, setRuntimeById] = useState<Record<string, SessionRuntimeDto>>({});
+  const [orphans, setOrphans] = useState<OrphanWorktreeDto[]>([]);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
-  // 列表与运行态一起刷新：徽标只是附加信息，拿不到就退化为空（不影响切换）。
+  // 列表、运行态、孤儿一起刷新：徽标与回收入口都是附加信息，拿不到就退化为空。
   const refreshAll = useCallback(async () => {
     await refresh();
     try {
@@ -68,6 +72,11 @@ export function SessionMenu({ sessionId, onSwitch, onNew, disabled }: SessionMen
       setRuntimeById(Object.fromEntries(rows.map((row) => [row.session_id, row])));
     } catch {
       setRuntimeById({});
+    }
+    try {
+      setOrphans(await tauriSessionWorktreeOrphans());
+    } catch {
+      setOrphans([]);
     }
   }, [refresh]);
 
@@ -130,6 +139,15 @@ export function SessionMenu({ sessionId, onSwitch, onNew, disabled }: SessionMen
       await refreshAll();
     } catch {
       // 同上：释放失败时状态以刷新结果为准。
+    }
+  };
+
+  const handlePruneOrphans = async () => {
+    try {
+      await tauriSessionWorktreePrune();
+      await refreshAll();
+    } catch {
+      // 清理失败就以刷新结果为准，不弹模态打断对话。
     }
   };
 
@@ -232,8 +250,7 @@ export function SessionMenu({ sessionId, onSwitch, onNew, disabled }: SessionMen
           </div>
 
           {/* 当前会话的工作区开关：worktree 隔离的 UI 入口 */}
-          <div className="border-t border-border px-3 py-2" data-testid="session-worktree-actions">
-            {currentWorktree ? (
+          <div className="border-t border-border px-3 py-2" data-testid="session-worktree-actions">            {currentWorktree ? (
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate text-[10px] text-muted">{currentWorktree}</span>
                 <span className="flex shrink-0 gap-1">
@@ -265,6 +282,24 @@ export function SessionMenu({ sessionId, onSwitch, onNew, disabled }: SessionMen
               >
                 + {t("chat.sessions.worktree.create")}
               </button>
+            )}
+            {orphans.length > 0 && (
+              <div
+                className="mt-1 flex items-center justify-between gap-2"
+                data-testid="worktree-orphans"
+              >
+                <span className="truncate text-[10px] text-muted">
+                  {t("chat.sessions.worktree.orphans", { count: orphans.length })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handlePruneOrphans()}
+                  data-testid="worktree-prune"
+                  className="shrink-0 rounded-md px-2 py-1 text-[11px] text-muted hover:bg-surface-2"
+                >
+                  {t("chat.sessions.worktree.cleanup")}
+                </button>
+              </div>
             )}
           </div>
         </div>

@@ -286,6 +286,54 @@ pub fn unique_branch_name() -> String {
     format!("dtcloud/{secs}-{n:04x}")
 }
 
+/// 一个**受管** worktree：分支以 [`unique_branch_name`] 的 `dtcloud/` 前缀开头。
+///
+/// 主工作区（分支不以此开头）不会出现在这里——它不属于本工具的产物。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagedWorktree {
+    pub path: PathBuf,
+    pub branch: String,
+}
+
+/// 列出本仓库里所有受管 worktree。
+///
+/// 用于回收**孤儿**：进程崩溃/被 kill 后，注册表里的记录没了，但 worktree 目录与
+/// 分支还留在磁盘上。调用方拿这份列表与自己的记录对差集即可。
+pub fn list_managed(source_repo: &Path) -> Result<Vec<ManagedWorktree>, WorktreeError> {
+    let out = Worktree::git_in(source_repo, &["worktree", "list", "--porcelain"])?;
+    let mut items = Vec::new();
+    let mut current_path: Option<PathBuf> = None;
+    for line in out.lines() {
+        if let Some(rest) = line.strip_prefix("worktree ") {
+            current_path = Some(PathBuf::from(rest.trim()));
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("branch ") {
+            // 分支行形如 `branch refs/heads/dtcloud/1739-0001`：按 refs 前缀剥，
+            // 不能按最后一个 `/` 切（会把 `dtcloud/` 本身切掉）。
+            let name = rest.trim().trim_start_matches("refs/heads/").to_string();
+            if name.starts_with("dtcloud/") {
+                if let Some(path) = current_path.take() {
+                    items.push(ManagedWorktree { path, branch: name });
+                }
+            }
+            current_path = None;
+        }
+    }
+    Ok(items)
+}
+
+/// 删除一个受管 worktree 及其分支。
+///
+/// 顺序不能反：worktree 还挂着时 `git branch -D` 会拒绝（分支被 checkout）。
+/// 分支删除失败不算致命——worktree 移除本身已回收了磁盘占用。
+pub fn remove(source_repo: &Path, worktree_path: &Path, branch: &str) -> Result<(), WorktreeError> {
+    let path_arg = worktree_path.to_string_lossy().into_owned();
+    Worktree::git_in(source_repo, &["worktree", "remove", "--force", &path_arg])?;
+    let _ = Worktree::git_in(source_repo, &["branch", "-D", branch]);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -359,6 +407,35 @@ mod tests {
     }
 
     // ---- tests ----
+
+    /// 回收孤儿 worktree 的前提：能列举「磁盘上有、申请方没记」的那些。
+    #[test]
+    fn list_managed_reports_only_dtcloud_branches_and_remove_cleans_up() {
+        let repo = TempDir::new("managed-list");
+        init_repo(&repo.0);
+
+        let branch = format!("dtcloud/test-managed-{}", std::process::id());
+        let _ = run_git(&repo.0, &["branch", "-D", &branch]);
+        let wt = Worktree::create(&repo.0, &branch).unwrap();
+        let wt_path = wt.path().to_path_buf();
+        drop(wt); // discard=false → 保留，便于枚举
+
+        let items = list_managed(&repo.0).expect("list managed");
+        assert_eq!(items.len(), 1, "应只列出受管分支: {items:?}");
+        assert_eq!(items[0].branch, branch);
+        assert_eq!(items[0].path, wt_path);
+        assert!(
+            items.iter().all(|item| item.branch.starts_with("dtcloud/")),
+            "主工作区不该被当成受管 worktree: {items:?}"
+        );
+
+        remove(&repo.0, &wt_path, &branch).expect("remove managed");
+        assert!(
+            list_managed(&repo.0).unwrap().is_empty(),
+            "删除后不应再列出"
+        );
+        assert!(!wt_path.exists(), "目录应已移除");
+    }
 
     #[test]
     fn create_from_repo_succeeds_and_is_isolated() {

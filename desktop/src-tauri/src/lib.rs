@@ -89,6 +89,9 @@ pub fn run() {
             // 会话独立工作区（worktree 隔离）：创建与释放
             commands::session_worktree_create,
             commands::session_worktree_release,
+            // 孤儿 worktree 回收（进程崩溃后磁盘上残留的受管工作区）
+            commands::session_worktree_orphans,
+            commands::session_worktree_prune,
             // daemon 连接模式（M4）
             commands::get_daemon_connection_mode,
             commands::set_daemon_connection_mode,
