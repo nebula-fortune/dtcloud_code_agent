@@ -3,7 +3,12 @@ import { useTranslation } from "react-i18next";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
 import { useSessions } from "../../hooks/useSessions";
-import { tauriSessionRuntimeList } from "../../lib/tauri";
+import {
+  tauriSessionRuntimeList,
+  tauriSessionWorktreeCreate,
+  tauriSessionWorktreeRelease,
+  type SessionRuntimeDto,
+} from "../../lib/tauri";
 
 /**
  * 运行态 → i18n key。
@@ -52,7 +57,7 @@ export function SessionMenu({ sessionId, onSwitch, onNew, disabled }: SessionMen
   const { t } = useTranslation();
   const { sessions, loading, refresh } = useSessions();
   const [open, setOpen] = useState(false);
-  const [runtimeById, setRuntimeById] = useState<Record<string, string>>({});
+  const [runtimeById, setRuntimeById] = useState<Record<string, SessionRuntimeDto>>({});
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   // 列表与运行态一起刷新：徽标只是附加信息，拿不到就退化为空（不影响切换）。
@@ -60,7 +65,7 @@ export function SessionMenu({ sessionId, onSwitch, onNew, disabled }: SessionMen
     await refresh();
     try {
       const rows = await tauriSessionRuntimeList();
-      setRuntimeById(Object.fromEntries(rows.map((row) => [row.session_id, row.status])));
+      setRuntimeById(Object.fromEntries(rows.map((row) => [row.session_id, row])));
     } catch {
       setRuntimeById({});
     }
@@ -103,6 +108,29 @@ export function SessionMenu({ sessionId, onSwitch, onNew, disabled }: SessionMen
   const handleNew = async () => {
     await onNew();
     setOpen(false);
+  };
+
+  // 当前会话的工作区开关（worktree 隔离的 UI 入口）。
+  const currentWorktree = sessionId ? (runtimeById[sessionId]?.worktree_branch ?? null) : null;
+
+  const handleCreateWorktree = async () => {
+    if (!sessionId) return;
+    try {
+      await tauriSessionWorktreeCreate(sessionId);
+      await refreshAll();
+    } catch {
+      // 建失败（非 git 仓库等）不阻塞菜单：下次打开会看到真实状态。
+    }
+  };
+
+  const handleReleaseWorktree = async (discard: boolean) => {
+    if (!sessionId) return;
+    try {
+      await tauriSessionWorktreeRelease(sessionId, discard);
+      await refreshAll();
+    } catch {
+      // 同上：释放失败时状态以刷新结果为准。
+    }
   };
 
   return (
@@ -171,19 +199,29 @@ export function SessionMenu({ sessionId, onSwitch, onNew, disabled }: SessionMen
                       </span>
                     )}
                     {(() => {
-                      const statusKey = statusLabelKey(runtimeById[session.id]);
+                      const runtime = runtimeById[session.id];
+                      const statusKey = statusLabelKey(runtime?.status);
                       if (!statusKey) return null;
-                      const running = runtimeById[session.id] === "running";
+                      const running = runtime?.status === "running";
                       return (
                         <span
                           data-testid="session-status"
-                          data-status={runtimeById[session.id]}
+                          data-status={runtime?.status}
                           className={`shrink-0 text-[9px] ${running ? "text-primary" : "text-muted"}`}
                         >
                           {t(statusKey)}
                         </span>
                       );
                     })()}
+                    {runtimeById[session.id]?.worktree_branch && (
+                      <span
+                        data-testid="session-worktree"
+                        className="shrink-0 rounded-sm bg-surface-2 px-1 text-[9px] text-muted"
+                        title={runtimeById[session.id]?.worktree_path ?? ""}
+                      >
+                        {runtimeById[session.id]?.worktree_branch}
+                      </span>
+                    )}
                   </span>
                   <span className="text-[10px] text-muted">
                     {session.updated_at} · {session.message_count} {t("chat.sessions.messages")}
@@ -191,6 +229,43 @@ export function SessionMenu({ sessionId, onSwitch, onNew, disabled }: SessionMen
                 </button>
               );
             })}
+          </div>
+
+          {/* 当前会话的工作区开关：worktree 隔离的 UI 入口 */}
+          <div className="border-t border-border px-3 py-2" data-testid="session-worktree-actions">
+            {currentWorktree ? (
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-[10px] text-muted">{currentWorktree}</span>
+                <span className="flex shrink-0 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleReleaseWorktree(false)}
+                    data-testid="worktree-keep"
+                    className="rounded-md px-2 py-1 text-[11px] text-primary hover:bg-surface-2"
+                  >
+                    {t("chat.sessions.worktree.keep")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleReleaseWorktree(true)}
+                    data-testid="worktree-discard"
+                    className="rounded-md px-2 py-1 text-[11px] text-muted hover:bg-surface-2"
+                  >
+                    {t("chat.sessions.worktree.discard")}
+                  </button>
+                </span>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleCreateWorktree()}
+                disabled={!sessionId || disabled}
+                data-testid="worktree-create"
+                className="w-full rounded-md px-2 py-1 text-left text-[11px] text-primary hover:bg-surface-2 disabled:opacity-50"
+              >
+                + {t("chat.sessions.worktree.create")}
+              </button>
+            )}
           </div>
         </div>
       )}

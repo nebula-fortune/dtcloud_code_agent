@@ -116,10 +116,23 @@ export interface SessionRuntimeDto {
   session_id: string;
   status: "idle" | "running" | "queued" | "done" | "failed";
   elapsed_secs: number | null;
+  /** 有独立工作区时才有值：会话列表据此显示分支名。 */
+  worktree_branch?: string | null;
+  worktree_path?: string | null;
 }
 
 export const tauriSessionRuntimeList = () =>
   invoke<SessionRuntimeDto[]>("session_runtime_list");
+
+/** 为会话创建独立 git worktree（「在独立工作区中运行」）。 */
+export const tauriSessionWorktreeCreate = (sessionId: string) =>
+  invoke<{ session_id: string; path: string; branch: string }>("session_worktree_create", {
+    sessionId,
+  });
+
+/** 释放会话的 worktree；`discard` 为 true 时连分支一起删，否则保留。 */
+export const tauriSessionWorktreeRelease = (sessionId: string, discard: boolean) =>
+  invoke<boolean>("session_worktree_release", { sessionId, discard });
 
 // ── Daemon 连接模式（M4，RFC §D3 Desktop 行）──
 export const tauriGetDaemonConnectionMode = () =>

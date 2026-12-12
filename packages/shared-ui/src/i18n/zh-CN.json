@@ -33,6 +33,11 @@
         "queued": "排队中",
         "done": "已完成",
         "failed": "失败"
+      },
+      "worktree": {
+        "create": "在独立工作区中运行",
+        "keep": "保留工作区",
+        "discard": "删除工作区"
       }
     },
     "thinking": "思考中 {{time}}",
