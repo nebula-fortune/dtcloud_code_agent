@@ -109,6 +109,29 @@ describe("useChatCore basic flow", () => {
     expect(result.current.streaming).toBe(false);
   });
 
+  it("切走再切回同一会话时恢复缓存，不重复拉历史", async () => {
+    // 「切回来一片空白」是并行多会话最容易踩的体验问题：切回时若重新拉历史，
+    // 会把后台尚未落盘的进度盖掉。缓存命中就必须跳过拉取。
+    const transport = createMockTransport();
+    transport.loadHistory.mockResolvedValue([{ role: "user", content: "old", id: "h-1" }]);
+    const { result, rerender } = renderHook(
+      ({ sid }: { sid: string }) => useChatCore(makeOptions(transport, { sessionId: sid })),
+      { initialProps: { sid: "s1" } },
+    );
+    await waitFor(() => expect(result.current.messages).toHaveLength(1));
+    expect(transport.loadHistory).toHaveBeenCalledTimes(1);
+
+    // 切到另一个会话：这个会话没有缓存 → 正常拉历史。
+    rerender({ sid: "s2" });
+    await waitFor(() => expect(transport.loadHistory).toHaveBeenCalledTimes(2));
+
+    // 切回来：命中缓存 → 恢复内容，且**不**再拉历史。
+    rerender({ sid: "s1" });
+    await waitFor(() => expect(result.current.messages).toHaveLength(1));
+    expect(result.current.messages[0]?.content).toBe("old");
+    expect(transport.loadHistory).toHaveBeenCalledTimes(2);
+  });
+
   it("runs a turn: user message, streamed assistant message, summary, completed", async () => {
     const transport = createMockTransport();
     transport.send.mockImplementation(() => (async function* (): AsyncGenerator<ChatStreamEvent> {
