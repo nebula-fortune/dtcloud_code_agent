@@ -52,6 +52,50 @@ pub(crate) async fn build_agent_components(
     Ok((provider, registry))
 }
 
+/// 按**工作根**取（或构建）工具注册表。
+///
+/// 工具实例的工作根在建注册表时就固化了（`Tool::execute` 没有上下文参数），所以
+/// 一个注册表只能服务一个根。这里按根缓存：实际只有 1–2 个根（项目目录 + 各
+/// 会话的 worktree），MCP 注册也只在首次建该根时发生。
+///
+/// 空路径键代表「没有 worktree，直接用项目目录」——与启动时缓存的那份同义。
+pub async fn registry_for_root(
+    state: &tauri::State<'_, AppState>,
+    root: Option<Arc<std::path::PathBuf>>,
+) -> Result<Arc<dtcloud_code_core::tool::Registry>, String> {
+    let key = root
+        .as_deref()
+        .map(|path| path.to_path_buf())
+        .unwrap_or_default();
+    if let Some(cached) = state.registries.lock().await.get(&key) {
+        return Ok(Arc::clone(cached));
+    }
+
+    let config = dtcloud_code_config::loader::load_or_auto(None);
+    let mut registry = dtcloud_code_core::tool::Registry::new();
+    for tool in dtcloud_code_tool_builtin::all_builtins_with_workspace_root(
+        None,
+        config.permissions.bash_safe_env,
+        None,
+        false,
+        root.clone(),
+    ) {
+        registry.register(tool);
+    }
+    for tool in dtcloud_code_tool_codegraph::all_codegraph_tools_with_workspace_root(root) {
+        registry.register(tool);
+    }
+    register_mcp_tools(&state.mcp_manager, &mut registry).await;
+
+    let registry = Arc::new(registry);
+    state
+        .registries
+        .lock()
+        .await
+        .insert(key, Arc::clone(&registry));
+    Ok(registry)
+}
+
 /// 启动 MCP 服务器并将其工具注册到 Registry。
 async fn register_mcp_tools(
     mcp_manager: &Mutex<dtcloud_code_plugin::process::McpProcessManager>,

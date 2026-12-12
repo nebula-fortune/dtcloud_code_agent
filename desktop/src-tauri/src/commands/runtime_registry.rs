@@ -44,11 +44,16 @@ impl SessionStatus {
 }
 
 /// 单个会话的运行态记录。
-#[derive(Debug, Clone)]
+///
+/// 不实现 `Clone`：`Worktree` 靠 `Drop` 决定「保留还是删除」，克隆会造出第二个
+/// 拥有者，谁先析构谁说了算——那正是 worktree 生命周期最难查的一类 bug。
+#[derive(Debug)]
 pub struct SessionRuntime {
     pub cancel: tokio_util::sync::CancellationToken,
     pub status: SessionStatus,
     pub started_at: Option<Instant>,
+    /// 本会话的 git worktree（隔离工作区）。`None` = 直接用项目目录。
+    pub worktree: Option<dtcloud_code_core::worktree::Worktree>,
 }
 
 impl Default for SessionRuntime {
@@ -57,6 +62,7 @@ impl Default for SessionRuntime {
             cancel: tokio_util::sync::CancellationToken::new(),
             status: SessionStatus::Idle,
             started_at: None,
+            worktree: None,
         }
     }
 }
@@ -139,6 +145,117 @@ pub async fn session_runtime_list(
         .collect())
 }
 
+/// 为会话创建独立 worktree 并记在运行态里（**测试专用**）。
+///
+/// 生产路径是 `session_worktree_create`：它必须在 `spawn_blocking` 里跑 git，
+/// 而本函数是同步的、持着 map 引用，两者不能混用。保留它是因为测试需要在不碰
+/// Tauri 状态的前提下把「创建 → 记录 → 清理」验完。
+#[cfg(test)]
+pub fn create_worktree(
+    map: &mut SessionRuntimeMap,
+    session_id: &str,
+    source_repo: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    let branch = dtcloud_code_core::worktree::unique_branch_name();
+    let worktree = dtcloud_code_core::worktree::Worktree::create(source_repo, &branch)
+        .map_err(|e| format!("worktree 创建失败: {e}"))?;
+    let path = worktree.path().to_path_buf();
+    map.entry(session_id.to_string()).or_default().worktree = Some(worktree);
+    Ok(path)
+}
+
+/// 查询会话的 worktree 路径（`None` = 该会话直接用项目目录）。
+#[must_use]
+pub fn worktree_path(map: &SessionRuntimeMap, session_id: &str) -> Option<std::path::PathBuf> {
+    map.get(session_id)
+        .and_then(|runtime| runtime.worktree.as_ref())
+        .map(|worktree| worktree.path().to_path_buf())
+}
+
+/// 释放会话的 worktree（**测试专用**，生产路径是 `session_worktree_release`）。
+///
+/// `discard = true` 连目录与分支一起删，否则保留。返回是否确实释放了。
+#[cfg(test)]
+pub fn release_worktree(map: &mut SessionRuntimeMap, session_id: &str, discard: bool) -> bool {
+    let Some(runtime) = map.get_mut(session_id) else {
+        return false;
+    };
+    let Some(worktree) = runtime.worktree.take() else {
+        return false;
+    };
+    if discard {
+        // 先标记再立即析构 → Drop 里 best-effort 删目录与分支（不 panic）。
+        drop(worktree.discard_on_drop());
+    } else {
+        drop(worktree); // discard 默认 false = 保留
+    }
+    true
+}
+
+/// 为会话创建独立 worktree（前端「在独立工作区中运行」开关的入口）。
+///
+/// git 是阻塞调用，必须走 `spawn_blocking`；创建成功后才写注册表，失败不留记录。
+#[tauri::command]
+pub async fn session_worktree_create(
+    state: tauri::State<'_, super::state::AppState>,
+    session_id: String,
+) -> Result<serde_json::Value, String> {
+    let source = std::env::current_dir().map_err(|e| format!("无法获取工作目录: {e}"))?;
+    let (worktree, path) = tokio::task::spawn_blocking(move || {
+        let branch = dtcloud_code_core::worktree::unique_branch_name();
+        let worktree = dtcloud_code_core::worktree::Worktree::create(&source, &branch)
+            .map_err(|e| format!("worktree 创建失败: {e}"))?;
+        let path = worktree.path().to_path_buf();
+        Ok::<_, String>((worktree, path))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let branch = worktree.branch().to_string();
+    state
+        .runtime
+        .lock()
+        .await
+        .entry(session_id.clone())
+        .or_default()
+        .worktree = Some(worktree);
+
+    Ok(serde_json::json!({
+        "session_id": session_id,
+        "path": path.display().to_string(),
+        "branch": branch,
+    }))
+}
+
+/// 释放会话的 worktree：`discard = true` 连目录与分支一起删，否则保留。
+#[tauri::command]
+pub async fn session_worktree_release(
+    state: tauri::State<'_, super::state::AppState>,
+    session_id: String,
+    discard: bool,
+) -> Result<bool, String> {
+    // 先把所有权从注册表取出来，再交给阻塞线程——Drop 里的 git 清理同样是阻塞调用。
+    let taken = state
+        .runtime
+        .lock()
+        .await
+        .get_mut(&session_id)
+        .and_then(|runtime| runtime.worktree.take());
+    let Some(worktree) = taken else {
+        return Ok(false);
+    };
+    tokio::task::spawn_blocking(move || {
+        if discard {
+            drop(worktree.discard_on_drop());
+        } else {
+            drop(worktree);
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +266,87 @@ mod tests {
         let token = tokio_util::sync::CancellationToken::new();
         begin_turn_with(map, id, token.clone());
         token
+    }
+
+    /// 造一个最小 git 仓库：worktree 只在仓库里可用。
+    fn temp_repo(label: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("wt-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .output()
+                .expect("spawn git");
+            assert!(
+                out.status.success(),
+                "git {args:?} 失败: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        git(&["init"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "user.name", "test"]);
+        std::fs::write(dir.join("README.md"), "x").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-m", "init"]);
+        dir
+    }
+
+    #[test]
+    fn create_worktree_records_path_and_dir_exists() {
+        let repo = temp_repo("create");
+        let mut map = SessionRuntimeMap::new();
+
+        let path = create_worktree(&mut map, "s1", &repo).expect("create worktree");
+        assert!(path.exists(), "worktree 目录应已创建: {path:?}");
+        assert_ne!(path, repo, "worktree 不能就是项目目录本身");
+        assert_eq!(worktree_path(&map, "s1").as_deref(), Some(path.as_path()));
+        assert!(
+            worktree_path(&map, "other").is_none(),
+            "没建过的会话必须是 None"
+        );
+
+        // 清理：连同 worktree 一起收掉，避免污染 /tmp。
+        assert!(release_worktree(&mut map, "s1", true));
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn release_worktree_keep_leaves_files_on_disk() {
+        let repo = temp_repo("keep");
+        let mut map = SessionRuntimeMap::new();
+        let path = create_worktree(&mut map, "s", &repo).expect("create worktree");
+
+        assert!(release_worktree(&mut map, "s", false));
+        assert!(path.exists(), "keep 模式下 worktree 目录必须保留");
+        assert!(worktree_path(&map, "s").is_none(), "记录应已释放");
+
+        let _ = std::fs::remove_dir_all(&path);
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn release_worktree_discard_removes_directory() {
+        let repo = temp_repo("discard");
+        let mut map = SessionRuntimeMap::new();
+        let path = create_worktree(&mut map, "s", &repo).expect("create worktree");
+
+        assert!(release_worktree(&mut map, "s", true));
+        assert!(!path.exists(), "discard 模式下目录必须被删除");
+
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn release_worktree_reports_false_when_absent() {
+        let mut map = SessionRuntimeMap::new();
+        assert!(!release_worktree(&mut map, "missing", false));
+        // 有记录但没有 worktree（直接跑在项目目录里）也返回 false。
+        start(&mut map, "s");
+        assert!(!release_worktree(&mut map, "s", true));
     }
 
     #[test]

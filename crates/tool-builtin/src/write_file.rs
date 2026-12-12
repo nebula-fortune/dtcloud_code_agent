@@ -150,7 +150,41 @@ impl Tool for WriteFile {
 mod tests {
     use super::*;
 
-    /// 配了工作根后，相对路径必须写到**根下**（不是进程 cwd）。
+    /// 两个会话各配一个工作根时，同名的相对路径**各写各的**，且不落到进程 cwd。
+    ///
+    /// 这是 worktree 隔离要保的不变量：并行两轮跑同一条 `write_file` 指令，结果必须
+    /// 是两份独立文件。若哪个环节按 cwd 解析，第二个会话会覆盖第一个。
+    #[tokio::test]
+    async fn two_sessions_write_to_their_own_roots() {
+        let base = std::env::temp_dir().join(format!("two-roots-{}", std::process::id()));
+        let root_a = base.join("worktree-a");
+        let root_b = base.join("worktree-b");
+        std::fs::create_dir_all(&root_a).unwrap();
+        std::fs::create_dir_all(&root_b).unwrap();
+
+        WriteFile::new()
+            .with_workspace_root(std::sync::Arc::new(root_a.clone()))
+            .execute(serde_json::json!({ "path": "same.txt", "content": "from-a" }))
+            .await
+            .expect("session a write");
+        WriteFile::new()
+            .with_workspace_root(std::sync::Arc::new(root_b.clone()))
+            .execute(serde_json::json!({ "path": "same.txt", "content": "from-b" }))
+            .await
+            .expect("session b write");
+
+        assert_eq!(
+            std::fs::read_to_string(root_a.join("same.txt")).unwrap(),
+            "from-a",
+            "会话 A 的文件被覆盖了"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root_b.join("same.txt")).unwrap(),
+            "from-b"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
     ///
     /// 与 read_file 的同名测试配对：写入侧若仍按 cwd 解析，并行会话会把改动落进
     /// 主仓库——那正是 worktree 隔离要防的事。
