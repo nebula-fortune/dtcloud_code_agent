@@ -349,10 +349,54 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
     }
   }, []);
 
+  // ── 会话切换时的状态缓存 ──
+  //
+  // 切走再切回来不该「一片空白」：把**已结算**的状态按会话存一份，切回时恢复，
+  // 而不是重新拉历史。为什么必须缓存而不是只靠 loadHistory：后台仍在跑的 turn
+  // 还没落盘，重新拉历史会把它当前的进度盖掉。
+  //
+  // 刻意不缓存流式中间态（turnStatus / 正在生成的文本）：那是「这一轮正在跑」的
+  // 瞬时状态，跨会话恢复它会让界面假装还在流式输出。切回后要追平进度由 pendingTurn
+  // 提示与下一次 loadHistory 负责。
+  interface SessionSnapshot {
+    messages: Message[];
+    toolAnnotations: ToolAnnotation[];
+    turnSummary: TurnSummary | null;
+    pendingQueue: QueuedMessage[];
+  }
+  const sessionCache = useRef(new Map<string, SessionSnapshot>());
+  const prevSessionRef = useRef<string | undefined>(sessionId);
+  // 状态快照用 ref 镜像：effect 只依赖 sessionId，不能因为 messages 变化而重跑。
+  const latestRef = useRef<SessionSnapshot>({
+    messages,
+    toolAnnotations,
+    turnSummary,
+    pendingQueue,
+  });
+  latestRef.current = { messages, toolAnnotations, turnSummary, pendingQueue };
+
+  useEffect(() => {
+    const previous = prevSessionRef.current;
+    if (previous && previous !== sessionId) {
+      sessionCache.current.set(previous, latestRef.current);
+    }
+    prevSessionRef.current = sessionId;
+
+    const cached = sessionId ? sessionCache.current.get(sessionId) : undefined;
+    if (!cached) return;
+    msgId.current = cached.messages.length;
+    setMessages(cached.messages);
+    setToolAnnotations(cached.toolAnnotations);
+    setTurnSummary(cached.turnSummary);
+    setPendingQueue(cached.pendingQueue);
+  }, [sessionId]);
+
   // ── 历史加载（仅实现 loadHistory 的传输层） ──
 
   const loadHistory = useCallback(async () => {
     if (!sessionId || !transport.loadHistory) return;
+    // 同一次进程内切回来：以缓存为准（见上方说明），不要用历史盖掉未落盘的进度。
+    if (sessionCache.current.has(sessionId)) return;
     const history = await transport.loadHistory(sessionId);
     if (history.length > 0) {
       msgId.current = history.length;

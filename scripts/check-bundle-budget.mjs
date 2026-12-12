@@ -101,7 +101,10 @@ const budgets = [
       // 2026-11-28 GUI「下一步建议」承接：nextStepSuggestion 规则模块随
       // ChatPanel 懒 chunk 打包（建议与输入框同帧渲染，无法再拆），本机
       // 49.1 KiB。新基线 50 KiB。
-      { label: "chat", match: /^ChatPanel-.*\.js$/, max: 50 * KB },
+      // 2026-12-12 会话状态缓存（切走再切回不丢已结算状态）：逻辑在
+      // useChatCore 里，随 ChatPanel chunk 静态加载（与上一处同理，无法再拆），
+      // 本机 50.2 KiB。新基线 51 KiB。
+      { label: "chat", match: /^ChatPanel-.*\.js$/, max: 51 * KB },
       { label: "markdown", match: /^markdown-runtime-.*\.js$/, max: 80 * KB },
     ],
   },
