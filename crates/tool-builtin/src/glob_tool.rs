@@ -14,12 +14,24 @@ use std::sync::Arc;
 /// is handled by `find` walking recursively by default.
 pub struct Glob {
     remote: Option<Arc<RemoteTarget>>,
+    /// 本会话工作根：相对 base 解析到它下面（并行 + worktree 隔离需要）。
+    workspace_root: Option<Arc<std::path::PathBuf>>,
 }
 
 impl Glob {
     #[must_use]
     pub fn new() -> Self {
-        Self { remote: None }
+        Self {
+            remote: None,
+            workspace_root: None,
+        }
+    }
+
+    /// 指定本会话工作根（缺省 = 按进程 cwd 解析，行为与改动前一致）。
+    #[must_use]
+    pub fn with_workspace_root(mut self, root: Arc<std::path::PathBuf>) -> Self {
+        self.workspace_root = Some(root);
+        self
     }
 
     #[must_use]
@@ -82,6 +94,13 @@ impl Tool for Glob {
         if let Some(reason) = dtcloud_code_core::util::filesystem_root_scope_rejection(&base) {
             return Err(dtcloud_code_core::error::CoreError::ToolError(reason));
         }
+        // 相对 base 解析到本会话工作根；没有根时原样（行为与改动前一致）。
+        let base = dtcloud_code_core::util::resolve_in_root(
+            self.workspace_root.as_deref().map(|p| p.as_path()),
+            &base,
+        )
+        .display()
+        .to_string();
         let pattern = args.pattern;
 
         //档B remote workspace: `find base -name pattern`. `find` walks recursively
