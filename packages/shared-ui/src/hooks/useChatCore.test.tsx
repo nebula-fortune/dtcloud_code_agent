@@ -109,6 +109,69 @@ describe("useChatCore basic flow", () => {
     expect(result.current.streaming).toBe(false);
   });
 
+  it("切回时若缺口以终止事件收尾，则回放缺口内容", async () => {
+    // 后台仍在跑的会话：切回时把缺口事件回放出来，用户才能看到「切走期间的输出」。
+    const transport = createMockTransport();
+    transport.loadHistory.mockResolvedValue([{ role: "user", content: "old", id: "h-1" }]);
+    transport.loadEventsSince = vi.fn(async (_sid: string, afterSeq: number) => {
+      // 切走时取水位：只回 head，不给事件。
+      if (afterSeq === Number.MAX_SAFE_INTEGER) return { headSeq: 5, events: [] };
+      // 切回时取缺口：文本 + 终止事件，构成可回放的完整一轮。
+      return {
+        headSeq: 7,
+        events: [
+          { type: "text", data: "后台产出" },
+          { type: "done", data: {} },
+        ] as never,
+      };
+    });
+
+    const { result, rerender } = renderHook(
+      ({ sid }: { sid: string }) => useChatCore(makeOptions(transport, { sessionId: sid })),
+      { initialProps: { sid: "s1" } },
+    );
+    await waitFor(() => expect(result.current.messages).toHaveLength(1));
+
+    // 切走 → 切回。
+    rerender({ sid: "s2" });
+    await waitFor(() =>
+      expect(transport.loadEventsSince).toHaveBeenCalledWith("s1", Number.MAX_SAFE_INTEGER),
+    );
+    rerender({ sid: "s1" });
+
+    // 缺口内容被追加为一条助手消息。
+    await waitFor(() =>
+      expect(result.current.messages.some((message) => message.content === "后台产出")).toBe(true),
+    );
+  });
+
+  it("缺口未以终止事件收尾时不回放（避免误判中断）", async () => {
+    const transport = createMockTransport();
+    transport.loadHistory.mockResolvedValue([{ role: "user", content: "old", id: "h-1" }]);
+    transport.loadEventsSince = vi.fn(async (_sid: string, afterSeq: number) => {
+      if (afterSeq === Number.MAX_SAFE_INTEGER) return { headSeq: 5, events: [] };
+      // 只有 text，没有 done：说明这一轮还在跑，回放会被判成「中断」并追加错误消息。
+      return { headSeq: 6, events: [{ type: "text", data: "半截" }] as never };
+    });
+
+    const { result, rerender } = renderHook(
+      ({ sid }: { sid: string }) => useChatCore(makeOptions(transport, { sessionId: sid })),
+      { initialProps: { sid: "s1" } },
+    );
+    await waitFor(() => expect(result.current.messages).toHaveLength(1));
+
+    rerender({ sid: "s2" });
+    await waitFor(() =>
+      expect(transport.loadEventsSince).toHaveBeenCalledWith("s1", Number.MAX_SAFE_INTEGER),
+    );
+    rerender({ sid: "s1" });
+
+    // 等一拍，确认没有回放、也没有追加错误消息。
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages.some((message) => message.content === "半截")).toBe(false);
+  });
+
   it("切走再切回同一会话时恢复缓存，不重复拉历史", async () => {
     // 「切回来一片空白」是并行多会话最容易踩的体验问题：切回时若重新拉历史，
     // 会把后台尚未落盘的进度盖掉。缓存命中就必须跳过拉取。

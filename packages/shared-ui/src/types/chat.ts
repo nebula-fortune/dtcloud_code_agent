@@ -91,4 +91,14 @@ export interface ChatTransport<TMeta = unknown> {
   loadPendingTurn?: (sessionId?: string) => Promise<PendingTurnInfo | null>;
   /** 注入恢复提示消息（REPL /resume 等价物）；返回是否确实注入。 */
   resumeTurn?: (sessionId?: string) => Promise<boolean>;
+  /**
+   * 拉取「某会话在 `afterSeq` 之后产生的事件」——切回仍在后台跑的会话时补缺口。
+   *
+   * 返回 `headSeq` 作为下次回放起点。没实现该方法的端（webui 的 SSE 是长连接、
+   * 无需回放）退化为「切回只能看到切走那一刻的内容」。
+   */
+  loadEventsSince?: (
+    sessionId: string,
+    afterSeq: number,
+  ) => Promise<{ headSeq: number; events: ChatStreamEvent[] }>;
 }

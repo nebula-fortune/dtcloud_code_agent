@@ -363,7 +363,23 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
     toolAnnotations: ToolAnnotation[];
     turnSummary: TurnSummary | null;
     pendingQueue: QueuedMessage[];
+    /**
+     * 切走时的**事件水位**（该会话已消费到的 seq）；`null` = 还没取到。
+     *
+     * 没有它就无从知道「哪些是切走后新产生的」——用 0 当起点会把整轮重放一遍，
+     * 消息全重复。所以切走时异步读一次 head 记在这里。
+     */
+    headSeq: number | null;
   }
+  /** 回放入口：`dispatchStream` 定义在后面，effect 里通过 ref 调用。 */
+  const replayRef = useRef<
+    | ((
+        meta: unknown,
+        openStream: (signal: AbortSignal) => AsyncIterable<ChatStreamEvent>,
+        replay: boolean,
+      ) => Promise<void>)
+    | null
+  >(null);
   const sessionCache = useRef(new Map<string, SessionSnapshot>());
   const prevSessionRef = useRef<string | undefined>(sessionId);
   // 状态快照用 ref 镜像：effect 只依赖 sessionId，不能因为 messages 变化而重跑。
@@ -372,13 +388,27 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
     toolAnnotations,
     turnSummary,
     pendingQueue,
+    headSeq: null,
   });
-  latestRef.current = { messages, toolAnnotations, turnSummary, pendingQueue };
+  latestRef.current = { messages, toolAnnotations, turnSummary, pendingQueue, headSeq: null };
 
   useEffect(() => {
     const previous = prevSessionRef.current;
     if (previous && previous !== sessionId) {
       sessionCache.current.set(previous, latestRef.current);
+      // 异步记下切走时的水位（不阻塞切换）。`loadEventsSince(sid, 极大值)` 不返回
+      // 事件、只回 head，成本很低。
+      const load = transport.loadEventsSince;
+      if (load) {
+        void load(previous, Number.MAX_SAFE_INTEGER)
+          .then(({ headSeq }) => {
+            const entry = sessionCache.current.get(previous);
+            if (entry) entry.headSeq = headSeq;
+          })
+          .catch(() => {
+            // 取不到水位就保持 null：切回时不回放，退化为「切走那一刻的内容」。
+          });
+      }
     }
     prevSessionRef.current = sessionId;
 
@@ -389,7 +419,32 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
     setToolAnnotations(cached.toolAnnotations);
     setTurnSummary(cached.turnSummary);
     setPendingQueue(cached.pendingQueue);
-  }, [sessionId]);
+
+    // 追平缺口：只在缺口**以终止事件收尾**时回放。
+    // 否则那一轮还在跑，回放会走到「未收到 done 即中断」分支，追加一条错误消息
+    // 并把状态标成 failed —— 比不追平糟得多。
+    const load = transport.loadEventsSince;
+    const runReplay = replayRef.current;
+    if (load && runReplay && cached.headSeq !== null && sessionId) {
+      const from = cached.headSeq;
+      const target = sessionId;
+      void load(target, from)
+        .then(async ({ headSeq, events }) => {
+          cached.headSeq = headSeq;
+          // 拉取期间用户可能又切走了：别把旧会话的回放画到新会话上。
+          if (prevSessionRef.current !== target) return;
+          const last = events[events.length - 1];
+          if (events.length === 0 || !last) return;
+          if (last.type !== "done" && last.type !== "error") return;
+          await runReplay(undefined, async function* replayStream() {
+            yield* events;
+          }, true);
+        })
+        .catch(() => {
+          // 回放失败不影响已恢复的快照：最坏是这一轮没追平。
+        });
+    }
+  }, [sessionId, transport]);
 
   // ── 历史加载（仅实现 loadHistory 的传输层） ──
 
@@ -471,15 +526,21 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
     async (
       meta: TMeta | undefined,
       openStream: (signal: AbortSignal) => AsyncIterable<ChatStreamEvent>,
+      // 回放模式：不发 onTurnDone/onTurnFailed（避免触发桌面端的计划产物、工作区
+      // 指纹等副作用），也不清空既有工具注解（那会把切走前的注解抹掉）。
+      replay = false,
     ) => {
       const { text: textOptions } = optionsRef.current;
 
       setTurnStatus("running");
       turnActiveRef.current = true;
       setStreamingContent("");
-      setToolAnnotations([]);
-      setTurnSummary(null);
-      annotationsRef.current = [];
+      if (!replay) {
+        // 回放不要把切走前已经渲染出来的工具注解与摘要清掉。
+        setToolAnnotations([]);
+        setTurnSummary(null);
+        annotationsRef.current = [];
+      }
       cancelAnnotationsCommit();
       setReasoning("");
       resetStreamingBuffers();
@@ -567,7 +628,7 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
             }
             // 最终文本一次性 join；流式期间的增量提交不影响这里的结果。
             const assistantText = textChunksRef.current.join("");
-            optionsRef.current.onTurnDone?.(assistantText, meta);
+            if (!replay) optionsRef.current.onTurnDone?.(assistantText, meta);
             if (assistantText.trim()) {
               setMessages((prev) => [
                 ...prev,
@@ -588,7 +649,7 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
             flushReasoningSync();
             settleRunningTools(event.data);
             appendMessage("assistant", textOptions.formatErrorMessage(event.data), "e");
-            optionsRef.current.onTurnFailed?.(event.data, meta, "event");
+            if (!replay) optionsRef.current.onTurnFailed?.(event.data, meta, "event");
             setTurnStatus("failed");
             abortRef.current = null;
             stopTimer();
@@ -679,6 +740,10 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
       behavior.awaitTurnCompletion,
     ],
   );
+
+  // 回放入口：会话切换 effect 在上面，dispatchStream 在下面，用 ref 打通。
+  // 回放与实时走同一个 dispatchStream，只是事件源换成缓冲里的缺口。
+  replayRef.current = dispatchStream as unknown as typeof replayRef.current;
 
   const send = useCallback(
     async (text: string, meta?: TMeta) => {
