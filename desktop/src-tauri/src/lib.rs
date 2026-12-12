@@ -92,6 +92,8 @@ pub fn run() {
             // 孤儿 worktree 回收（进程崩溃后磁盘上残留的受管工作区）
             commands::session_worktree_orphans,
             commands::session_worktree_prune,
+            // 事件回放：切回仍在后台跑的会话时补渲染缺口
+            commands::session_events_since,
             // daemon 连接模式（M4）
             commands::get_daemon_connection_mode,
             commands::set_daemon_connection_mode,

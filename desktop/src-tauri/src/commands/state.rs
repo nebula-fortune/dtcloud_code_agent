@@ -96,6 +96,11 @@ pub struct AppState {
     pub registries: Mutex<
         std::collections::HashMap<std::path::PathBuf, Arc<dtcloud_code_core::tool::Registry>>,
     >,
+    /// 按会话的事件缓冲：切回仍在后台跑的会话时用它回放缺口。
+    ///
+    /// `Arc` 是为了让 `chat_send` 里 spawn 的转发任务能持有一份克隆——那个任务
+    /// 拿不到 `State`，只能捕获独立的所有权。
+    pub events: Arc<Mutex<super::runtime_registry::EventBufferMap>>,
     pub initialized: Mutex<bool>,
     pub mcp_manager: Mutex<dtcloud_code_plugin::process::McpProcessManager>,
     /// 当前 chat turn 的取消令牌。agent 每次 chat_send 重建，
@@ -116,6 +121,7 @@ impl Default for AppState {
             runtime: Mutex::new(super::runtime_registry::SessionRuntimeMap::new()),
             concurrency: tokio::sync::Semaphore::new(MAX_CONCURRENT_TURNS),
             registries: Mutex::new(std::collections::HashMap::new()),
+            events: Arc::new(Mutex::new(std::collections::HashMap::new())),
             initialized: Mutex::new(false),
             mcp_manager: Mutex::new(dtcloud_code_plugin::process::McpProcessManager::new()),
             chat_cancel_token: Mutex::new(tokio_util::sync::CancellationToken::new()),
