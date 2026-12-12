@@ -498,11 +498,21 @@ async fn run_local_turn(
     let app_fwd = app.clone();
     // 本轮会话 id：绑定到转发任务的 task-local，事件信封据此标注来源会话。
     let turn_session = state.session_id.lock().await.clone();
+    // 事件缓冲的独立所有权：这个任务拿不到 State，只能捕获克隆。
+    let buffers = Arc::clone(&state.events);
+    let buffer_session = turn_session.clone();
     let forwarder = tokio::spawn(async move {
         crate::commands::state::EVENT_SESSION
             .scope(turn_session, async move {
                 while let Some(event) = rx.recv().await {
                     let (event_type, data) = stream_event_payload(&event);
+                    // 先入缓冲再发事件：切回时用它回放缺口。try_lock 拿不到就跳过
+                    // —— 宁可少回放一条，也不能让事件转发被锁阻塞。
+                    if let Ok(mut map) = buffers.try_lock() {
+                        map.entry(buffer_session.clone())
+                            .or_default()
+                            .push(event_type, data.clone());
+                    }
                     let _ = app_fwd.emit(
                         "chat-event",
                         ToolEvent {

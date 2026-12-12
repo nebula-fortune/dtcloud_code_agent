@@ -327,6 +327,102 @@ pub async fn session_worktree_prune(
     .map_err(|e| e.to_string())?
 }
 
+/// 每会话最多保留多少条事件。
+///
+/// 切回时要能追平「切走期间产生的输出」，但缓冲不能无界增长：一轮长任务可能产生
+/// 数万条文本增量。2000 条足够覆盖典型切走-切回间隔，超出后丢最旧的（宁可回放
+/// 不全，也不让桌面端常驻内存随会话数线性膨胀）。
+pub const MAX_BUFFERED_EVENTS: usize = 2000;
+
+/// 单会话的事件环形缓冲。
+#[derive(Debug)]
+pub struct SessionEventBuffer {
+    next_seq: u64,
+    events: std::collections::VecDeque<BufferedEvent>,
+}
+
+impl Default for SessionEventBuffer {
+    fn default() -> Self {
+        // seq 从 1 开始：**0 保留给「前端一条都没消费过」**。否则 since(0) 按
+        // 「严格大于」的语义会漏掉第一条事件，前端首次回放就少一条。
+        Self {
+            next_seq: 1,
+            events: std::collections::VecDeque::new(),
+        }
+    }
+}
+
+/// 缓冲里的一条事件（`seq` 单调递增，供前端「从哪之后开始回放」）。
+#[derive(Debug, Clone)]
+pub struct BufferedEvent {
+    pub seq: u64,
+    pub event_type: String,
+    pub data: String,
+}
+
+impl SessionEventBuffer {
+    /// 追加一条事件，超过上限时丢弃最旧的。
+    pub fn push(&mut self, event_type: &str, data: String) {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        self.events.push_back(BufferedEvent {
+            seq,
+            event_type: event_type.to_string(),
+            data,
+        });
+        while self.events.len() > MAX_BUFFERED_EVENTS {
+            self.events.pop_front();
+        }
+    }
+
+    /// 取出 `after_seq` 之后的事件（不含该 seq）。
+    #[must_use]
+    pub fn since(&self, after_seq: u64) -> Vec<BufferedEvent> {
+        self.events
+            .iter()
+            .filter(|event| event.seq > after_seq)
+            .cloned()
+            .collect()
+    }
+
+    /// 下一条事件将使用的 seq（前端存下它作为下次回放起点）。
+    #[must_use]
+    pub fn head_seq(&self) -> u64 {
+        self.next_seq
+    }
+}
+
+/// 会话 id → 事件缓冲。
+pub type EventBufferMap = std::collections::HashMap<String, SessionEventBuffer>;
+
+/// 取回某会话在 `after_seq` 之后产生的事件（切回时补渲染缺口）。
+///
+/// 前端保存上次消费到的 `head_seq`，切回时带上来即可只取缺口，避免重放整轮。
+#[tauri::command]
+pub async fn session_events_since(
+    state: tauri::State<'_, super::state::AppState>,
+    session_id: String,
+    after_seq: u64,
+) -> Result<serde_json::Value, String> {
+    let map = state.events.lock().await;
+    let (head_seq, events) = match map.get(&session_id) {
+        Some(buffer) => (buffer.head_seq(), buffer.since(after_seq)),
+        // 没有缓冲（已清理或从未跑过）：head 保持传入值，调用方不会误以为有缺口。
+        None => (after_seq, Vec::new()),
+    };
+    Ok(serde_json::json!({
+        "head_seq": head_seq,
+        "events": events
+            .into_iter()
+            .map(|event| serde_json::json!({
+                "seq": event.seq,
+                "event_type": event.event_type,
+                "data": event.data,
+            }))
+            .collect::<Vec<_>>(),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,6 +563,42 @@ mod tests {
         finish_turn(&mut map, "s", SessionStatus::Failed);
         assert_eq!(map["s"].status, SessionStatus::Failed);
         assert!(map["s"].started_at.is_none());
+    }
+
+    #[test]
+    fn event_buffer_since_returns_only_the_gap() {
+        let mut buffer = SessionEventBuffer::default();
+        buffer.push("text", "a".into());
+        buffer.push("text", "b".into());
+        buffer.push("done", String::new());
+        // seq 从 1 起：1,2,3 → head 为 4。
+        assert_eq!(buffer.head_seq(), 4);
+
+        // 从头取：三条都在（0 = 一条都没消费过）。
+        assert_eq!(buffer.since(0).len(), 3);
+        // 只取缺口：跳过前两条。
+        let gap = buffer.since(2);
+        assert_eq!(gap.len(), 1);
+        assert_eq!(gap[0].event_type, "done");
+        // 已追平：再问没有新东西。
+        assert!(buffer.since(3).is_empty());
+    }
+
+    #[test]
+    fn event_buffer_drops_oldest_beyond_capacity() {
+        let mut buffer = SessionEventBuffer::default();
+        for index in 0..(MAX_BUFFERED_EVENTS + 10) {
+            buffer.push("text", index.to_string());
+        }
+        // 有界：不会无限增长。
+        assert_eq!(buffer.since(0).len(), MAX_BUFFERED_EVENTS);
+        // seq 单调递增；保留的是最新的那一段（seq 从 1 起，故首条为总数-容量+1）。
+        let all = buffer.since(0);
+        assert_eq!(
+            all.first().map(|event| event.seq),
+            Some(((MAX_BUFFERED_EVENTS + 10) - MAX_BUFFERED_EVENTS + 1) as u64)
+        );
+        assert_eq!(buffer.head_seq(), (MAX_BUFFERED_EVENTS + 10 + 1) as u64);
     }
 
     #[test]
