@@ -33,6 +33,11 @@
         "queued": "Queued",
         "done": "Done",
         "failed": "Failed"
+      },
+      "worktree": {
+        "create": "Run in isolated workspace",
+        "keep": "Keep workspace",
+        "discard": "Delete workspace"
       }
     },
     "thinking": "Thinking {{time}}",

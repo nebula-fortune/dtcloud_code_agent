@@ -136,10 +136,14 @@ pub async fn session_runtime_list(
     Ok(snapshot(&map)
         .into_iter()
         .map(|(id, status, elapsed)| {
+            // worktree 隔离：前端据此在会话列表里显示分支名，并提供「释放」入口。
+            let worktree = map.get(&id).and_then(|runtime| runtime.worktree.as_ref());
             serde_json::json!({
                 "session_id": id,
                 "status": status,
                 "elapsed_secs": elapsed,
+                "worktree_branch": worktree.map(|w| w.branch().to_string()),
+                "worktree_path": worktree.map(|w| w.path().display().to_string()),
             })
         })
         .collect())
