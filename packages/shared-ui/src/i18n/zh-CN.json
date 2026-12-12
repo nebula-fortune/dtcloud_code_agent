@@ -37,7 +37,9 @@
       "worktree": {
         "create": "在独立工作区中运行",
         "keep": "保留工作区",
-        "discard": "删除工作区"
+        "discard": "删除工作区",
+        "orphans": "{{count}} 个残留工作区",
+        "cleanup": "清理"
       }
     },
     "thinking": "思考中 {{time}}",

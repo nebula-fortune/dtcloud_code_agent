@@ -260,6 +260,73 @@ pub async fn session_worktree_release(
     Ok(true)
 }
 
+/// 注册表当前登记着的 worktree 路径集合（用于对差集找孤儿）。
+async fn known_worktree_paths(
+    state: &tauri::State<'_, super::state::AppState>,
+) -> std::collections::HashSet<std::path::PathBuf> {
+    let map = state.runtime.lock().await;
+    map.values()
+        .filter_map(|runtime| runtime.worktree.as_ref())
+        .map(|worktree| worktree.path().to_path_buf())
+        .collect()
+}
+
+/// 列出**孤儿** worktree：磁盘上还有、注册表却没记的受管工作区。
+///
+/// 典型来源是进程崩溃或被 kill——注册表随进程消失，worktree 目录与 `dtcloud/*`
+/// 分支留在磁盘上。没有这个入口它们只会越积越多（磁盘 + 分支双泄漏）。
+#[tauri::command]
+pub async fn session_worktree_orphans(
+    state: tauri::State<'_, super::state::AppState>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let source = std::env::current_dir().map_err(|e| format!("无法获取工作目录: {e}"))?;
+    let known = known_worktree_paths(&state).await;
+    let managed =
+        tokio::task::spawn_blocking(move || dtcloud_code_core::worktree::list_managed(&source))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("列举 worktree 失败: {e}"))?;
+
+    Ok(managed
+        .into_iter()
+        .filter(|worktree| !known.contains(&worktree.path))
+        .map(|worktree| {
+            serde_json::json!({
+                "path": worktree.path.display().to_string(),
+                "branch": worktree.branch,
+            })
+        })
+        .collect())
+}
+
+/// 清理所有孤儿 worktree，返回实际清理的条数。
+#[tauri::command]
+pub async fn session_worktree_prune(
+    state: tauri::State<'_, super::state::AppState>,
+) -> Result<usize, String> {
+    let source = std::env::current_dir().map_err(|e| format!("无法获取工作目录: {e}"))?;
+    let known = known_worktree_paths(&state).await;
+    tokio::task::spawn_blocking(move || -> Result<usize, String> {
+        let managed = dtcloud_code_core::worktree::list_managed(&source)
+            .map_err(|e| format!("列举 worktree 失败: {e}"))?;
+        let mut removed = 0usize;
+        for worktree in managed {
+            // 注册表里还记着的一律跳过：那是活跃会话的工作区。
+            if known.contains(&worktree.path) {
+                continue;
+            }
+            if dtcloud_code_core::worktree::remove(&source, &worktree.path, &worktree.branch)
+                .is_ok()
+            {
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -6,6 +6,7 @@ import { SessionMenu, statusLabelKey } from "../SessionMenu";
 const state = vi.hoisted(() => ({
   sessions: [] as Array<Record<string, unknown>>,
   runtime: [] as Array<Record<string, unknown>>,
+  orphans: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("../../../hooks/useSessions", () => ({
@@ -16,10 +17,16 @@ vi.mock("../../../lib/tauri", () => ({
   tauriSessionRuntimeList: vi.fn(async () => state.runtime),
   tauriSessionWorktreeCreate: vi.fn(async () => ({ session_id: "s1", path: "/tmp/wt", branch: "b" })),
   tauriSessionWorktreeRelease: vi.fn(async () => true),
+  tauriSessionWorktreeOrphans: vi.fn(async () => state.orphans),
+  tauriSessionWorktreePrune: vi.fn(async () => 1),
 }));
 
-const { tauriSessionRuntimeList, tauriSessionWorktreeCreate, tauriSessionWorktreeRelease } =
-  await import("../../../lib/tauri");
+const {
+  tauriSessionRuntimeList,
+  tauriSessionWorktreeCreate,
+  tauriSessionWorktreePrune,
+  tauriSessionWorktreeRelease,
+} = await import("../../../lib/tauri");
 
 const session = {
   id: "s1",
@@ -55,6 +62,8 @@ describe("SessionMenu 工作区开关", () => {
     vi.clearAllMocks();
     state.sessions = [session];
     state.runtime = [];
+    // 必须复位：否则上一个用例留下的孤儿会污染「没有孤儿时」的断言。
+    state.orphans = [];
   });
 
   it("没有 worktree 时提供「在独立工作区中运行」并调用创建接口", async () => {
@@ -89,5 +98,19 @@ describe("SessionMenu 工作区开关", () => {
     await openMenu();
 
     expect(screen.getByTestId("session-status").getAttribute("data-status")).toBe("running");
+  });
+
+  it("有孤儿工作区时显示数量并支持一键清理", async () => {
+    state.orphans = [{ path: "/tmp/orphan-a", branch: "dtcloud/old-1" }];
+    await openMenu();
+
+    expect(screen.getByTestId("worktree-orphans")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("worktree-prune"));
+    await waitFor(() => expect(tauriSessionWorktreePrune).toHaveBeenCalled());
+  });
+
+  it("没有孤儿时不显示清理入口", async () => {
+    await openMenu();
+    expect(screen.queryByTestId("worktree-orphans")).toBeNull();
   });
 });
