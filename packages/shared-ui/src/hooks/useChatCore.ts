@@ -496,114 +496,127 @@ export function useChatCore<TMeta = unknown>(options: UseChatCoreOptions<TMeta>)
         toolResultSummary: textOptions.toolResultSummary,
       };
 
+      /**
+       * 单条流事件 → 状态变更。**实时流与回放共用这一个 reducer**。
+       *
+       * 之所以必须共用：回放（切回仍在后台跑的会话）如果另写一套渲染逻辑，两边的
+       * 消息拼接、工具注解 settle、终止收尾会慢慢漂移，最后表现为「实时看得到、
+       * 回放看不到」这种最难查的差异。
+       *
+       * 返回 `terminal` 表示该事件是终止事件（done / error），收尾由调用方负责
+       * ——这样实时路径能保留它自己的「未收到终止事件即中断」判断。
+       */
+      const applyEvent = (event: ChatStreamEvent): { terminal: boolean } => {
+        switch (event.type) {
+          case "text":
+            performanceTrackerRef.current.recordFirstToken();
+            textChunksRef.current.push(event.data);
+            scheduleFlush();
+            break;
+          case "reasoning":
+            reasoningChunksRef.current.push(event.data);
+            scheduleFrame();
+            break;
+          case "tool_call": {
+            const now = Date.now();
+            annotationsRef.current = applyToolCall(annotationsRef.current, event.data, reduceOptions, now);
+            // 活动工具 = 最后一个未结束的 call（若有）。
+            if (event.data.name !== undefined) {
+              activeToolRef.current = { name: event.data.name, startedAt: now };
+              scheduleActiveToolCommit();
+            }
+            commitAnnotations();
+            break;
+          }
+          case "tool_result": {
+            const { annotations, completed } = applyToolResult(
+              annotationsRef.current,
+              event.data,
+              reduceOptions,
+              Date.now(),
+            );
+            annotationsRef.current = annotations;
+            if (completed.durationMs !== undefined) {
+              performanceTrackerRef.current.recordToolDuration(completed.durationMs, {
+                tool: completed.label,
+                success: completed.success ?? false,
+              });
+            }
+            // 工具结束：如果当前活动工具就是它，清空活动标记。
+            if (event.data.name !== undefined && activeToolRef.current?.name === event.data.name) {
+              activeToolRef.current = null;
+              scheduleActiveToolCommit();
+            }
+            commitAnnotations();
+            break;
+          }
+          case "turn_summary":
+            setTurnSummary(event.data);
+            break;
+          case "done": {
+            // done 前 <1 帧到达的工具 tick 先强制提交，再按分叉开关 settle，
+            // 避免面板"丢掉"最后一条工具记录。
+            cancelAnnotationsCommit();
+            if (behavior.settleToolsOnDone) {
+              settleRunningTools(textOptions.toolIncomplete?.() ?? "");
+            } else {
+              // settle 分支内部会同步提交；不 settle 的端也必须同步提交
+              // 权威快照——合帧模式下 done 会取消挂起帧，若不同步补交，
+              // 紧邻 done 的 tool_result 会永久丢失（即时模式下幂等）。
+              setToolAnnotations([...annotationsRef.current]);
+            }
+            // 最终文本一次性 join；流式期间的增量提交不影响这里的结果。
+            const assistantText = textChunksRef.current.join("");
+            optionsRef.current.onTurnDone?.(assistantText, meta);
+            if (assistantText.trim()) {
+              setMessages((prev) => [
+                ...prev,
+                { role: "assistant", content: assistantText, id: assistantId },
+              ]);
+            }
+            resetStreamingBuffers();
+            setStreamingContent("");
+            setReasoning("");
+            setTurnStatus("completed");
+            abortRef.current = null;
+            stopTimer();
+            return { terminal: true };
+          }
+          case "error":
+            cancelAnnotationsCommit();
+            // 提交仍滞留在合帧缓冲中的 reasoning——本该 flush 的那帧可能不再触发。
+            flushReasoningSync();
+            settleRunningTools(event.data);
+            appendMessage("assistant", textOptions.formatErrorMessage(event.data), "e");
+            optionsRef.current.onTurnFailed?.(event.data, meta, "event");
+            setTurnStatus("failed");
+            abortRef.current = null;
+            stopTimer();
+            return { terminal: true };
+          // 协议已知、UI 暂不消费的事件：显式 no-op（区别于 default 的
+          // 未接线告警）。failover/routed/phase 的展示属后续功能。
+          case "failover":
+          case "routed":
+          case "phase":
+            break;
+          default: {
+            // 穷举守卫：协议成员全部显式处理后 event 为 never；新增
+            // StreamEvent 变体未在此接线时此行编译报错（三端同步的
+            // 编译强制点）。运行时兜底防御传输层异常负载。
+            const unhandled: never = event;
+            console.warn("[chat-core] unhandled stream event:", unhandled);
+            break;
+          }
+        }
+        return { terminal: false };
+      };
+
       const runTurn = async () => {
         let reachedTerminalEvent = false;
 
         try {
           for await (const event of openStream(abortController.signal)) {
-            switch (event.type) {
-              case "text":
-                performanceTrackerRef.current.recordFirstToken();
-                textChunksRef.current.push(event.data);
-                scheduleFlush();
-                break;
-              case "reasoning":
-                reasoningChunksRef.current.push(event.data);
-                scheduleFrame();
-                break;
-              case "tool_call": {
-                const now = Date.now();
-                annotationsRef.current = applyToolCall(annotationsRef.current, event.data, reduceOptions, now);
-                // 活动工具 = 最后一个未结束的 call（若有）。
-                if (event.data.name !== undefined) {
-                  activeToolRef.current = { name: event.data.name, startedAt: now };
-                  scheduleActiveToolCommit();
-                }
-                commitAnnotations();
-                break;
-              }
-              case "tool_result": {
-                const { annotations, completed } = applyToolResult(
-                  annotationsRef.current,
-                  event.data,
-                  reduceOptions,
-                  Date.now(),
-                );
-                annotationsRef.current = annotations;
-                if (completed.durationMs !== undefined) {
-                  performanceTrackerRef.current.recordToolDuration(completed.durationMs, {
-                    tool: completed.label,
-                    success: completed.success ?? false,
-                  });
-                }
-                // 工具结束：如果当前活动工具就是它，清空活动标记。
-                if (event.data.name !== undefined && activeToolRef.current?.name === event.data.name) {
-                  activeToolRef.current = null;
-                  scheduleActiveToolCommit();
-                }
-                commitAnnotations();
-                break;
-              }
-              case "turn_summary":
-                setTurnSummary(event.data);
-                break;
-              case "done": {
-                reachedTerminalEvent = true;
-                // done 前 <1 帧到达的工具 tick 先强制提交，再按分叉开关 settle，
-                // 避免面板"丢掉"最后一条工具记录。
-                cancelAnnotationsCommit();
-                if (behavior.settleToolsOnDone) {
-                  settleRunningTools(textOptions.toolIncomplete?.() ?? "");
-                } else {
-                  // settle 分支内部会同步提交；不 settle 的端也必须同步提交
-                  // 权威快照——合帧模式下 done 会取消挂起帧，若不同步补交，
-                  // 紧邻 done 的 tool_result 会永久丢失（即时模式下幂等）。
-                  setToolAnnotations([...annotationsRef.current]);
-                }
-                // 最终文本一次性 join；流式期间的增量提交不影响这里的结果。
-                const assistantText = textChunksRef.current.join("");
-                optionsRef.current.onTurnDone?.(assistantText, meta);
-                if (assistantText.trim()) {
-                  setMessages((prev) => [
-                    ...prev,
-                    { role: "assistant", content: assistantText, id: assistantId },
-                  ]);
-                }
-                resetStreamingBuffers();
-                setStreamingContent("");
-                setReasoning("");
-                setTurnStatus("completed");
-                abortRef.current = null;
-                stopTimer();
-                break;
-              }
-              case "error":
-                reachedTerminalEvent = true;
-                cancelAnnotationsCommit();
-                // 提交仍滞留在合帧缓冲中的 reasoning——本该 flush 的那帧可能不再触发。
-                flushReasoningSync();
-                settleRunningTools(event.data);
-                appendMessage("assistant", textOptions.formatErrorMessage(event.data), "e");
-                optionsRef.current.onTurnFailed?.(event.data, meta, "event");
-                setTurnStatus("failed");
-                abortRef.current = null;
-                stopTimer();
-                break;
-              // 协议已知、UI 暂不消费的事件：显式 no-op（区别于 default 的
-              // 未接线告警）。failover/routed/phase 的展示属后续功能。
-              case "failover":
-              case "routed":
-              case "phase":
-                break;
-              default: {
-                // 穷举守卫：协议成员全部显式处理后 event 为 never；新增
-                // StreamEvent 变体未在此接线时此行编译报错（三端同步的
-                // 编译强制点）。运行时兜底防御传输层异常负载。
-                const unhandled: never = event;
-                console.warn("[chat-core] unhandled stream event:", unhandled);
-                break;
-              }
-            }
+            if (applyEvent(event).terminal) reachedTerminalEvent = true;
           }
           // 流在没有终止事件的情况下关闭（中断）；本地 abort 走 catch/finally，不在此列。
           if (!reachedTerminalEvent && !abortController.signal.aborted) {
