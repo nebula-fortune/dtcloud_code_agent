@@ -84,8 +84,8 @@ export const tauriChatRegenerate = (mode: "build" | "plan" = "build") =>
 export const tauriWorkspaceFingerprint = () =>
   invoke<string>("workspace_fingerprint");
 
-export const tauriChatCancel = () =>
-  invoke<void>("chat_cancel");
+export const tauriChatCancel = (sessionId?: string) =>
+  invoke<void>("chat_cancel", { sessionId: sessionId ?? null });
 
 export const tauriChatPendingTurn = () =>
   invoke<{ input: string; started_at: string } | null>("chat_pending_turn");
