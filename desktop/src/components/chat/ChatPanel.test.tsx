@@ -240,3 +240,81 @@ describe("ChatPanel queue preview", () => {
     expect(applyPlan).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("ChatPanel 双路布局", () => {
+  /** 构造一份完整的槽位桩：ChatPane 会读它大部分字段。 */
+  const slotStub = (sessionId: string | undefined) => ({
+    secondary: undefined as never,
+    sessionId,
+    switchSession: vi.fn(),
+    newSession: vi.fn(),
+    messages: [],
+    turnStatus: null,
+    turnSummary: null,
+    planArtifact: null,
+    activeTool: null,
+    streaming: false,
+    currentAssistant: "",
+    reasoning: "",
+    toolAnnotations: [],
+    elapsed: 0,
+    formatElapsed: () => "00:00",
+    pendingQueue: [],
+    removeFromQueue: vi.fn(),
+    retryLastTurn: vi.fn(),
+    regenerateLastTurn: vi.fn(),
+    canRegenerate: false,
+    pendingTurn: null,
+    resumePendingTurn: vi.fn(),
+    applyPlan: vi.fn(),
+    send: vi.fn(),
+    stop: vi.fn(),
+  });
+
+  beforeEach(() => {
+    // 布局是持久化的：不清掉会串到下一个用例。
+    window.localStorage.clear();
+    vi.mocked(useChat).mockReturnValue({
+      ...slotStub("s1"),
+      secondary: slotStub("s2"),
+    } as never);
+  });
+
+  it("默认标签模式只渲染一路", () => {
+    render(<ChatPanel />);
+    expect(screen.getByTestId("chat-pane-primary")).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-pane-secondary")).toBeNull();
+    // 有副槽时并排是可点的。
+    expect(screen.getByTestId("chat-layout-columns")).not.toBeDisabled();
+  });
+
+  it("选左右并排后同时渲染两路", () => {
+    render(<ChatPanel />);
+    fireEvent.click(screen.getByTestId("chat-layout-columns"));
+
+    expect(screen.getByTestId("chat-pane-layout-columns")).toBeInTheDocument();
+    expect(screen.getByTestId("chat-pane-primary")).toBeInTheDocument();
+    expect(screen.getByTestId("chat-pane-secondary")).toBeInTheDocument();
+  });
+
+  it("选上下堆叠后两路纵向排列", () => {
+    render(<ChatPanel />);
+    fireEvent.click(screen.getByTestId("chat-layout-rows"));
+
+    const container = screen.getByTestId("chat-pane-layout-rows");
+    expect(container.className).toContain("flex-col");
+    expect(screen.getByTestId("chat-pane-secondary")).toBeInTheDocument();
+  });
+
+  it("只有一路会话时并排与堆叠置灰", () => {
+    vi.mocked(useChat).mockReturnValue({
+      ...slotStub("s1"),
+      // 副槽没有会话：并排会留一个空格子，所以按钮置灰。
+      secondary: slotStub(undefined),
+    } as never);
+
+    render(<ChatPanel />);
+    expect(screen.getByTestId("chat-layout-columns")).toBeDisabled();
+    expect(screen.getByTestId("chat-layout-rows")).toBeDisabled();
+  });
+});
