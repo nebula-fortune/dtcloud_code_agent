@@ -89,3 +89,19 @@ npm run smoke:tui
 - 所有改动通过功能分支和 AtomGit PR 合并，禁止直接提交到 `master`。
 - 提交前至少运行 `npm run quality:quick`；发布、安全、依赖或跨端协议改动运行
   `npm run quality:full`。
+
+## 编辑约定（踩过的坑，均有实际返工）
+
+- **改动锚点必须唯一，改完立刻编译**：替换或插入时若 `old_string` 只匹配到前缀，
+  会连带吃掉相邻的模块声明、结构体定义、测试 `it(...)` 开头或函数签名。同一轮里
+  发生过 4 次（`scope_tests` 模块头、`AstFind` 结构体、`it(...)`、`mark_queued_is_not_terminal`
+  签名），每次都是编译或测试报错才发现。替换后立即跑目标 crate 的 `cargo check`
+  或 `tsc`，不要攒到门禁。
+- **跨包同名文件必须限定目录**：`webui/src/components/chat/ChatPanel.test.tsx` 与
+  `desktop/src/components/chat/ChatPanel.test.tsx` 同名，批量替换两次连带改掉
+  另一端 9 处。这类替换一律显式指定 `path`，改完复核另一端的 typecheck。
+- **用例之间要复位全局状态**：`beforeEach` 清 `localStorage`、复位模块级可变桩。
+  曾出现 `orphans` 未复位导致「无孤儿」用例被上一条用例带崩。
+- **不要用抬高基线替代修复**：棘轮与打包预算都是度量。门槛挡下时先改代码
+  （去掉未用 API、拆模块）；确属必要才按脚本文档的方式记新基线，并写明实测值与
+  增量来源。
