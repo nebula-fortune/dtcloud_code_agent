@@ -33,7 +33,20 @@ interface SendOptions {
  * 这里保留端特有逻辑——斜杠命令族、本地问答库拦截、plan 模式工作区基线
  * 与 planArtifact 生命周期、contextFiles 拼接。
  */
-export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) => void) {
+/**
+ * 单槽：**一个会话**的完整聊天状态。
+ *
+ * 「同时看两路」的基底：每个槽是一个独立的 `useChatCore` 实例，各自绑定自己的
+ * sessionId、取消令牌与流式状态，因此可以并行跑、互不干扰。
+ *
+ * `sessionId` 由外层传入——槽不再自己持有会话 id，否则切会话就只能替换同一个实例
+ * 的 id，无法让两个实例并存。
+ */
+function useChatSlot(
+  sessionId: string | undefined,
+  mode: AppMode = "build",
+  onModeChange?: (mode: AppMode) => void,
+) {
   const { t, i18n } = useTranslation();
   const [planArtifact, setPlanArtifact] = useState<PlanArtifact | null>(null);
   // modeRef 给 transport 兜底（队列排空重发时取当前 mode），并避免 transport 重建。
@@ -44,21 +57,8 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
   // 单飞派发（dispatching 守卫）保证它始终对应当前 turn。
   const planFingerprintRef = useRef<string | undefined>(undefined);
 
-  // 会话切换：桌面端后端是隐式单会话，这里显式持有「当前会话 id」并传给
-  // useChatCore——core 在 sessionId 变化时调 transport.loadHistory 回放历史。
-  // 拿不到 id 时保持 undefined：core 既不回放也不报错，行为与改动前一致。
-  const [sessionId, setSessionId] = useState<string | undefined>(undefined);
-  useEffect(() => {
-    let alive = true;
-    tauriActiveSessionId()
-      .then((id) => {
-        if (alive && id) setSessionId(id);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
+  // 会话 id 由外层槽位传入（见 useChatSlot 注释）。这里不再自持 state：
+  // 自持会让切会话只能替换同一实例的 id，两个实例无法并存。
 
   const core = useChatCore<DesktopChatMeta>({
     transport,
@@ -301,22 +301,8 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
     );
   }, [onModeChange, planArtifact, coreStreaming, send, t]);
 
-  // 切到已有会话：后端 session_open 先把 AppState.session_id 换过去，随后
-  // setSessionId 触发 core 的历史回放（transport.loadHistory → chat_history）。
-  const switchSession = useCallback(async (id: string) => {
-    await tauriSessionOpen(id);
-    setSessionId(id);
-  }, []);
-
-  const newSession = useCallback(async () => {
-    const id = await tauriSessionNew();
-    setSessionId(id);
-  }, []);
-
   return {
     sessionId,
-    switchSession,
-    newSession,
     messages: core.messages,
     turnStatus: core.turnStatus,
     streaming: coreStreaming,
@@ -338,5 +324,68 @@ export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) 
     applyPlan,
     send,
     stop: core.stop,
+  };
+}
+
+/** 单个槽的返回值（供「两路并列」消费）。 */
+export type ChatSlot = ReturnType<typeof useChatSlot>;
+
+/**
+ * 双槽聊天：主槽 = 当前展示的会话，副槽 = 上一个会话。
+ *
+ * 槽是**固定的两个位置**，会话在位置之间移动。之所以固定位置而不是按需创建：
+ * React 的 hook 数量必须在渲染间保持稳定，「位置固定、id 移动」才能让两路各自
+ * 拥有一张独立的状态表（各自的 useChatCore、取消令牌、流式缓冲）。
+ *
+ * 当前只把主槽铺平返回，UI 行为与改造前完全一致；副槽通过 `secondary` 暴露，
+ * 留给「两路并列展示」使用。
+ */
+export function useChat(mode: AppMode = "build", onModeChange?: (mode: AppMode) => void) {
+  const [slots, setSlots] = useState<[string | undefined, string | undefined]>([
+    undefined,
+    undefined,
+  ]);
+
+  // 首屏：读后端当前会话 id 填进主槽（副槽留空，等第一次切换才启用）。
+  useEffect(() => {
+    let alive = true;
+    tauriActiveSessionId()
+      .then((id) => {
+        if (alive && id) setSlots((prev) => [id, prev[1]]);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const primary = useChatSlot(slots[0], mode, onModeChange);
+  const secondary = useChatSlot(slots[1], mode, onModeChange);
+
+  // 切到已有会话：目标进主槽，原主槽降为副槽——原会话的实例因此继续存活，
+  // 切回时不必重建（它的缓存、水位都在自己的 core 里）。
+  const switchSession = useCallback(async (id: string) => {
+    await tauriSessionOpen(id);
+    setSlots((prev) => {
+      const [current, background] = prev;
+      if (current === id) return prev;
+      // 目标已在副槽：两边互换，避免把副槽丢掉。
+      if (background === id) return [background, current];
+      return [id, current];
+    });
+  }, []);
+
+  const newSession = useCallback(async () => {
+    const id = await tauriSessionNew();
+    // 新会话进主槽，原主槽降为副槽（不丢它正在跑的状态）。
+    setSlots((prev) => [id, prev[0]]);
+  }, []);
+
+  return {
+    ...primary,
+    switchSession,
+    newSession,
+    /** 副槽 API：供「两路并列展示」使用，当前 UI 未消费。 */
+    secondary,
   };
 }

@@ -13,6 +13,8 @@ describe("ChatPanel queue preview", () => {
     removeFromQueue.mockReset();
     retryLastTurn.mockReset();
     vi.mocked(useChat).mockReturnValue({
+      // 副槽（两路并列）不参与 ChatPanel 渲染，测试里给个空壳即可。
+      secondary: {} as never,
       sessionId: undefined,
       switchSession: vi.fn(),
       newSession: vi.fn(),
@@ -57,6 +59,8 @@ describe("ChatPanel queue preview", () => {
 
   it("limits long histories and reveals earlier messages on demand", () => {
     vi.mocked(useChat).mockReturnValue({
+      // 副槽（两路并列）不参与 ChatPanel 渲染，测试里给个空壳即可。
+      secondary: {} as never,
       sessionId: undefined,
       switchSession: vi.fn(),
       newSession: vi.fn(),
@@ -95,6 +99,8 @@ describe("ChatPanel queue preview", () => {
 
   it("shows one completed timeline row with duration and failure summary", () => {
     vi.mocked(useChat).mockReturnValue({
+      // 副槽（两路并列）不参与 ChatPanel 渲染，测试里给个空壳即可。
+      secondary: {} as never,
       sessionId: undefined,
       switchSession: vi.fn(),
       newSession: vi.fn(),
@@ -141,6 +147,8 @@ describe("ChatPanel queue preview", () => {
   it("shows an auditable turn summary", () => {
     const onOpenChangeView = vi.fn();
     vi.mocked(useChat).mockReturnValue({
+      // 副槽（两路并列）不参与 ChatPanel 渲染，测试里给个空壳即可。
+      secondary: {} as never,
       sessionId: undefined,
       switchSession: vi.fn(),
       newSession: vi.fn(),
@@ -193,6 +201,8 @@ describe("ChatPanel queue preview", () => {
   it("reviews and applies a fresh plan handoff", () => {
     const applyPlan = vi.fn();
     vi.mocked(useChat).mockReturnValue({
+      // 副槽（两路并列）不参与 ChatPanel 渲染，测试里给个空壳即可。
+      secondary: {} as never,
       sessionId: undefined,
       switchSession: vi.fn(),
       newSession: vi.fn(),
