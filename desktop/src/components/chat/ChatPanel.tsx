@@ -8,10 +8,11 @@ import {
 import { InputArea } from "@dtcloud/shared-ui/components/chat/InputArea";
 import { Icon } from "@dtcloud/shared-ui/components/Icons";
 import { Tooltip } from "@dtcloud/shared-ui/components/overlay/Tooltip";
-import { useChat } from "../../hooks/useChat";
+import { usePersistedState } from "@dtcloud/shared-ui/shell/storage";
+import { useNextStepSuggestion } from "@dtcloud/shared-ui/hooks/useNextStepSuggestion";
+import { useChat, type ChatSlot } from "../../hooks/useChat";
 import { SessionMenu } from "./SessionMenu";
 import { tauriGetProjectPath, tauriSearchFiles } from "../../lib/tauri";
-import { useNextStepSuggestion } from "@dtcloud/shared-ui/hooks/useNextStepSuggestion";
 import type { AppMode } from "../../types";
 
 interface ChatPanelProps {
@@ -27,21 +28,148 @@ export type { ChangeView };
 const COMMANDS = slashCommandsFor("desktop");
 
 /**
+ * 两路对话的摆放方式：
+ * - `tabs`（默认）= 单栏，靠会话菜单切换（与双槽之前的行为完全一致）
+ * - `columns` = 左右并排，两路各一个输入框
+ * - `rows` = 上下堆叠，适合窄窗口
+ *
+ * 默认取 `tabs` 是刻意的：不主动开第二路时，界面与改动前逐字一致。
+ */
+type PaneLayout = "tabs" | "columns" | "rows";
+
+const LAYOUT_STORAGE_KEY = "dtcloud-chat-pane-layout";
+
+const LAYOUTS: Array<{ key: PaneLayout; labelKey: string }> = [
+  { key: "tabs", labelKey: "chat.layout.tabs" },
+  { key: "columns", labelKey: "chat.layout.columns" },
+  { key: "rows", labelKey: "chat.layout.rows" },
+];
+
+interface ChatPaneProps {
+  slot: ChatSlot;
+  isPrimary: boolean;
+  searchFiles: (query: string) => Promise<string[]>;
+  onOpenChangeView?: (view: ChangeView, files: string[]) => void;
+  /** 主槽专用：面板表头（含布局开关与会话菜单）。 */
+  toolbar?: React.ReactNode;
+  /** 主槽专用：plan 交接卡片。 */
+  planHandoff?: React.ReactNode;
+  emptyState: React.ReactNode;
+}
+
+/**
+ * 一路对话。
+ *
+ * 为什么是组件而不是 `renderPane()` 函数：`useNextStepSuggestion` 是 hook，必须
+ * 在该路的组件实例里调用。写成函数就会在 `ChatPanel` 顶层被调用两次——第二路
+ * 不存在时也照样调，等于给一个空会话跑建议引擎。
+ */
+function ChatPane({
+  slot,
+  isPrimary,
+  searchFiles,
+  onOpenChangeView,
+  toolbar,
+  planHandoff,
+  emptyState,
+}: ChatPaneProps) {
+  const { t } = useTranslation();
+  const { suggestion, consumeSuggestion } = useNextStepSuggestion(slot);
+
+  return (
+    <div
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
+      data-testid={isPrimary ? "chat-pane-primary" : "chat-pane-secondary"}
+    >
+      {!isPrimary && (
+        <div
+          className="flex h-8 shrink-0 items-center gap-2 border-b border-border bg-surface-2 px-3"
+          data-testid="chat-pane-secondary-header"
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
+          <span className="truncate text-[11px] text-muted">
+            {slot.sessionId ?? t("chat.pane.noSession")}
+          </span>
+        </div>
+      )}
+      <SharedChatPanel
+        chat={{
+          messages: slot.messages,
+          turnStatus: slot.turnStatus,
+          streaming: slot.streaming,
+          streamingContent: slot.currentAssistant,
+          toolAnnotations: slot.toolAnnotations,
+          turnSummary: slot.turnSummary,
+          activeTool: slot.activeTool,
+          reasoning: slot.reasoning,
+          elapsed: slot.elapsed,
+          formatElapsed: slot.formatElapsed,
+          pendingQueue: slot.pendingQueue,
+          removeFromQueue: slot.removeFromQueue,
+          retryLastTurn: slot.retryLastTurn,
+          regenerateLastTurn: slot.regenerateLastTurn,
+          canRegenerate: slot.canRegenerate,
+        }}
+        toolbar={toolbar}
+        planHandoff={planHandoff}
+        emptyState={emptyState}
+        onOpenChangeView={onOpenChangeView}
+        queuePreviewPosition="above-input"
+        scrollToBottomFab
+        input={
+          <InputArea
+            onSend={(text) => {
+              consumeSuggestion();
+              slot.send(text);
+            }}
+            onStop={slot.stop}
+            streaming={slot.streaming}
+            queuedCount={slot.pendingQueue.length}
+            commands={COMMANDS}
+            searchFiles={searchFiles}
+            insertCommandWithArgs
+            showQueueHint
+            suggestion={suggestion}
+            onSuggestionConsumed={consumeSuggestion}
+          />
+        }
+      />
+    </div>
+  );
+}
+
+/**
  * desktop 聊天面板薄壳：骨架在 @dtcloud/shared-ui 的 ChatPanel，
  * 这里保留端特有区块——plan-artifact 交接卡片、变更视图入口、
  * Tauri 文件索引数据源与 onSendReady 回调形式的 send 暴露。
+ *
+ * 双槽（#281）之后这里还负责「两路怎么摆」：两路各自是一份独立的聊天状态，
+ * 因此每个格子都要自带输入框与停止按钮。
  */
 export function ChatPanel({ onSendReady, onOpenChangeView, mode = "build", onModeChange, onClose }: ChatPanelProps) {
   const chat = useChat(mode, onModeChange);
-  const { send, planArtifact, applyPlan } = chat;
   const { t } = useTranslation();
-  // 下一步建议（[chat] 规则引擎 TS 镜像）：turn 落定后占位推荐，Tab 填入。
-  const { suggestion, consumeSuggestion } = useNextStepSuggestion(chat);
+
+  // 主槽就是 useChat 铺平返回的那份；副槽是上一个会话。
+  const primarySlot: ChatSlot = chat;
+  const secondarySlot = chat.secondary;
+  const hasSecondary = Boolean(secondarySlot.sessionId);
+
+  // 布局选择持久化：用户选定一次后，重开面板仍是他偏好的摆法。
+  const [paneLayout, setPaneLayout] = usePersistedState<PaneLayout>({
+    key: LAYOUT_STORAGE_KEY,
+    // 只接受已知值：localStorage 里的脏数据不该让面板渲染出未知布局。
+    parse: (raw) => (raw === "tabs" || raw === "columns" || raw === "rows" ? raw : null),
+    defaultValue: () => "tabs",
+  });
+
+  const primarySend = primarySlot.send;
+  const { planArtifact, applyPlan } = chat;
 
   // 向父组件暴露 send（BrowserPanel → ChatPanel 消息传递走这个回调）
   useEffect(() => {
-    onSendReady?.(send);
-  }, [send, onSendReady]);
+    onSendReady?.(primarySend);
+  }, [primarySend, onSendReady]);
 
   // `@`/`#` 文件引用的数据源：desktop 走 Tauri 文件索引，路径裁剪为项目相对路径。
   const searchFiles = useCallback(async (query: string): Promise<string[]> => {
@@ -54,6 +182,33 @@ export function ChatPanel({ onSendReady, onOpenChangeView, mode = "build", onMod
     });
   }, []);
 
+  const layoutSwitch = (
+    <div
+      className="flex items-center gap-0.5 rounded-md border border-border p-0.5"
+      role="group"
+      aria-label={t("chat.layout.aria")}
+      data-testid="chat-layout-switch"
+    >
+      {LAYOUTS.map((option) => (
+        <button
+          key={option.key}
+          type="button"
+          onClick={() => setPaneLayout(option.key)}
+          // 只有一路会话时，并排/堆叠会留一个空格子——置灰而不是让人点了没反应。
+          disabled={option.key !== "tabs" && !hasSecondary}
+          aria-pressed={paneLayout === option.key}
+          data-testid={`chat-layout-${option.key}`}
+          title={t(option.labelKey)}
+          className={`h-6 rounded px-1.5 text-[10px] leading-6 ${
+            paneLayout === option.key ? "bg-primary text-white" : "text-muted hover:bg-surface-3 hover:text-content"
+          } disabled:cursor-not-allowed disabled:opacity-40`}
+        >
+          {t(option.labelKey)}
+        </button>
+      ))}
+    </div>
+  );
+
   const toolbar = (
     <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface px-3">
       <span className="h-2 w-2 rounded-full bg-success" aria-hidden="true" />
@@ -61,6 +216,7 @@ export function ChatPanel({ onSendReady, onOpenChangeView, mode = "build", onMod
         <div className="text-xs font-semibold text-content">{t("chat.title")}</div>
         <div className="text-[10px] text-muted">{t("chat.ready")}</div>
       </div>
+      {layoutSwitch}
       <SessionMenu
         sessionId={chat.sessionId}
         onSwitch={chat.switchSession}
@@ -134,48 +290,45 @@ export function ChatPanel({ onSendReady, onOpenChangeView, mode = "build", onMod
     </div>
   );
 
+  // 只有一路会话，或用户选了标签模式：单栏（与双槽之前完全一致）。
+  if (paneLayout === "tabs" || !hasSecondary) {
+    return (
+      <ChatPane
+        slot={primarySlot}
+        isPrimary
+        searchFiles={searchFiles}
+        onOpenChangeView={onOpenChangeView}
+        toolbar={toolbar}
+        planHandoff={planHandoff}
+        emptyState={emptyState}
+      />
+    );
+  }
+
+  const stacked = paneLayout === "rows";
   return (
-    <SharedChatPanel
-      chat={{
-        messages: chat.messages,
-        turnStatus: chat.turnStatus,
-        streaming: chat.streaming,
-        streamingContent: chat.currentAssistant,
-        toolAnnotations: chat.toolAnnotations,
-        turnSummary: chat.turnSummary,
-        activeTool: chat.activeTool,
-        reasoning: chat.reasoning,
-        elapsed: chat.elapsed,
-        formatElapsed: chat.formatElapsed,
-        pendingQueue: chat.pendingQueue,
-        removeFromQueue: chat.removeFromQueue,
-        retryLastTurn: chat.retryLastTurn,
-        regenerateLastTurn: chat.regenerateLastTurn,
-        canRegenerate: chat.canRegenerate,
-      }}
-      toolbar={toolbar}
-      planHandoff={planHandoff}
-      emptyState={emptyState}
-      onOpenChangeView={onOpenChangeView}
-      queuePreviewPosition="above-input"
-      scrollToBottomFab
-      input={
-        <InputArea
-          onSend={(text) => {
-            consumeSuggestion();
-            send(text);
-          }}
-          onStop={chat.stop}
-          streaming={chat.streaming}
-          queuedCount={chat.pendingQueue.length}
-          commands={COMMANDS}
+    <div
+      className={`flex h-full min-h-0 ${stacked ? "flex-col" : "flex-row"}`}
+      data-testid={`chat-pane-layout-${paneLayout}`}
+    >
+      <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${stacked ? "border-b" : "border-r"} border-border`}>
+        <ChatPane
+          slot={primarySlot}
+          isPrimary
           searchFiles={searchFiles}
-          insertCommandWithArgs
-          showQueueHint
-          suggestion={suggestion}
-          onSuggestionConsumed={consumeSuggestion}
+          onOpenChangeView={onOpenChangeView}
+          toolbar={toolbar}
+          planHandoff={planHandoff}
+          emptyState={emptyState}
         />
-      }
-    />
+      </div>
+      <ChatPane
+        slot={secondarySlot}
+        isPrimary={false}
+        searchFiles={searchFiles}
+        onOpenChangeView={onOpenChangeView}
+        emptyState={emptyState}
+      />
+    </div>
   );
 }

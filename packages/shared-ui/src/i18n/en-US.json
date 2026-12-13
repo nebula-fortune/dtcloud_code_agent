@@ -20,6 +20,15 @@
   },
   "chat": {
     "title": "AI Chat",
+    "layout": {
+      "aria": "Dual conversation layout",
+      "tabs": "Tabs",
+      "columns": "Side by side",
+      "rows": "Stacked"
+    },
+    "pane": {
+      "noSession": "No session bound"
+    },
     "sessions": {
       "title": "Sessions",
       "new": "New",

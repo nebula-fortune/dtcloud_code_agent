@@ -20,6 +20,15 @@
   },
   "chat": {
     "title": "AI 对话",
+    "layout": {
+      "aria": "两路对话布局",
+      "tabs": "标签切换",
+      "columns": "左右并排",
+      "rows": "上下堆叠"
+    },
+    "pane": {
+      "noSession": "未绑定会话"
+    },
     "sessions": {
       "title": "会话",
       "new": "新建",
