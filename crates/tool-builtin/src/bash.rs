@@ -1781,11 +1781,10 @@ mod tests {
         assert_eq!(escape_win32_argv_token("买牛奶"), "买牛奶");
         // 含空格时加引号，但内容仍然保真。
         assert_eq!(escape_win32_argv_token("echo 买牛奶"), "\"echo 买牛奶\"");
-        // CRT 引用规则往返：解析回来必须与原文逐字节一致。
-        let command = "python3 脚本.py 参数&其它";
-        let token = escape_win32_argv_token(command);
-        let argv = parse_win32_command_line(&format!("bash -c {token}"));
-        assert_eq!(argv.get(2).map(String::as_str), Some(command));
+        // CRT 引用规则往返：解析回来必须与原文逐字节一致。Windows 上真实路径
+        // 由 CreateProcess + CRT 承担，模拟解析器只在其他平台可用。
+        #[cfg(not(windows))]
+        win32_token_roundtrip("python3 脚本.py 参数&其它");
     }
 
     #[test]
