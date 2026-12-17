@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+pub mod acp_serve;
 pub(crate) mod attach;
 pub mod auto_distill;
 pub(crate) mod automation_api;
