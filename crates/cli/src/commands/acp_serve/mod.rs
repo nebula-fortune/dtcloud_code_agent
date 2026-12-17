@@ -279,6 +279,11 @@ where
         let mut summary = None;
         let mut pending: HashMap<u64, tokio::sync::oneshot::Sender<Approval>> = HashMap::new();
         let mut line = String::new();
+        // 宿主已关输入（EOF）：置位后禁用 select 的读分支。EOF 之后
+        // read_line 恒立即返回 0，读分支继续留在 select 里会让循环空转
+        // 忙等——turn 收敛慢时进程打满 CPU，单线程运行时下还会饿死其它
+        // 任务，令 turn 永远无法收敛。
+        let mut host_gone = false;
         let mut ticker = tokio::time::interval(updates::FLUSH_INTERVAL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         ticker.tick().await; // interval 的第一次 tick 立即可用，先消费掉
@@ -350,9 +355,11 @@ where
                         }
                     }
                     // turn 期间的宿主消息：权限回包、取消、其它请求。
-                    read = self.reader.read_line(&mut line) => {
+                    read = self.reader.read_line(&mut line), if !host_gone => {
                         if read.unwrap_or(0) == 0 {
-                            // 宿主进程没了：取消 turn，等它收敛后返回。
+                            // 宿主进程没了：取消 turn，等它收敛后返回；
+                            // 此后不再读（见 host_gone 上的说明）。
+                            host_gone = true;
                             cancel.cancel();
                             continue;
                         }
@@ -377,7 +384,17 @@ where
                                 } else if message.get("method").and_then(Value::as_str)
                                     == Some("session/cancel")
                                 {
-                                    cancel.cancel();
+                                    // 只取消与当前 turn 匹配的会话：多会话时，
+                                    // 对其它/未知会话（或缺 sessionId）的取消
+                                    // 不能误伤正在跑的 turn（ACP 的
+                                    // session/cancel 是带 sessionId 的通知）。
+                                    let target = message
+                                        .get("params")
+                                        .and_then(|p| p.get("sessionId"))
+                                        .and_then(Value::as_str);
+                                    if target == Some(session_id.as_str()) {
+                                        cancel.cancel();
+                                    }
                                 } else if let Some(id) = message.get("id").cloned() {
                                     // 同一会话同一时刻只跑一个 turn（对齐 dsh）
                                     let response = error_response(
@@ -534,8 +551,10 @@ mod tests {
     use dtcloud_code_core::message::ToolCall as MessageToolCall;
     use dtcloud_code_core::provider::{Chunk, Provider, ProviderConfig, Request};
     use dtcloud_code_core::tool::{Registry, Tool};
+    use std::pin::Pin;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
+    use tokio::io::AsyncRead;
     use tokio::io::BufReader;
     use tokio::time::timeout;
     use tokio_util::sync::CancellationToken;
@@ -617,6 +636,138 @@ mod tests {
         }
         async fn execute(&self, _args: Value) -> CoreResult<String> {
             Ok("wrote".into())
+        }
+    }
+
+    /// stream() 先向测试回报「本任务已获得调度」，然后等取消令牌才放行：
+    /// EOF 到达时 turn 稳定地停在 `provider.stream()` 内部——真实 provider
+    /// 在这里做连接握手，取消令牌观察不到，收敛必须依赖其它任务获得调度。
+    /// 这给「EOF 忙等」留出了真实的作恶窗口。
+    struct HandoffProvider {
+        /// gate 任务就绪后向测试回报（Clone，避免 stream(&self) 里搬 Option）。
+        ack_tx: mpsc::UnboundedSender<()>,
+    }
+
+    #[async_trait]
+    impl Provider for HandoffProvider {
+        fn name(&self) -> &str {
+            "handoff"
+        }
+        fn model(&self) -> &str {
+            "handoff-model"
+        }
+        async fn stream(
+            &self,
+            _request: Request,
+            cancel: CancellationToken,
+        ) -> CoreResult<mpsc::Receiver<CoreResult<Chunk>>> {
+            let (tx, rx) = mpsc::channel(4);
+            let (gate_tx, gate_rx) = tokio::sync::oneshot::channel::<()>();
+            let ack_tx = self.ack_tx.clone();
+            tokio::spawn(async move {
+                let _ = ack_tx.send(());
+                cancel.cancelled().await;
+                // 只放行流：不发 chunk、也不释放 tx——rx.recv() 保持
+                // Pending，drain_stream 里就绪的只有 cancelled()，turn
+                // 必然以 Cancelled 收敛，而不是被空通道的 None 提前
+                // 收尾成 end_turn。
+                let _ = gate_tx.send(());
+                std::future::pending::<()>().await;
+                drop(tx); // 不可达；仅为保活 tx，避免通道提前关闭
+            });
+            gate_rx.await.map_err(|_| {
+                dtcloud_code_core::error::CoreError::ProviderError("handoff dropped".into())
+            })?;
+            Ok(rx)
+        }
+    }
+
+    /// 发一段文本后停顿再收尾——给测试留出在 turn 进行中发送
+    /// `session/cancel` 的时间窗。
+    struct SlowEchoProvider;
+
+    #[async_trait]
+    impl Provider for SlowEchoProvider {
+        fn name(&self) -> &str {
+            "slow-echo"
+        }
+        fn model(&self) -> &str {
+            "slow-echo-model"
+        }
+        async fn stream(
+            &self,
+            _request: Request,
+            _cancel: CancellationToken,
+        ) -> CoreResult<mpsc::Receiver<CoreResult<Chunk>>> {
+            let (tx, rx) = mpsc::channel(4);
+            tokio::spawn(async move {
+                let _ = tx.send(Ok(Chunk::TextDelta("slow echo".into()))).await;
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                let _ = tx
+                    .send(Ok(Chunk::Usage {
+                        prompt_tokens: 1,
+                        completion_tokens: 1,
+                        cached_tokens: 0,
+                    }))
+                    .await;
+            });
+            Ok(rx)
+        }
+    }
+
+    /// 统计「已见 EOF」之后仍发起的读取次数：旧实现 EOF 后继续把读分支
+    /// 留在 select 里忙等，每次空转都会打到这里；修复后 EOF 只读一次，
+    /// 之后不再轮询读取。
+    struct EofAwareReader<R> {
+        inner: R,
+        eof_seen: bool,
+        reads_after_eof: Arc<AtomicUsize>,
+    }
+
+    impl<R> EofAwareReader<R> {
+        fn new(inner: R, reads_after_eof: Arc<AtomicUsize>) -> Self {
+            Self {
+                inner,
+                eof_seen: false,
+                reads_after_eof,
+            }
+        }
+    }
+
+    impl<R: AsyncRead + Unpin> AsyncRead for EofAwareReader<R> {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            // 注意：BufReader 填缓冲走的是 poll_read（不经过 inner 的
+            // poll_fill_buf），计数必须挂在这里。
+            let this = self.get_mut();
+            let before = buf.filled().len();
+            let res = Pin::new(&mut this.inner).poll_read(cx, buf);
+            if let std::task::Poll::Ready(Ok(())) = &res {
+                if buf.filled().len() == before {
+                    if this.eof_seen {
+                        this.reads_after_eof.fetch_add(1, Ordering::SeqCst);
+                    }
+                    this.eof_seen = true;
+                }
+            }
+            res
+        }
+    }
+
+    impl<R: AsyncBufRead + Unpin> AsyncBufRead for EofAwareReader<R> {
+        fn poll_fill_buf(
+            self: Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<&[u8]>> {
+            let this = self.get_mut();
+            Pin::new(&mut this.inner).poll_fill_buf(cx)
+        }
+
+        fn consume(self: Pin<&mut Self>, amt: usize) {
+            Pin::new(&mut self.get_mut().inner).consume(amt)
         }
     }
 
@@ -883,6 +1034,224 @@ mod tests {
         assert!(saw_permission, "写工具必须向宿主请求权限");
         assert!(saw_completed, "批准后工具应执行完成");
         assert_eq!(stop_reason, "end_turn");
+
+        drop(client_write);
+        drop(lines);
+        let _ = timeout(Duration::from_secs(10), server_task).await;
+    }
+
+    /// 回归：宿主在 turn 进行中关闭输入（EOF，半关写方向）。EOF 必须取消
+    /// 当前 turn 并收敛；且服务端看到 EOF 后不得继续轮询读取——旧实现把
+    /// 恒返回 0 的 read_line 继续留在 select 里，turn 收敛前循环一直空转
+    /// 忙等（CPU 打满），用 EofAwareReader 把它变成可断言的读次数。
+    #[tokio::test]
+    async fn host_eof_mid_turn_cancels_turn_and_still_converges() {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (server_read, mut server_write) = tokio::io::split(server);
+        // ack：确认 turn 已停在 provider.stream() 里，EOF 只在这之后关。
+        let (ack_tx, mut ack_rx) = mpsc::unbounded_channel();
+        let reads_after_eof = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&reads_after_eof);
+        let deps = AcpDeps {
+            provider: Arc::new(HandoffProvider { ack_tx }),
+            ..test_deps()
+        };
+        let server_task = tokio::spawn(async move {
+            let reader = EofAwareReader::new(server_read, counter);
+            run_loop(BufReader::new(reader), &mut server_write, deps).await
+        });
+        let mut lines = BufReader::new(client).lines();
+
+        send_line(
+            lines.get_mut(),
+            json!({"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":".","mcpServers":[]}}),
+        )
+        .await;
+        let created = next_json(&mut lines).await;
+        let session_id = created["result"]["sessionId"]
+            .as_str()
+            .expect("sessionId")
+            .to_string();
+
+        send_line(
+            lines.get_mut(),
+            json!({"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{
+                "sessionId": session_id,
+                "prompt": [{"type":"text","text":"slow"}]
+            }}),
+        )
+        .await;
+        // 等 turn 真正停在 provider.stream() 的握手点（取消观察不到）。
+        timeout(Duration::from_secs(5), ack_rx.recv())
+            .await
+            .expect("turn 未进入 provider.stream()：测试编排失败")
+            .expect("ack channel");
+        // turn 进行中关闭输入：半关写方向，服务端读到 EOF（读方向保持
+        // 打开，还能收到服务端的收尾响应）。
+        lines
+            .get_mut()
+            .shutdown()
+            .await
+            .expect("host half-close write side");
+
+        // turn 应被取消并收敛，服务端回 stopReason=cancelled 后随 EOF 退出。
+        let stop_reason = loop {
+            let raw = timeout(Duration::from_secs(20), lines.next_line())
+                .await
+                .expect("EOF 后 turn 未收敛：EOF 忙等回归")
+                .expect("io")
+                .expect("stream closed before response");
+            let msg: Value = serde_json::from_str(&raw).expect("json");
+            if msg.get("method").is_some() {
+                continue; // session/update 等通知
+            }
+            assert_eq!(msg["id"], 2, "unexpected message: {msg}");
+            break msg["result"]["stopReason"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+        };
+        assert_eq!(stop_reason, "cancelled");
+
+        // 服务端读完 EOF 后应自行退出，而不是空转。
+        drop(lines);
+        timeout(Duration::from_secs(10), server_task)
+            .await
+            .expect("server did not exit after EOF")
+            .expect("join")
+            .expect("loop");
+        // 修复后 EOF 之后再无读取轮询（旧实现忙等时这里是成百上千次）。
+        // 仅剩主循环 break 前的那一次 EOF 探测。
+        assert!(
+            reads_after_eof.load(Ordering::SeqCst) <= 1,
+            "EOF 后仍在轮询读取：忙等回归（{} 次）",
+            reads_after_eof.load(Ordering::SeqCst)
+        );
+    }
+
+    /// 回归：`session/cancel` 必须按 `params.sessionId` 匹配。对其它/未知
+    /// 会话（或缺 sessionId）的取消不得打断当前 turn；匹配 sessionId 的
+    /// 取消仍然生效。旧实现对任何 session/cancel 都直接 cancel，本用例
+    /// 第一个断言（end_turn）会失败。
+    #[tokio::test]
+    async fn session_cancel_only_matches_current_session_id() {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (server_read, mut server_write) = tokio::io::split(server);
+        let deps = AcpDeps {
+            provider: Arc::new(SlowEchoProvider),
+            ..test_deps()
+        };
+        let server_task = tokio::spawn(async move {
+            run_loop(BufReader::new(server_read), &mut server_write, deps).await
+        });
+        let (client_read, mut client_write) = tokio::io::split(client);
+        let mut lines = BufReader::new(client_read).lines();
+
+        // 两个真实会话：A 跑 turn，B 只用来制造「别的会话的取消」。
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":".","mcpServers":[]}}),
+        )
+        .await;
+        let session_a = next_json(&mut lines).await["result"]["sessionId"]
+            .as_str()
+            .expect("sessionId A")
+            .to_string();
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":".","mcpServers":[]}}),
+        )
+        .await;
+        let session_b = next_json(&mut lines).await["result"]["sessionId"]
+            .as_str()
+            .expect("sessionId B")
+            .to_string();
+        assert_ne!(session_a, session_b);
+
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{
+                "sessionId": session_a,
+                "prompt": [{"type":"text","text":"keep going"}]
+            }}),
+        )
+        .await;
+        // 等 turn 真正开始出文本。
+        loop {
+            let msg = next_json(&mut lines).await;
+            if msg.get("method").and_then(Value::as_str) == Some("session/update")
+                && msg["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
+            {
+                break;
+            }
+        }
+        // 依次发：别的会话、未知会话、缺 sessionId——都不应打断 A 的 turn。
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId": session_b}}),
+        )
+        .await;
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"ghost-session"}}),
+        )
+        .await;
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","method":"session/cancel"}),
+        )
+        .await;
+
+        let stop_reason = loop {
+            let msg = next_json(&mut lines).await;
+            if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+                continue;
+            }
+            assert_eq!(msg["id"], 3, "unexpected message: {msg}");
+            break msg["result"]["stopReason"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+        };
+        assert_eq!(
+            stop_reason, "end_turn",
+            "不匹配的 session/cancel 不应取消当前 turn"
+        );
+
+        // 匹配 sessionId 的取消仍然生效。
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{
+                "sessionId": session_a,
+                "prompt": [{"type":"text","text":"cancel me"}]
+            }}),
+        )
+        .await;
+        loop {
+            let msg = next_json(&mut lines).await;
+            if msg.get("method").and_then(Value::as_str) == Some("session/update")
+                && msg["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
+            {
+                break;
+            }
+        }
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId": session_a}}),
+        )
+        .await;
+        let stop_reason = loop {
+            let msg = next_json(&mut lines).await;
+            if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+                continue;
+            }
+            assert_eq!(msg["id"], 4, "unexpected message: {msg}");
+            break msg["result"]["stopReason"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+        };
+        assert_eq!(stop_reason, "cancelled", "匹配 sessionId 的取消应生效");
 
         drop(client_write);
         drop(lines);
