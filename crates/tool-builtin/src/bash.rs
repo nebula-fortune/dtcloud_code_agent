@@ -1120,12 +1120,26 @@ mod tests {
             .await
             .expect("bash under workspace root");
 
+        // Windows/MSYS 的 pwd 输出 POSIX 风格路径（/tmp/...），canonicalize 认不出；
+        // 同 bash_workdir_runs_command_in_given_dir：统一断言目录名，非 Windows 下
+        // 再额外比对 canonical 全路径。
+        let file_name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        assert!(
+            out.contains(&file_name),
+            "pwd 应落在工作根下，实际输出: {out:?}"
+        );
         // 比较 canonicalize 后的路径：临时目录可能经符号链接（macOS /tmp）。
-        let want = root.canonicalize().unwrap_or_else(|_| root.clone());
-        let got = std::path::Path::new(out.trim())
-            .canonicalize()
-            .unwrap_or_else(|_| std::path::PathBuf::from(out.trim()));
-        assert_eq!(got, want, "pwd 应落在工作根下，实际输出: {out:?}");
+        #[cfg(not(windows))]
+        {
+            let want = root.canonicalize().unwrap_or_else(|_| root.clone());
+            let got = std::path::Path::new(out.trim())
+                .canonicalize()
+                .unwrap_or_else(|_| std::path::PathBuf::from(out.trim()));
+            assert_eq!(got, want, "pwd 应落在工作根下，实际输出: {out:?}");
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }
