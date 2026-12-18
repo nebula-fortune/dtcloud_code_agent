@@ -2,29 +2,40 @@
 
 本文件记录了本项目所有值得注意的变更。
 
-## [0.10.1] - 2026-12-06
-
-### 内嵌 WebUI 安全修复 + Linux 进程检测修复
-
-为让自更新通道带上 dompurify 修复而切的补丁版；`0.10.0` 的发布包（2026-11-20
-构建）早于该修复，且未在更新通道上激活。
-
-- **安全**：WebUI/桌面 SPA 的 `dompurify` 升级到 **3.5.1**（GHSA-hrxw-jjj6-2g2j，
-  high，`SAFE_FOR_TEMPLATES` 绕过；GHSA-qm7q-q8h9-jg8q，medium）。`dtcode`
-  二进制经 rust-embed 内嵌 SPA，升级 CLI 即带上本修复。
-- **修复（Linux）**：`pid_alive` 不再把越界 PID 误判为存活——外部 `kill` 收到
-  被 `u32` 截断成负数的 `pid_t`，`kill(-1, 0)` 对整个进程组成功，dt_frame
-  server 的过期状态因此永不清算。
-- **修复**：满载机器上完整门禁的三处假红（e2e 队列用例竞态、desktop 测试异步
-  超时、daemon webServer 超时余量）。
-- **强化**：Rust 测试不再读写真实的 `~/.dtcloud-code`（会话库、provider 健康、
-  TUI 状态、工具产物全部隔离；`test-db-isolation` dev-dependency feature 让下游
-  crate 的测试也离开真实库）；ts-rs 绑定导出测试不再与改工作目录的单测竞态；
-  e2e daemon 使用独立 IPC socket（不再停掉用户正在运行的 daemon），
-  `npm run test:e2e` 先显式构建 `dtcode`，编译不再藏在 Playwright webServer
-  超时窗口里。
-
 ## [Unreleased]
+
+## [0.11.0] - 2026-12-18
+
+### ACP 服务端出口（`dtcode acp`）与桌面端多会话工作
+
+- **ACP 服务端**（`crates/cli/src/commands/acp_serve/`，batch14 RFC S1–S4）：
+  新增 `dtcode acp`，以 NDJSON JSON-RPC 2.0 向 ACP 宿主提供会话面。
+  `initialize` / `session/new` / `session/prompt` / `session/update` 支持
+  文本/思考分片合并与工具卡片状态机；`session/request_permission` 只提供一次性
+  `allow_once` / `reject_once`，超时/断连 fail-closed；取消安全行帧、EOF 收敛、
+  畸形输入解析错误与 turn 期间 prompt 繁忙拒绝；S4 生命周期补齐
+  `session/load` / `resume` / `list` / `delete`、`set_model`、`set_mode`
+  （`plan` / `build`，热重建权限门与文件/网络沙箱）和 `set_config_option` 及
+  模型 `configOptions` 选择器。ACP 会话使用 `acp-` 前缀，list/load/delete
+  只操作本入口会话，避免触及其他客户端会话。
+- **桌面端多会话**：按会话并行 turn 与显式取消、chat 事件按会话 id 分流、
+  每会话事件缓冲/回放与已结算状态缓存、两路对话并列展示与三种布局切换、
+  会话状态徽标、按会话隔离工作区（会话菜单创建/释放独立 worktree、孤儿
+  worktree 回收、相对路径工具按会话工作根解析）、对话优先三栏布局与会话线程切换。
+
+### 上下文工具、平台修复与安全加固
+
+- **上下文/工具**：`/recall` 从压缩归档召回原始消息；上下文窗口回填；退出时
+  报告仍存活的后台任务（只报告不终止）；文件工具与 bash 按会话工作根解析
+  相对路径；底座工具按工作区检测注册；内置技能在 WebUI `/api/skills` 与技能
+  面板可见。
+- **安全/加固**：项目信任升级为「路径 + 内容」双判并覆盖项目 skills；检索类
+  工具拒绝把范围放大到文件系统根；MCP argv 中的密钥环境变量不再展开；Windows
+  bash 命令行走精确 MSVC CRT 转义并保留非 ASCII UTF-8 参数；原子写遵循 umask
+  并保留已有文件权限；TUI 阻塞子进程移出事件循环并节流流式重绘；Windows 全量
+  门禁修复（cfg 门控、cargo-deny 参数探测、`GetComputerNameExW` 主机名兜底、
+  优先 Git Bash 而非 WSL 启动器、`auto_fix` 复用解析、webui 时序测试稳定化），
+  以及协议 schema/i18n/打包门禁加固。
 
 ### dt_frame 底座支持——继 DTCloud 之后的第二个一等支持的底座
 
@@ -54,6 +65,28 @@ dt_frame 是 GoFrame 的 Rust 复刻加 `dtadmin` 管理后台，业务代码写
   `builtin` 标记）；WebUI 技能面板带“内置”徽标展示，不再只扫磁盘技能目录。
 - **文档与修正**：中英文 README 的技能表与工具表；修正过期的工具计数（27/39 → 32/44）与
   `dtcloud_validate` 的只读标记；受管组件“未安装”提示按组件指向各自的 init 命令。
+
+## [0.10.1] - 2026-12-06
+
+### 内嵌 WebUI 安全修复 + Linux 进程检测修复
+
+为让自更新通道带上 dompurify 修复而切的补丁版；`0.10.0` 的发布包（2026-11-20
+构建）早于该修复，且未在更新通道上激活。
+
+- **安全**：WebUI/桌面 SPA 的 `dompurify` 升级到 **3.5.1**（GHSA-hrxw-jjj6-2g2j，
+  high，`SAFE_FOR_TEMPLATES` 绕过；GHSA-qm7q-q8h9-jg8q，medium）。`dtcode`
+  二进制经 rust-embed 内嵌 SPA，升级 CLI 即带上本修复。
+- **修复（Linux）**：`pid_alive` 不再把越界 PID 误判为存活——外部 `kill` 收到
+  被 `u32` 截断成负数的 `pid_t`，`kill(-1, 0)` 对整个进程组成功，dt_frame
+  server 的过期状态因此永不清算。
+- **修复**：满载机器上完整门禁的三处假红（e2e 队列用例竞态、desktop 测试异步
+  超时、daemon webServer 超时余量）。
+- **强化**：Rust 测试不再读写真实的 `~/.dtcloud-code`（会话库、provider 健康、
+  TUI 状态、工具产物全部隔离；`test-db-isolation` dev-dependency feature 让下游
+  crate 的测试也离开真实库）；ts-rs 绑定导出测试不再与改工作目录的单测竞态；
+  e2e daemon 使用独立 IPC socket（不再停掉用户正在运行的 daemon），
+  `npm run test:e2e` 先显式构建 `dtcode`，编译不再藏在 Playwright webServer
+  超时窗口里。
 
 ## [0.9.0] - 2026-11-07
 

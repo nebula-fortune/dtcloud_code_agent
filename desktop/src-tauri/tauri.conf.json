@@ -1,6 +1,6 @@
 {
   "productName": "DTCode",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "identifier": "com.dtcloud.codeagent",
   "build": {
     "beforeDevCommand": "npm run dev",
