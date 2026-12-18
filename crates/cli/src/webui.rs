@@ -158,8 +158,16 @@ const SESSION_TTL: std::time::Duration = std::time::Duration::from_secs(24 * 60 
 
 /// 清除超过 [`SESSION_TTL`] 无活动的会话（惰性回收：铸造/校验时顺手清理）。
 fn sweep_expired_sessions(sessions: &mut HashMap<String, std::time::Instant>) {
-    let now = std::time::Instant::now();
-    sessions.retain(|_, last_seen| now.duration_since(*last_seen) < SESSION_TTL);
+    sweep_expired_sessions_at(sessions, std::time::Instant::now());
+}
+
+fn sweep_expired_sessions_at(
+    sessions: &mut HashMap<String, std::time::Instant>,
+    now: std::time::Instant,
+) {
+    // saturating：测试注入的 now 理论上不会早于 last_seen，但避免时钟/注入
+    // 顺序异常时 duration_since panic。
+    sessions.retain(|_, last_seen| now.saturating_duration_since(*last_seen) < SESSION_TTL);
 }
 
 /// Generate and store a new one-time bootstrap token. Returns the
@@ -231,10 +239,13 @@ pub fn mint_session_token() -> String {
 /// entry is removed on sight.
 #[must_use]
 pub fn is_valid_session(token: &str) -> bool {
-    let now = std::time::Instant::now();
+    is_valid_session_at(token, std::time::Instant::now())
+}
+
+fn is_valid_session_at(token: &str, now: std::time::Instant) -> bool {
     let mut sessions = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
     match sessions.get(token) {
-        Some(last_seen) if now.duration_since(*last_seen) < SESSION_TTL => {
+        Some(last_seen) if now.saturating_duration_since(*last_seen) < SESSION_TTL => {
             sessions.insert(token.to_string(), now);
             true
         }
@@ -831,34 +842,29 @@ mod tests {
         assert!(set.contains_key(&b));
     }
 
-    /// 测试专用：把会话的 last_seen 回拨指定时长（构造「无活动超期」状态）。
-    fn backdate_session(token: &str, age: std::time::Duration) {
-        let old = std::time::Instant::now()
-            .checked_sub(age)
-            .unwrap_or_else(|| {
-                // Instant 下溢回退：钳到「现在 - TTL - 1 分钟」仍超期。
-                std::time::Instant::now() - SESSION_TTL - std::time::Duration::from_secs(60)
-            });
-        SESSIONS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(token.to_string(), old);
-    }
-
     /// §4.5/D6 补充红线：daemon 常驻后会话不能无限期存活——超过
     /// [`super::SESSION_TTL`] 无活动的会话校验失败且被惰性清除；滑动
     /// 窗口内的校验成功会续期（活动中的浏览器会话不会被中途踢出）。
+    ///
+    /// 用注入的「未来 now」推进时间而不是回拨 last_seen：Windows 上
+    /// `Instant` 以开机 QPC 为起点，开机不足 TTL 时 `Instant::now() - TTL`
+    /// 会直接 panic（旧测试 helper 的回退分支同样做减法，所以照样 panic）。
     #[test]
     fn session_token_expires_after_ttl_and_slides_on_use() {
         let _guard = super::AUTH_TEST_LOCK.blocking_lock();
+        let base = std::time::Instant::now();
         let t = mint_session_token();
         assert!(is_valid_session(&t), "新会话应有效");
-        // 滑动：校验成功即续期（回拨前先续一次，验证有效期重新计起）。
-        backdate_session(&t, SESSION_TTL - std::time::Duration::from_secs(60));
-        assert!(is_valid_session(&t), "滑动窗口内仍有效");
-        // 回拨超过 TTL → 过期 + 清除。
-        backdate_session(&t, SESSION_TTL + std::time::Duration::from_secs(1));
-        assert!(!is_valid_session(&t), "超过 TTL 必须过期");
+        // 滑动：TTL 内校验成功并续期到注入的 now。
+        let almost_expired = base
+            .checked_add(SESSION_TTL - std::time::Duration::from_secs(60))
+            .expect("instant add");
+        assert!(is_valid_session_at(&t, almost_expired), "滑动窗口内仍有效");
+        // 从续期点再超过 TTL → 过期 + 清除。
+        let expired = almost_expired
+            .checked_add(SESSION_TTL + std::time::Duration::from_secs(1))
+            .expect("instant add");
+        assert!(!is_valid_session_at(&t, expired), "超过 TTL 必须过期");
         assert!(
             !SESSIONS.lock().unwrap().contains_key(&t),
             "过期条目应被清除"
