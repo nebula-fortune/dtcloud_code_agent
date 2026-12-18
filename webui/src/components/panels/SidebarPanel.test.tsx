@@ -56,16 +56,17 @@ describe("sidebar panels with shared PanelPrimitives", () => {
 
   it("renders the shared rules panel over the HTTP transport", async () => {
     render(<SidebarPanel panel="rules" />);
-    expect(await screen.findByText("规则")).toBeInTheDocument();
+    // lazy chunk 首次加载在冷缓存/覆盖率插桩下可能超过默认 1000ms。
+    expect(await screen.findByText("规则", {}, { timeout: 5000 })).toBeInTheDocument();
     // 首条规则自动选中：列表行与编辑卡标题各出现一次
-    expect((await screen.findAllByText("AGENTS")).length).toBeGreaterThanOrEqual(1);
+    expect((await screen.findAllByText("AGENTS", {}, { timeout: 5000 })).length).toBeGreaterThanOrEqual(1);
     expect(httpRulesTransport.list).toHaveBeenCalled();
   });
 
   it("renders the shared memories panel over the HTTP transport", async () => {
     render(<SidebarPanel panel="memories" />);
-    expect(await screen.findByText("记忆")).toBeInTheDocument();
-    expect(await screen.findByText("lang")).toBeInTheDocument();
+    expect(await screen.findByText("记忆", {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByText("lang", {}, { timeout: 5000 })).toBeInTheDocument();
     expect(httpMemoriesTransport.list).toHaveBeenCalled();
   });
 

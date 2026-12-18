@@ -320,6 +320,70 @@ fn normalize_bare_ampersand(cmd: &str) -> String {
     out
 }
 
+/// 定位 bash 可执行文件。
+///
+/// Windows 的 CreateProcess 搜索顺序把系统目录排在 PATH 之前，机器装了 WSL
+/// 时裸名 `bash` 会命中 `System32\bash.exe`（WSL 启动器）而不是 Git Bash：
+/// 子进程看不到 Windows 环境变量、工作目录/路径语义也全变。优先找 Git Bash
+/// 常见安装位置，再按 PATH 顺序找第一个 `bash.exe`（跳过 Windows 系统目录），
+/// 都没有才退回裸名保留 WSL 兜底。
+#[cfg(windows)]
+fn bash_program() -> std::ffi::OsString {
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+    use std::sync::OnceLock;
+    static RESOLVED: OnceLock<OsString> = OnceLock::new();
+    RESOLVED
+        .get_or_init(|| {
+            for var in [
+                "ProgramFiles",
+                "ProgramW6432",
+                "ProgramFiles(x86)",
+                "LOCALAPPDATA",
+            ] {
+                let Some(base) = std::env::var_os(var) else {
+                    continue;
+                };
+                let base = PathBuf::from(base);
+                for suffix in [
+                    &["Git", "bin", "bash.exe"][..],
+                    &["Git", "usr", "bin", "bash.exe"][..],
+                    &["Programs", "Git", "bin", "bash.exe"][..],
+                    &["Programs", "Git", "usr", "bin", "bash.exe"][..],
+                ] {
+                    let candidate = suffix.iter().fold(base.clone(), |p, part| p.join(part));
+                    if candidate.is_file() {
+                        return candidate.into_os_string();
+                    }
+                }
+            }
+            let system_root = std::env::var_os("SystemRoot")
+                .map(|p| PathBuf::from(p).to_string_lossy().to_ascii_lowercase());
+            if let Some(path) = std::env::var_os("PATH") {
+                for dir in std::env::split_paths(&path) {
+                    let lower = dir.to_string_lossy().to_ascii_lowercase();
+                    if let Some(root) = &system_root {
+                        if lower == *root || lower.starts_with(&format!("{root}\\").to_lowercase())
+                        {
+                            continue;
+                        }
+                    }
+                    let candidate = dir.join("bash.exe");
+                    if candidate.is_file() {
+                        return candidate.into_os_string();
+                    }
+                }
+            }
+            OsString::from("bash")
+        })
+        .clone()
+}
+
+#[cfg(not(windows))]
+fn bash_program() -> std::ffi::OsString {
+    std::ffi::OsString::from("bash")
+}
+
 /// 对子进程应用 env 隔离开关：`safe_env=true` 时 `env_clear()` 然后仅透传
 /// `core::util::safe_env_subset` 列出的白名单内变量；`false` 时不动 cmd，
 /// 让子进程继承父进程完整环境（逃生门）。
@@ -471,7 +535,12 @@ fn escape_win32_argv_token(s: &str) -> String {
 /// （`check_dangerous_command`）检查的就是这份原始 command 串。
 #[cfg(windows)]
 fn windows_bash_command_line(command: &str) -> String {
-    format!("bash -c {}", escape_win32_argv_token(command))
+    let bash = bash_program();
+    format!(
+        "{} -c {}",
+        escape_win32_argv_token(&bash.to_string_lossy()),
+        escape_win32_argv_token(command)
+    )
 }
 
 #[async_trait]
@@ -703,7 +772,7 @@ impl Tool for Bash {
         };
 
         let output = tokio::time::timeout(std::time::Duration::from_secs(timeout_seconds), {
-            let mut cmd = tokio::process::Command::new("bash");
+            let mut cmd = tokio::process::Command::new(bash_program());
             cmd.kill_on_drop(true).arg("-c").arg(&command);
             apply_safe_env_tokio(&mut cmd, self.safe_env);
             if let Some(wd) = &workdir {
@@ -847,7 +916,7 @@ impl Bash {
                 None => None,
             };
 
-            let mut child = std::process::Command::new("bash");
+            let mut child = std::process::Command::new(bash_program());
             child.arg("-c").arg(&cmd_for_spawn);
             apply_safe_env(&mut child, safe_env);
             if let Some(wd) = &workdir {

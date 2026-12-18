@@ -7,7 +7,7 @@
 //! 互不共享）。设备 ID 是随机 UUID、不含机器信息（非敏感）；读写失败
 //! 返回 None——请求会被网关拒认，但不阻塞本地配置加载。
 
-/// 主机名兜底（零依赖）：HOSTNAME / COMPUTERNAME 环境变量 > /etc/hostname，
+/// 主机名兜底：HOSTNAME / COMPUTERNAME 环境变量 > Windows API > /etc/hostname，
 /// 都取不到返回空串（provider 层对空标识不注入头）。
 fn hostname_fallback() -> String {
     for key in ["HOSTNAME", "COMPUTERNAME"] {
@@ -18,11 +18,34 @@ fn hostname_fallback() -> String {
             }
         }
     }
+    #[cfg(windows)]
+    if let Some(h) = windows_hostname() {
+        return h;
+    }
     std::fs::read_to_string("/etc/hostname")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_default()
+}
+
+/// Windows 下 env 可能被沙箱/服务环境裁掉（无 COMPUTERNAME），直接问系统。
+#[cfg(windows)]
+fn windows_hostname() -> Option<String> {
+    use windows_sys::Win32::System::SystemInformation::{
+        ComputerNameDnsHostname, GetComputerNameExW,
+    };
+    let mut buf = [0u16; 256];
+    let mut len = buf.len() as u32;
+    // SAFETY: buf 是合法可写切片，len 初值为其容量；API 写入至多 len 个 UTF-16 单元。
+    let ok = unsafe { GetComputerNameExW(ComputerNameDnsHostname, buf.as_mut_ptr(), &mut len) };
+    if ok == 0 {
+        return None;
+    }
+    let name = String::from_utf16_lossy(&buf[..len as usize])
+        .trim()
+        .to_string();
+    (!name.is_empty()).then_some(name)
 }
 
 /// 设备名产品前缀：网关管理后台一眼识别 DTCloud 设备（区别于姊妹产品
