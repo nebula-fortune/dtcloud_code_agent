@@ -222,11 +222,12 @@ ACP = JSON-RPC 2.0，宿主是 client、我们是 agent（**方向与 MCP 相反
   取消安全读帧（`read_until` + Server 级行缓冲）与 turn 期间 JSON-RPC 错误边界。
 - **S4**：`initialize` 声明 `loadSession=true` 与 `sessionCapabilities.{list,delete,resume}`；
   `session/new` 返回 `modes`（plan=只读+Ask / build=工作区写入+当前 CLI 审批策略）与
-  `configOptions: []`；实现 `session/load` / `session/resume`（从 `sessions.db` 恢复
+  `configOptions`（当前 provider 的 model select，取自同一 endpoint 的
+  `provider.model` / `provider.models`）；实现 `session/load` / `session/resume`（从 `sessions.db` 恢复
   历史消息，SQLite 读取走 `spawn_blocking`）、`session/list`、`session/delete`、
-  `session/set_model`、`session/set_mode`（热重建 gate/文件/网络沙箱并发
-  `current_mode_update`）、`session/set_config_option`（model/mode）。只暴露 plan/build，
-  不向宿主开放 yolo/never。
+  `session/set_model`（并发 `config_option_update`）、`session/set_mode`（热重建 gate/文件/网络沙箱并发
+  `current_mode_update`）、`session/set_config_option`（model/mode，按 ACP schema 返回更新后的
+  `configOptions`）。只暴露 plan/build，不向宿主开放 yolo/never。
 - **会话数据边界**：ACP 自建会话 id 带 `acp-` 前缀；`session/list` 只列 ACP 会话，
   `session/load|resume|delete` 拒绝非 ACP 会话，避免宿主触及其他入口共用
   `sessions.db` 的会话。
