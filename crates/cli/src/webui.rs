@@ -797,21 +797,29 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn abort_turn_is_session_scoped() {
-        let a_done = Arc::new(AtomicBool::new(false));
-        let a = a_done.clone();
+        // 用 channel 握手替代固定 sleep：A 只有收到信号才完成，若被误 abort
+        // 则发送端报错/完成信号永远收不到，断言不依赖调度时序。
+        let (release_a, wait_a) = tokio::sync::oneshot::channel::<()>();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
         let ha = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(80)).await;
-            a.store(true, Ordering::SeqCst);
+            wait_a.await.expect("session A turn must not be aborted");
+            let _ = done_tx.send(());
         });
         super::set_turn("A", ha);
         let hb = tokio::spawn(async {});
         super::set_turn("B", hb);
         super::abort_turn("B");
-        tokio::time::sleep(Duration::from_millis(120)).await;
         assert!(
-            a_done.load(Ordering::SeqCst),
-            "session A turn must survive abort of session B"
+            !super::running_turn_sessions().contains(&"B".to_string()),
+            "aborted session B must be removed from TURNS"
         );
+        release_a
+            .send(())
+            .expect("session A turn must still be waiting");
+        tokio::time::timeout(Duration::from_secs(5), done_rx)
+            .await
+            .expect("session A turn must survive abort of session B")
+            .expect("session A completion signal");
         super::clear_turn("A");
     }
 
