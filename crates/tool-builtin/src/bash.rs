@@ -462,7 +462,7 @@ fn git_bash_base_dirs() -> Vec<std::path::PathBuf> {
 /// 常见安装位置，再按 PATH 顺序找第一个 `bash.exe`（跳过 Windows 系统目录），
 /// 都没有才退回裸名保留 WSL 兜底。
 #[cfg(windows)]
-fn bash_program() -> std::ffi::OsString {
+pub(crate) fn bash_program() -> std::ffi::OsString {
     use std::ffi::OsString;
     use std::sync::OnceLock;
     static RESOLVED: OnceLock<OsString> = OnceLock::new();
@@ -484,7 +484,7 @@ fn bash_program() -> std::ffi::OsString {
 }
 
 #[cfg(not(windows))]
-fn bash_program() -> std::ffi::OsString {
+pub(crate) fn bash_program() -> std::ffi::OsString {
     std::ffi::OsString::from("bash")
 }
 

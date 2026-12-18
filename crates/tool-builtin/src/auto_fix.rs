@@ -49,7 +49,7 @@ impl Tool for AutoFix {
         // 自动修复尚未实现——当前仅诊断：运行一次 check、解析并报告错误。
         // 不循环：没有应用任何修复，重跑只会产出相同错误、白白重跑（可能是
         // `cargo check` 这类重命令）。未来接入 edit/apply_patch 后再恢复迭代。
-        let output = tokio::process::Command::new("bash")
+        let output = tokio::process::Command::new(crate::bash::bash_program())
             .arg("-c")
             .arg(&args.check_command)
             .output()
