@@ -359,6 +359,8 @@ where
             )));
         }
         if !self.sessions.contains_key(&session_id) {
+            // 同进程其它 ACP 会话可能还在 50ms 批写窗口里，先屏障再读库。
+            dtcloud_code_core::agent::batcher::flush_barrier().await;
             let id = session_id.clone();
             let messages = tokio::task::spawn_blocking(move || {
                 dtcloud_code_core::session_store::load_session(&id)
@@ -390,6 +392,8 @@ where
 
     /// `session/list`：列出 sessions.db 里的会话（Orca 历史会话选择器）。
     async fn list_sessions(&mut self, _params: &Value) -> Result<Value, RpcError> {
+        // 保证刚结束的 turn 消息已落盘，list 结果不滞后于 prompt 响应。
+        dtcloud_code_core::agent::batcher::flush_barrier().await;
         let sessions = tokio::task::spawn_blocking(dtcloud_code_core::session_store::list_sessions)
             .await
             .map_err(|e| RpcError::new(-32603, format!("session list task failed: {e}")))?
@@ -411,12 +415,15 @@ where
                 "not an ACP session: {session_id}"
             )));
         }
+        // 先摘掉内存会话并冲掉批写队列，避免删除后 50ms 窗口内的落盘
+        // 把刚删的会话重新插回去。
+        self.sessions.remove(&session_id);
+        dtcloud_code_core::agent::batcher::flush_barrier().await;
         let id = session_id.clone();
         tokio::task::spawn_blocking(move || dtcloud_code_core::session_store::delete_session(&id))
             .await
             .map_err(|e| RpcError::new(-32603, format!("session delete task failed: {e}")))?
             .map_err(|e| RpcError::new(-32603, format!("session delete failed: {e}")))?;
-        self.sessions.remove(&session_id);
         Ok(json!({}))
     }
 
