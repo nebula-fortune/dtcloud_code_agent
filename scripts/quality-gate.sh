@@ -119,5 +119,5 @@ if [[ "$MODE" == "release" ]]; then
     # target-windows/ 与 dist-windows/ 是 build-windows.sh 的交叉构建输出（第三方
     # 生成 C 代码），与 target/ 同理排除。
     codespell -S "*.lock,coverage,dist,target,target-windows,dist-windows,node_modules,playwright-report,test-results" \
-        -L "ratatui,serde,unparseable,abd,hel,fo,thi,alph,caf"
+        -L "ratatui,serde,ser,unparseable,abd,hel,fo,thi,alph,caf"
 fi

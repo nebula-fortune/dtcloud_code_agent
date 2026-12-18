@@ -2,34 +2,48 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.10.1] - 2026-12-06
-
-### Security fix for the embedded WebUI + Linux process-check fix
-
-Patch release cut so the self-update channel ships the dompurify fix; the
-`0.10.0` archives (built 2026-11-20) predate it and `0.10.0` is not activated
-on the update channel.
-
-- **Security**: `dompurify` bumped to **3.5.1** in the WebUI/desktop SPA
-  (GHSA-hrxw-jjj6-2g2j, high — `SAFE_FOR_TEMPLATES` bypass;
-  GHSA-qm7q-q8h9-jg8q, medium). The `dtcode` binary embeds the SPA
-  (rust-embed), so updating the CLI is what delivers this fix.
-- **Fixed (Linux)**: `pid_alive` no longer misdetects out-of-range PIDs as
-  alive — the external `kill` received a `u32` truncated to a negative
-  `pid_t` and `kill(-1, 0)` succeeded against the whole process group, so
-  stale dt_frame server state was never cleaned up.
-- **Fixed**: three full-gate false reds on loaded machines (e2e queue fixture
-  race, desktop test async timeout, daemon webServer timeout headroom).
-- **Hardening**: Rust tests no longer read/write the real `~/.dtcloud-code`
-  (session DB, provider health, TUI state, tool artifacts are isolated; the
-  `test-db-isolation` dev-dependency feature keeps downstream-crate tests off
-  the real DB); the ts-rs binding-export tests no longer race with
-  cwd-changing unit tests; e2e runs its daemon on an isolated IPC socket (no
-  longer stops a user's running daemon) and `npm run test:e2e` pre-builds
-  `dtcode` so compilation no longer hides inside the Playwright web-server
-  timeout.
-
 ## [Unreleased]
+
+## [0.11.0] - 2026-12-18
+
+### ACP server endpoint (`dtcode acp`) and desktop multi-session work
+
+- **ACP server** (`crates/cli/src/commands/acp_serve/`, batch14 RFC S1–S4): new
+  `dtcode acp` NDJSON JSON-RPC 2.0 session surface for ACP hosts. `initialize` /
+  `session/new` / `session/prompt` / `session/update` stream text/thought chunk
+  merging and tool-card state transitions; `session/request_permission` offers
+  one-shot `allow_once` / `reject_once` with fail-closed timeout/disconnect;
+  cancel-safe line framing with EOF convergence, malformed-input parse errors and
+  mid-turn prompt busy rejection; S4 lifecycle adds `session/load` / `resume` /
+  `list` / `delete`, `set_model`, `set_mode` (`plan` / `build`, hot-rebuilding
+  permission gate and file/network sandboxes) and `set_config_option` with model
+  `configOptions` select. ACP sessions carry an `acp-` id prefix and list/load/
+  delete only touch ACP-owned sessions in the shared `sessions.db`.
+- **Desktop multi-session**: per-session parallel turns with explicit cancel,
+  chat events routed by session id, per-session event buffering/replay and
+  settled-state cache, dual-pane conversations with three switchable layouts,
+  session status badges, session-scoped worktree isolation (create/release from
+  the session menu, orphan worktree pruning, relative-path tools resolve against
+  the session workspace root), conversation-first three-column layout and session
+  thread switching.
+
+### Context tools, platform fixes and hardening
+
+- **Context/tools**: `/recall` pulls archived messages back from compaction;
+  context-window backfill; background jobs are reported on exit without being
+  killed; file tools and bash resolve relative paths against the session
+  workspace root; base tools are registered only when their base is detected;
+  built-in skills are surfaced in WebUI `/api/skills` and the skills panel.
+- **Security/hardening**: project trust now binds path + content and covers
+  project skills; search tools reject filesystem-root scope; MCP argv secrets are
+  no longer expanded from the environment; Windows bash command lines use exact
+  MSVC CRT escaping and preserve non-ASCII UTF-8 arguments; atomic writes honor
+  umask and preserve existing file modes; TUI blocking shellouts move off the
+  event loop and streaming redraw is throttled; full Windows quality gate fixes
+  (cfg gates, cargo-deny argument detection, `GetComputerNameExW` hostname
+  fallback, Git Bash resolution over the WSL launcher, `auto_fix` sharing that
+  resolver, deterministic webui timing tests) and protocol schema/i18n/packaging
+  gate hardening.
 
 ### dt_frame base support — the second first-class base after DTCloud
 
@@ -74,6 +88,33 @@ global managed clone everything here keys on the **current workspace**.
   and the scaffold snippet comments now avoid the marker word — dt_frame splits its init SQL
   at the marker's first occurrence, so text before the marker containing it would shift the
   split point (caught by dt_frame's new invariant test).
+
+## [0.10.1] - 2026-12-06
+
+### Security fix for the embedded WebUI + Linux process-check fix
+
+Patch release cut so the self-update channel ships the dompurify fix; the
+`0.10.0` archives (built 2026-11-20) predate it and `0.10.0` is not activated
+on the update channel.
+
+- **Security**: `dompurify` bumped to **3.5.1** in the WebUI/desktop SPA
+  (GHSA-hrxw-jjj6-2g2j, high — `SAFE_FOR_TEMPLATES` bypass;
+  GHSA-qm7q-q8h9-jg8q, medium). The `dtcode` binary embeds the SPA
+  (rust-embed), so updating the CLI is what delivers this fix.
+- **Fixed (Linux)**: `pid_alive` no longer misdetects out-of-range PIDs as
+  alive — the external `kill` received a `u32` truncated to a negative
+  `pid_t` and `kill(-1, 0)` succeeded against the whole process group, so
+  stale dt_frame server state was never cleaned up.
+- **Fixed**: three full-gate false reds on loaded machines (e2e queue fixture
+  race, desktop test async timeout, daemon webServer timeout headroom).
+- **Hardening**: Rust tests no longer read/write the real `~/.dtcloud-code`
+  (session DB, provider health, TUI state, tool artifacts are isolated; the
+  `test-db-isolation` dev-dependency feature keeps downstream-crate tests off
+  the real DB); the ts-rs binding-export tests no longer race with
+  cwd-changing unit tests; e2e runs its daemon on an isolated IPC socket (no
+  longer stops a user's running daemon) and `npm run test:e2e` pre-builds
+  `dtcode` so compilation no longer hides inside the Playwright web-server
+  timeout.
 
 ## [0.10.0] - 2026-11-19
 
