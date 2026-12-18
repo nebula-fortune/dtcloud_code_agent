@@ -93,6 +93,14 @@ impl UpdateProjector {
     }
 }
 
+/// 配置项（模型等）变更通知。
+pub(super) fn config_option_update(config_options: Vec<Value>) -> Value {
+    json!({
+        "sessionUpdate": "config_option_update",
+        "configOptions": config_options
+    })
+}
+
 /// 当前权限模式变更通知（session/set_mode 后推给宿主）。
 pub(super) fn current_mode_update(mode_id: &str) -> Value {
     json!({

@@ -226,7 +226,7 @@ where
             "session/load" | "session/resume" => self.load_session(&params).await,
             "session/list" => self.list_sessions(&params).await,
             "session/delete" => self.delete_session(&params).await,
-            "session/set_model" => self.set_model(&params),
+            "session/set_model" => self.set_model(&params).await,
             "session/set_mode" => self.set_mode(&params).await,
             "session/set_config_option" => self.set_config_option(&params).await,
             "session/prompt" => self.run_prompt(&params).await,
@@ -256,13 +256,13 @@ where
         let session_id = new_acp_session_id();
         let mode = self.default_mode();
         let agent = self.build_agent(session_id.clone(), mode);
+        let config_options = self.config_options_for(&agent);
         self.sessions
             .insert(session_id.clone(), AcpSession { agent, mode });
         Ok(json!({
             "sessionId": session_id,
             "modes": modes_json(mode),
-            // S4 暂不暴露 model/thought_level 配置项；宿主用 provider 默认模型。
-            "configOptions": []
+            "configOptions": config_options
         }))
     }
 
@@ -272,6 +272,52 @@ where
         } else {
             MODE_BUILD
         }
+    }
+
+    /// 当前活跃 provider 的模型菜单（ACP `configOptions` 的 model select）。
+    /// 只列同一 endpoint 的 provider 声明的模型，与 `/model` 语义一致。
+    fn model_config_options(&self, current_model: &str) -> Vec<Value> {
+        let mut models: Vec<String> = Vec::new();
+        let entry = self
+            .deps
+            .config
+            .providers
+            .iter()
+            .find(|p| p.name == self.deps.config.default_model)
+            .or_else(|| self.deps.config.providers.first());
+        if let Some(entry) = entry {
+            let default = entry.model.trim();
+            if !default.is_empty() {
+                models.push(default.to_string());
+            }
+            for model in &entry.models {
+                let model = model.trim();
+                if !model.is_empty() && !models.iter().any(|m| m == model) {
+                    models.push(model.to_string());
+                }
+            }
+        }
+        let current = current_model.trim();
+        if !current.is_empty() && !models.iter().any(|m| m == current) {
+            models.push(current.to_string());
+        }
+        let options: Vec<Value> = models
+            .into_iter()
+            .map(|m| json!({ "value": m, "name": m }))
+            .collect();
+        vec![json!({
+            "id": "model",
+            "name": "Model",
+            "description": "当前会话模型",
+            "category": "model",
+            "type": "select",
+            "currentValue": current_model,
+            "options": options
+        })]
+    }
+
+    fn config_options_for(&self, agent: &Agent) -> Vec<Value> {
+        self.model_config_options(agent.effective_model())
     }
 
     /// 模式 → (文件沙箱, 审批策略)。只暴露 plan/build 两档；两者都保留
@@ -384,9 +430,14 @@ where
             .get(&session_id)
             .map(|s| s.mode)
             .unwrap_or_else(|| self.default_mode());
+        let config_options = self
+            .sessions
+            .get(&session_id)
+            .map(|s| self.config_options_for(&s.agent))
+            .unwrap_or_else(|| self.model_config_options(self.deps.provider.model()));
         Ok(json!({
             "modes": modes_json(mode),
-            "configOptions": []
+            "configOptions": config_options
         }))
     }
 
@@ -428,7 +479,7 @@ where
     }
 
     /// `session/set_model`：切换当前会话的 per-request 模型覆盖。
-    fn set_model(&mut self, params: &Value) -> Result<Value, RpcError> {
+    async fn set_model(&mut self, params: &Value) -> Result<Value, RpcError> {
         let session_id = required_session_id(params)?;
         let model_id = params
             .get("modelId")
@@ -437,11 +488,23 @@ where
             .filter(|m| !m.is_empty())
             .ok_or_else(|| RpcError::invalid_params("missing modelId"))?
             .to_string();
-        let session = self
-            .sessions
-            .get_mut(&session_id)
-            .ok_or_else(|| RpcError::invalid_params(format!("unknown session: {session_id}")))?;
-        session.agent.set_model_override(Some(model_id));
+        let current_model = {
+            let session = self.sessions.get_mut(&session_id).ok_or_else(|| {
+                RpcError::invalid_params(format!("unknown session: {session_id}"))
+            })?;
+            session.agent.set_model_override(Some(model_id));
+            session.agent.effective_model().to_string()
+        };
+        let config_options = self.model_config_options(&current_model);
+        let note = json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": session_id,
+                "update": updates::config_option_update(config_options)
+            }
+        });
+        let _ = write_message(&mut *self.writer, &note).await;
         Ok(json!({}))
     }
 
@@ -504,18 +567,28 @@ where
                     .map(str::trim)
                     .filter(|m| !m.is_empty())
                     .ok_or_else(|| RpcError::invalid_params("model value must be non-empty"))?;
-                let session = self.sessions.get_mut(&session_id).ok_or_else(|| {
-                    RpcError::invalid_params(format!("unknown session: {session_id}"))
-                })?;
-                session.agent.set_model_override(Some(model_id.to_string()));
-                Ok(json!({}))
+                let current_model = {
+                    let session = self.sessions.get_mut(&session_id).ok_or_else(|| {
+                        RpcError::invalid_params(format!("unknown session: {session_id}"))
+                    })?;
+                    session.agent.set_model_override(Some(model_id.to_string()));
+                    session.agent.effective_model().to_string()
+                };
+                let config_options = self.model_config_options(&current_model);
+                Ok(json!({ "configOptions": config_options }))
             }
             "mode" => {
                 let mode_id = value
                     .as_str()
                     .ok_or_else(|| RpcError::invalid_params("mode value must be a string"))?;
                 let mode_params = json!({ "sessionId": session_id, "modeId": mode_id });
-                self.set_mode(&mode_params).await
+                self.set_mode(&mode_params).await?;
+                let config_options = self
+                    .sessions
+                    .get(&session_id)
+                    .map(|s| self.config_options_for(&s.agent))
+                    .unwrap_or_default();
+                Ok(json!({ "configOptions": config_options }))
             }
             other => Err(RpcError::invalid_params(format!(
                 "unknown configId: {other}"
@@ -2561,6 +2634,8 @@ mod tests {
             .as_str()
             .expect("sessionId")
             .to_string();
+        assert_eq!(created["result"]["configOptions"][0]["id"], "model");
+        assert_eq!(created["result"]["configOptions"][0]["type"], "select");
 
         send_line(
             &mut client_write,
@@ -2595,6 +2670,10 @@ mod tests {
         let cfg_resp = next_response(&mut lines).await;
         assert_eq!(cfg_resp["id"], 5);
         assert!(cfg_resp.get("error").is_none(), "{cfg_resp}");
+        assert_eq!(
+            cfg_resp["result"]["configOptions"][0]["currentValue"], "model-b",
+            "set_config_option 必须回更新后的 configOptions: {cfg_resp}"
+        );
         send_line(
             &mut client_write,
             json!({"jsonrpc":"2.0","id":6,"method":"session/prompt","params":{
