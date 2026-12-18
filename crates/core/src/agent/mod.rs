@@ -1012,6 +1012,20 @@ impl Agent {
         Ok(())
     }
 
+    /// Replace the in-memory conversation with persisted messages that the
+    /// caller already loaded (e.g. off the async runtime via `spawn_blocking`).
+    /// System rows are dropped and the configured system prompt is re-injected.
+    pub fn install_session_messages(&mut self, messages: impl IntoIterator<Item = Message>) {
+        let system = self.config.system_prompt.clone();
+        self.session.clear();
+        self.session.push(Message::system(&system));
+        for m in messages {
+            if m.role != crate::message::Role::System {
+                self.session.push(m);
+            }
+        }
+    }
+
     /// Return a clone of the current system prompt. Used by the CLI
     /// `/resume` handler to preserve the prompt after clearing the session.
     pub fn system_prompt_clone(&self) -> String {

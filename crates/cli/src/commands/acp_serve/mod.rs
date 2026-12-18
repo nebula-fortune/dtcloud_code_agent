@@ -17,7 +17,8 @@
 //!   （RFC D5）。
 //!
 //! 切片进度：S1 骨架（initialize/session/new/prompt + 文本流）、S2 工具卡片与
-//! 流式合并、S3 权限往返（本文件 + `approver.rs`）。取消/模型选择是 S4。
+//! 流式合并、S3 权限往返（本文件 + `approver.rs`）、S4 生命周期（cancel /
+//! load / resume / list / delete / set_model / set_mode / set_config_option）。
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -38,6 +39,26 @@ const PROTOCOL_VERSION: u64 = 1;
 /// `initialize` 回报的 agent 名。
 const AGENT_NAME: &str = "dtcode";
 
+/// ACP 会话模式 id：与 Orca 的 interactionModes（build/plan）及本仓
+/// `--sandbox` 语义对齐；只暴露这两档，避免把 yolo/auto 权限面交给宿主。
+const MODE_PLAN: &str = "plan";
+const MODE_BUILD: &str = "build";
+
+/// ACP 自建会话的 id 前缀：sessions.db 与 TUI/WebUI 共用，必须仅暴露/操作
+/// 本入口创建的会话，避免宿主 list/delete/load 触及其他入口的会话。
+const ACP_SESSION_PREFIX: &str = "acp-";
+
+fn new_acp_session_id() -> String {
+    format!(
+        "{ACP_SESSION_PREFIX}{}",
+        dtcloud_code_core::session_store::new_session_id()
+    )
+}
+
+fn is_acp_session_id(id: &str) -> bool {
+    id.starts_with(ACP_SESSION_PREFIX)
+}
+
 /// 进程级装配：provider / registry / config 只建一次，会话各自建 Agent。
 struct AcpDeps {
     provider: Arc<dyn dtcloud_code_core::provider::Provider>,
@@ -49,6 +70,12 @@ struct AcpDeps {
     /// 只允许不弱于默认的沙箱/审批设置（见 `serve` 的守卫）。
     sandbox_mode: dtcloud_code_permission::SandboxMode,
     approval_policy: dtcloud_code_permission::ApprovalPolicy,
+}
+
+/// 一个 ACP 会话：Agent + 当前权限模式（session/set_mode 热切换后重建 gate/沙箱）。
+struct AcpSession {
+    agent: Agent,
+    mode: &'static str,
 }
 
 /// JSON-RPC 错误（只用于请求级失败，不用于 turn 失败——后者走 stopReason）。
@@ -125,7 +152,7 @@ struct Server<'a, R, W> {
     reader: R,
     writer: &'a mut W,
     deps: AcpDeps,
-    sessions: HashMap<String, Agent>,
+    sessions: HashMap<String, AcpSession>,
     broker: approver::PermissionBroker,
     asks: mpsc::UnboundedReceiver<approver::PermissionAsk>,
     /// turn 序号，拼进 `messageId`。
@@ -196,6 +223,12 @@ where
         let result = match method {
             "initialize" => Ok(initialize_result()),
             "session/new" => self.create_session(&params),
+            "session/load" | "session/resume" => self.load_session(&params).await,
+            "session/list" => self.list_sessions(&params).await,
+            "session/delete" => self.delete_session(&params).await,
+            "session/set_model" => self.set_model(&params),
+            "session/set_mode" => self.set_mode(&params).await,
+            "session/set_config_option" => self.set_config_option(&params).await,
             "session/prompt" => self.run_prompt(&params).await,
             other => Err(RpcError::new(-32601, format!("method not found: {other}"))),
         };
@@ -220,37 +253,84 @@ where
             }
         }
 
-        let session_id = dtcloud_code_core::session_store::new_session_id();
-        let agent_config = AgentConfig {
-            max_steps: self.deps.max_steps,
-            system_prompt: self.deps.system_prompt.clone(),
-            session_id: session_id.clone(),
-            ..AgentConfig::default()
-        };
-        // 与 serve/feishu 共用装配入口；gate 换成 ACP 版（宿主裁决）。
-        let mut assembly = super::AgentAssembly::new(&self.deps.config);
-        assembly.sandbox_mode = self.deps.sandbox_mode;
-        assembly.approval_policy = self.deps.approval_policy;
-        assembly.gate_override = Some(Some(Arc::new(self.acp_gate())));
-        let agent = super::assemble_agent(
-            self.deps.provider.clone(),
-            self.deps.registry.clone(),
-            agent_config,
-            assembly,
-        );
-        self.sessions.insert(session_id.clone(), agent);
+        let session_id = new_acp_session_id();
+        let mode = self.default_mode();
+        let agent = self.build_agent(session_id.clone(), mode);
+        self.sessions
+            .insert(session_id.clone(), AcpSession { agent, mode });
         Ok(json!({
             "sessionId": session_id,
-            // S4 用 provider 配置填 model / thought_level 两个 select；
-            // 现在给空数组，宿主会用它自己的默认值。
+            "modes": modes_json(mode),
+            // S4 暂不暴露 model/thought_level 配置项；宿主用 provider 默认模型。
             "configOptions": []
         }))
     }
 
+    fn default_mode(&self) -> &'static str {
+        if self.deps.sandbox_mode.is_read_only() {
+            MODE_PLAN
+        } else {
+            MODE_BUILD
+        }
+    }
+
+    /// 模式 → (文件沙箱, 审批策略)。只暴露 plan/build 两档；两者都保留
+    /// 可拒绝的审批门（不暴露 yolo/never）。
+    fn mode_spec(
+        &self,
+        mode_id: &str,
+    ) -> Option<(
+        dtcloud_code_permission::SandboxMode,
+        dtcloud_code_permission::ApprovalPolicy,
+    )> {
+        match mode_id {
+            MODE_PLAN => Some((
+                dtcloud_code_permission::SandboxMode::ReadOnly,
+                dtcloud_code_permission::ApprovalPolicy::Untrusted,
+            )),
+            MODE_BUILD => Some((
+                if self.deps.sandbox_mode.is_read_only() {
+                    dtcloud_code_permission::SandboxMode::WorkspaceWrite
+                } else {
+                    self.deps.sandbox_mode
+                },
+                self.deps.approval_policy,
+            )),
+            _ => None,
+        }
+    }
+
+    /// 按模式装配一个 ACP session 的 Agent（session/new 与 load/resume 共用）。
+    fn build_agent(&self, session_id: String, mode: &'static str) -> Agent {
+        let (sandbox_mode, approval_policy) = self
+            .mode_spec(mode)
+            .unwrap_or((self.deps.sandbox_mode, self.deps.approval_policy));
+        let agent_config = AgentConfig {
+            max_steps: self.deps.max_steps,
+            system_prompt: self.deps.system_prompt.clone(),
+            session_id,
+            ..AgentConfig::default()
+        };
+        // 与 serve/feishu 共用装配入口；gate 换成 ACP 版（宿主裁决）。
+        let mut assembly = super::AgentAssembly::new(&self.deps.config);
+        assembly.sandbox_mode = sandbox_mode;
+        assembly.approval_policy = approval_policy;
+        assembly.gate_override = Some(Some(Arc::new(self.acp_gate_for(approval_policy))));
+        super::assemble_agent(
+            self.deps.provider.clone(),
+            self.deps.registry.clone(),
+            agent_config,
+            assembly,
+        )
+    }
+
     /// 与其它入口同源策略、但把 Ask 交给 ACP 宿主的权限门。
-    fn acp_gate(&self) -> dtcloud_code_permission::Gate {
+    fn acp_gate_for(
+        &self,
+        approval_policy: dtcloud_code_permission::ApprovalPolicy,
+    ) -> dtcloud_code_permission::Gate {
         let (mode, edit_mode, bash_mode) = dtcloud_code_permission::resolve_dual_modes(
-            self.deps.approval_policy,
+            approval_policy,
             &self.deps.config.permissions.edit_mode,
             &self.deps.config.permissions.command_mode,
         );
@@ -268,6 +348,181 @@ where
         )
     }
 
+    /// `session/load` / `session/resume`：按已有 sessionId 复活 Agent 历史。
+    /// 已在本连接里注册的会话直接返回当前 modes；否则从 sessions.db 读取
+    /// （同步 SQLite 放 spawn_blocking）并安装到新 Agent。
+    async fn load_session(&mut self, params: &Value) -> Result<Value, RpcError> {
+        let session_id = required_session_id(params)?;
+        if !is_acp_session_id(&session_id) {
+            return Err(RpcError::invalid_params(format!(
+                "unknown session: {session_id}"
+            )));
+        }
+        if !self.sessions.contains_key(&session_id) {
+            // 同进程其它 ACP 会话可能还在 50ms 批写窗口里，先屏障再读库。
+            dtcloud_code_core::agent::batcher::flush_barrier().await;
+            let id = session_id.clone();
+            let messages = tokio::task::spawn_blocking(move || {
+                dtcloud_code_core::session_store::load_session(&id)
+            })
+            .await
+            .map_err(|e| RpcError::new(-32603, format!("session load task failed: {e}")))?
+            .map_err(|e| RpcError::new(-32603, format!("session load failed: {e}")))?;
+            if messages.is_empty() {
+                return Err(RpcError::invalid_params(format!(
+                    "unknown session: {session_id}"
+                )));
+            }
+            let mode = self.default_mode();
+            let mut agent = self.build_agent(session_id.clone(), mode);
+            agent.install_session_messages(messages);
+            self.sessions
+                .insert(session_id.clone(), AcpSession { agent, mode });
+        }
+        let mode = self
+            .sessions
+            .get(&session_id)
+            .map(|s| s.mode)
+            .unwrap_or_else(|| self.default_mode());
+        Ok(json!({
+            "modes": modes_json(mode),
+            "configOptions": []
+        }))
+    }
+
+    /// `session/list`：列出 sessions.db 里的会话（Orca 历史会话选择器）。
+    async fn list_sessions(&mut self, _params: &Value) -> Result<Value, RpcError> {
+        // 保证刚结束的 turn 消息已落盘，list 结果不滞后于 prompt 响应。
+        dtcloud_code_core::agent::batcher::flush_barrier().await;
+        let sessions = tokio::task::spawn_blocking(dtcloud_code_core::session_store::list_sessions)
+            .await
+            .map_err(|e| RpcError::new(-32603, format!("session list task failed: {e}")))?
+            .map_err(|e| RpcError::new(-32603, format!("session list failed: {e}")))?;
+        let cwd = self.deps.cwd.to_string_lossy().into_owned();
+        let items: Vec<Value> = sessions
+            .into_iter()
+            .filter(|s| is_acp_session_id(&s.id))
+            .map(|s| json!({ "sessionId": s.id, "cwd": cwd }))
+            .collect();
+        Ok(json!({ "sessions": items }))
+    }
+
+    /// `session/delete`：从 sessions.db 与会话表移除（只允许删 ACP 自建会话）。
+    async fn delete_session(&mut self, params: &Value) -> Result<Value, RpcError> {
+        let session_id = required_session_id(params)?;
+        if !is_acp_session_id(&session_id) {
+            return Err(RpcError::invalid_params(format!(
+                "not an ACP session: {session_id}"
+            )));
+        }
+        // 先摘掉内存会话并冲掉批写队列，避免删除后 50ms 窗口内的落盘
+        // 把刚删的会话重新插回去。
+        self.sessions.remove(&session_id);
+        dtcloud_code_core::agent::batcher::flush_barrier().await;
+        let id = session_id.clone();
+        tokio::task::spawn_blocking(move || dtcloud_code_core::session_store::delete_session(&id))
+            .await
+            .map_err(|e| RpcError::new(-32603, format!("session delete task failed: {e}")))?
+            .map_err(|e| RpcError::new(-32603, format!("session delete failed: {e}")))?;
+        Ok(json!({}))
+    }
+
+    /// `session/set_model`：切换当前会话的 per-request 模型覆盖。
+    fn set_model(&mut self, params: &Value) -> Result<Value, RpcError> {
+        let session_id = required_session_id(params)?;
+        let model_id = params
+            .get("modelId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .ok_or_else(|| RpcError::invalid_params("missing modelId"))?
+            .to_string();
+        let session = self
+            .sessions
+            .get_mut(&session_id)
+            .ok_or_else(|| RpcError::invalid_params(format!("unknown session: {session_id}")))?;
+        session.agent.set_model_override(Some(model_id));
+        Ok(json!({}))
+    }
+
+    /// `session/set_mode`：热切 plan/build，重建 gate 与文件/网络沙箱并通知宿主。
+    async fn set_mode(&mut self, params: &Value) -> Result<Value, RpcError> {
+        let session_id = required_session_id(params)?;
+        let mode_id = params
+            .get("modeId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .ok_or_else(|| RpcError::invalid_params("missing modeId"))?;
+        let mode = match mode_id {
+            MODE_PLAN => MODE_PLAN,
+            MODE_BUILD => MODE_BUILD,
+            other => {
+                return Err(RpcError::invalid_params(format!(
+                    "unknown mode: {other} (expected plan or build)"
+                )));
+            }
+        };
+        let (sandbox_mode, approval_policy) = self
+            .mode_spec(mode)
+            .ok_or_else(|| RpcError::invalid_params(format!("unknown mode: {mode}")))?;
+        let gate = self.acp_gate_for(approval_policy);
+        let sandbox = super::build_sandbox(&self.deps.config, sandbox_mode);
+        let network = super::build_network_sandbox(&self.deps.config, sandbox_mode);
+        {
+            let session = self.sessions.get_mut(&session_id).ok_or_else(|| {
+                RpcError::invalid_params(format!("unknown session: {session_id}"))
+            })?;
+            session.mode = mode;
+            session.agent.set_permission_gate(Some(Arc::new(gate)));
+            session.agent.set_sandbox(sandbox);
+            session.agent.set_network_sandbox(network);
+        }
+        let note = json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": session_id,
+                "update": updates::current_mode_update(mode)
+            }
+        });
+        let _ = write_message(&mut *self.writer, &note).await;
+        Ok(json!({}))
+    }
+
+    /// `session/set_config_option`：兼容宿主通过通用配置项入口改 model/mode。
+    async fn set_config_option(&mut self, params: &Value) -> Result<Value, RpcError> {
+        let session_id = required_session_id(params)?;
+        let config_id = params
+            .get("configId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::invalid_params("missing configId"))?;
+        let value = params.get("value").cloned().unwrap_or(Value::Null);
+        match config_id {
+            "model" => {
+                let model_id = value
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|m| !m.is_empty())
+                    .ok_or_else(|| RpcError::invalid_params("model value must be non-empty"))?;
+                let session = self.sessions.get_mut(&session_id).ok_or_else(|| {
+                    RpcError::invalid_params(format!("unknown session: {session_id}"))
+                })?;
+                session.agent.set_model_override(Some(model_id.to_string()));
+                Ok(json!({}))
+            }
+            "mode" => {
+                let mode_id = value
+                    .as_str()
+                    .ok_or_else(|| RpcError::invalid_params("mode value must be a string"))?;
+                let mode_params = json!({ "sessionId": session_id, "modeId": mode_id });
+                self.set_mode(&mode_params).await
+            }
+            other => Err(RpcError::invalid_params(format!(
+                "unknown configId: {other}"
+            ))),
+        }
+    }
+
     /// `session/prompt`：跑一个 turn，期间同时处理事件、权限请求与宿主消息。
     async fn run_prompt(&mut self, params: &Value) -> Result<Value, RpcError> {
         let session_id = params
@@ -282,10 +537,11 @@ where
         self.turn_seq += 1;
         let message_id = format!("turn-{}", self.turn_seq);
 
-        let agent = self
+        let session = self
             .sessions
             .get_mut(&session_id)
             .ok_or_else(|| RpcError::invalid_params(format!("unknown session: {session_id}")))?;
+        let agent = &mut session.agent;
 
         // 取消令牌要在把 agent 借给 turn future 之前取好：future 存活期间
         // 不能再借 `&agent`（`Agent::cancel_token` 要 &self）。
@@ -477,7 +733,15 @@ where
                                     Some(method) => {
                                         if let Some(id) = message.get("id").cloned() {
                                             let (code, text) = match method {
-                                                "initialize" | "session/new" => (
+                                                "initialize"
+                                                | "session/new"
+                                                | "session/load"
+                                                | "session/resume"
+                                                | "session/list"
+                                                | "session/delete"
+                                                | "session/set_model"
+                                                | "session/set_mode"
+                                                | "session/set_config_option" => (
                                                     -32600,
                                                     "a turn is already in flight; retry after it finishes"
                                                         .to_string(),
@@ -565,19 +829,50 @@ fn initialize_result() -> Value {
         "protocolVersion": PROTOCOL_VERSION,
         "agentInfo": { "name": AGENT_NAME, "version": env!("CARGO_PKG_VERSION") },
         "agentCapabilities": {
-            // S4 才做 load/resume：false 是显式声明，不留给宿主猜默认值。
-            "loadSession": false,
+            "loadSession": true,
             "promptCapabilities": {
                 "image": false,
                 "audio": false,
                 "embeddedContext": false
             },
             "mcpCapabilities": { "http": false, "sse": false, "acp": false },
-            // 空对象 = 一个会话级能力都不支持（list/resume/close 是 S4）。
-            "sessionCapabilities": {}
+            // list/delete/resume 已实现（映射 sessions.db）；fork/close 不支持。
+            "sessionCapabilities": {
+                "list": {},
+                "delete": {},
+                "resume": {}
+            }
         },
         "authMethods": []
     })
+}
+
+/// ACP session 的 modes 状态块（Orca 用 build/plan 映射其交互模式）。
+fn modes_json(current_mode_id: &str) -> Value {
+    json!({
+        "currentModeId": current_mode_id,
+        "availableModes": [
+            {
+                "id": MODE_PLAN,
+                "name": "Plan",
+                "description": "只读 + 权限询问：审查与探索"
+            },
+            {
+                "id": MODE_BUILD,
+                "name": "Build",
+                "description": "工作区写入 + 权限询问"
+            }
+        ]
+    })
+}
+
+fn required_session_id(params: &Value) -> Result<String, RpcError> {
+    params
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| RpcError::invalid_params("missing sessionId"))
 }
 
 /// 取 prompt 里所有 text 块，按行拼接；没有文本内容返回 None。
@@ -1116,6 +1411,45 @@ mod tests {
         }
     }
 
+    /// 记录每次请求的 model 与消息文本，用于 S4 的 set_model / load 历史回归。
+    struct CaptureProvider {
+        models: Arc<Mutex<Vec<Option<String>>>>,
+        transcripts: Arc<Mutex<Vec<Vec<String>>>>,
+    }
+
+    #[async_trait]
+    impl Provider for CaptureProvider {
+        fn name(&self) -> &str {
+            "capture"
+        }
+        fn model(&self) -> &str {
+            "capture-model"
+        }
+        async fn stream(
+            &self,
+            request: Request,
+            _cancel: CancellationToken,
+        ) -> CoreResult<mpsc::Receiver<CoreResult<Chunk>>> {
+            self.models.lock().unwrap().push(request.model.clone());
+            self.transcripts
+                .lock()
+                .unwrap()
+                .push(request.messages.iter().map(|m| m.content.clone()).collect());
+            let (tx, rx) = mpsc::channel(4);
+            tokio::spawn(async move {
+                let _ = tx.send(Ok(Chunk::TextDelta("captured".into()))).await;
+                let _ = tx
+                    .send(Ok(Chunk::Usage {
+                        prompt_tokens: 1,
+                        completion_tokens: 1,
+                        cached_tokens: 0,
+                    }))
+                    .await;
+            });
+            Ok(rx)
+        }
+    }
+
     fn test_deps() -> AcpDeps {
         AcpDeps {
             provider: echo_provider(),
@@ -1153,6 +1487,16 @@ mod tests {
             .expect("io")
             .expect("stream closed");
         serde_json::from_str(&line).expect("json")
+    }
+
+    /// 读下一个 JSON-RPC 响应，跳过服务端主动发的通知（session/update）。
+    async fn next_response<R: AsyncBufRead + Unpin>(lines: &mut tokio::io::Lines<R>) -> Value {
+        loop {
+            let msg = next_json(lines).await;
+            if msg.get("method").is_none() {
+                return msg;
+            }
+        }
     }
 
     /// 端到端：走真实主循环 + 真实 Agent（echo provider），覆盖
@@ -2092,6 +2436,424 @@ mod tests {
             .expect("loop");
     }
 
+    #[tokio::test]
+    async fn session_modes_switch_plan_build_and_reject_unknown() {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (server_read, mut server_write) = tokio::io::split(server);
+        let deps = test_deps();
+        let server_task = tokio::spawn(async move {
+            run_loop(BufReader::new(server_read), &mut server_write, deps).await
+        });
+        let (client_read, mut client_write) = tokio::io::split(client);
+        let mut lines = BufReader::new(client_read).lines();
+
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
+        )
+        .await;
+        assert_eq!(next_response(&mut lines).await["id"], 1);
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":".","mcpServers":[]}}),
+        )
+        .await;
+        let created = next_response(&mut lines).await;
+        let session_id = created["result"]["sessionId"]
+            .as_str()
+            .expect("sessionId")
+            .to_string();
+        assert!(
+            session_id.starts_with(ACP_SESSION_PREFIX),
+            "ACP 会话 id 必须带前缀，避免与其他入口会话混用: {session_id}"
+        );
+        let modes = &created["result"]["modes"];
+        assert_eq!(modes["currentModeId"], MODE_BUILD);
+        let ids: Vec<&str> = modes["availableModes"]
+            .as_array()
+            .expect("availableModes")
+            .iter()
+            .filter_map(|m| m["id"].as_str())
+            .collect();
+        assert_eq!(ids, vec![MODE_PLAN, MODE_BUILD]);
+
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":3,"method":"session/set_mode","params":{
+                "sessionId": session_id, "modeId": MODE_PLAN
+            }}),
+        )
+        .await;
+        let mut saw_mode_update = false;
+        let response = loop {
+            let msg = next_json(&mut lines).await;
+            if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+                if msg["params"]["update"]["sessionUpdate"] == "current_mode_update" {
+                    assert_eq!(msg["params"]["update"]["currentModeId"], MODE_PLAN);
+                    saw_mode_update = true;
+                }
+                continue;
+            }
+            break msg;
+        };
+        assert_eq!(response["id"], 3);
+        assert!(
+            response.get("error").is_none(),
+            "set_mode 应成功: {response}"
+        );
+        assert!(saw_mode_update, "set_mode 后应发 current_mode_update 通知");
+
+        // 未暴露的 yolo/未知模式必须 fail-closed 拒绝。
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":4,"method":"session/set_mode","params":{
+                "sessionId": session_id, "modeId": "yolo"
+            }}),
+        )
+        .await;
+        let rejected = next_response(&mut lines).await;
+        assert_eq!(rejected["id"], 4);
+        assert_eq!(rejected["error"]["code"], -32602);
+
+        drop(client_write);
+        drop(lines);
+        timeout(Duration::from_secs(10), server_task)
+            .await
+            .expect("server did not exit")
+            .expect("join")
+            .expect("loop");
+    }
+
+    #[tokio::test]
+    async fn session_model_switch_list_delete_and_load_restores_history() {
+        let models = Arc::new(Mutex::new(Vec::new()));
+        let transcripts = Arc::new(Mutex::new(Vec::new()));
+        let provider: Arc<dyn Provider> = Arc::new(CaptureProvider {
+            models: Arc::clone(&models),
+            transcripts: Arc::clone(&transcripts),
+        });
+        let deps = AcpDeps {
+            provider,
+            ..test_deps()
+        };
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (server_read, mut server_write) = tokio::io::split(server);
+        let server_task = tokio::spawn(async move {
+            run_loop(BufReader::new(server_read), &mut server_write, deps).await
+        });
+        let (client_read, mut client_write) = tokio::io::split(client);
+        let mut lines = BufReader::new(client_read).lines();
+
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
+        )
+        .await;
+        assert_eq!(next_response(&mut lines).await["id"], 1);
+
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":".","mcpServers":[]}}),
+        )
+        .await;
+        let created = next_response(&mut lines).await;
+        let session_id = created["result"]["sessionId"]
+            .as_str()
+            .expect("sessionId")
+            .to_string();
+
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":3,"method":"session/set_model","params":{
+                "sessionId": session_id, "modelId": "model-a"
+            }}),
+        )
+        .await;
+        let model_resp = next_response(&mut lines).await;
+        assert_eq!(model_resp["id"], 3);
+        assert!(model_resp.get("error").is_none(), "{model_resp}");
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{
+                "sessionId": session_id,
+                "prompt": [{"type":"text","text":"first prompt"}]
+            }}),
+        )
+        .await;
+        assert_eq!(
+            next_response(&mut lines).await["result"]["stopReason"],
+            "end_turn"
+        );
+
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{
+                "sessionId": session_id, "configId": "model", "value": "model-b"
+            }}),
+        )
+        .await;
+        let cfg_resp = next_response(&mut lines).await;
+        assert_eq!(cfg_resp["id"], 5);
+        assert!(cfg_resp.get("error").is_none(), "{cfg_resp}");
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":6,"method":"session/prompt","params":{
+                "sessionId": session_id,
+                "prompt": [{"type":"text","text":"second prompt"}]
+            }}),
+        )
+        .await;
+        assert_eq!(
+            next_response(&mut lines).await["result"]["stopReason"],
+            "end_turn"
+        );
+
+        let captured_models = models.lock().unwrap().clone();
+        assert_eq!(
+            captured_models,
+            vec![Some("model-a".to_string()), Some("model-b".to_string())]
+        );
+
+        // 等 batcher 落盘，再验证 list 能看到该会话。
+        let sid_for_wait = session_id.clone();
+        timeout(Duration::from_secs(5), async {
+            loop {
+                let id = sid_for_wait.clone();
+                let msgs = tokio::task::spawn_blocking(move || {
+                    dtcloud_code_core::session_store::load_session(&id)
+                })
+                .await
+                .expect("load task")
+                .expect("load");
+                if !msgs.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("prompt should persist");
+
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":7,"method":"session/list","params":{}}),
+        )
+        .await;
+        let listed = next_response(&mut lines).await;
+        let has_session = listed["result"]["sessions"]
+            .as_array()
+            .expect("sessions")
+            .iter()
+            .any(|s| s["sessionId"] == session_id);
+        assert!(has_session, "session/list 应包含刚创建的会话: {listed}");
+
+        // 关掉首个服务进程，模拟 Orca 重启后用 session/load 复活历史。
+        drop(client_write);
+        drop(lines);
+        timeout(Duration::from_secs(10), server_task)
+            .await
+            .expect("server did not exit")
+            .expect("join")
+            .expect("loop");
+
+        let provider2: Arc<dyn Provider> = Arc::new(CaptureProvider {
+            models: Arc::clone(&models),
+            transcripts: Arc::clone(&transcripts),
+        });
+        let deps2 = AcpDeps {
+            provider: provider2,
+            ..test_deps()
+        };
+        let (client2, server2) = tokio::io::duplex(64 * 1024);
+        let (server2_read, mut server2_write) = tokio::io::split(server2);
+        let server2_task = tokio::spawn(async move {
+            run_loop(BufReader::new(server2_read), &mut server2_write, deps2).await
+        });
+        let (client2_read, mut client2_write) = tokio::io::split(client2);
+        let mut lines2 = BufReader::new(client2_read).lines();
+
+        send_line(
+            &mut client2_write,
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
+        )
+        .await;
+        assert_eq!(next_response(&mut lines2).await["id"], 1);
+        send_line(
+            &mut client2_write,
+            json!({"jsonrpc":"2.0","id":2,"method":"session/load","params":{
+                "sessionId": session_id, "cwd": ".", "mcpServers": []
+            }}),
+        )
+        .await;
+        let loaded = next_response(&mut lines2).await;
+        assert_eq!(loaded["id"], 2);
+        assert!(
+            loaded.get("error").is_none(),
+            "session/load 应成功: {loaded}"
+        );
+        assert_eq!(loaded["result"]["modes"]["currentModeId"], MODE_BUILD);
+
+        send_line(
+            &mut client2_write,
+            json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{
+                "sessionId": session_id,
+                "prompt": [{"type":"text","text":"after reload"}]
+            }}),
+        )
+        .await;
+        assert_eq!(
+            next_response(&mut lines2).await["result"]["stopReason"],
+            "end_turn"
+        );
+        let last_transcript = transcripts
+            .lock()
+            .unwrap()
+            .last()
+            .cloned()
+            .expect("captured transcript");
+        assert!(
+            last_transcript.iter().any(|m| m.contains("first prompt")),
+            "session/load 后必须恢复历史消息: {last_transcript:?}"
+        );
+
+        send_line(
+            &mut client2_write,
+            json!({"jsonrpc":"2.0","id":4,"method":"session/delete","params":{
+                "sessionId": session_id
+            }}),
+        )
+        .await;
+        let deleted = next_response(&mut lines2).await;
+        assert_eq!(deleted["id"], 4);
+        assert!(deleted.get("error").is_none(), "{deleted}");
+        send_line(
+            &mut client2_write,
+            json!({"jsonrpc":"2.0","id":5,"method":"session/list","params":{}}),
+        )
+        .await;
+        let listed_after = next_response(&mut lines2).await;
+        assert!(
+            !listed_after["result"]["sessions"]
+                .as_array()
+                .expect("sessions")
+                .iter()
+                .any(|s| s["sessionId"] == session_id),
+            "session/delete 后不应再列出: {listed_after}"
+        );
+
+        // 已删除/未知会话 load → -32602。
+        send_line(
+            &mut client2_write,
+            json!({"jsonrpc":"2.0","id":6,"method":"session/load","params":{
+                "sessionId": session_id, "cwd": ".", "mcpServers": []
+            }}),
+        )
+        .await;
+        let unknown = next_response(&mut lines2).await;
+        assert_eq!(unknown["error"]["code"], -32602);
+
+        drop(client2_write);
+        drop(lines2);
+        timeout(Duration::from_secs(10), server2_task)
+            .await
+            .expect("server2 did not exit")
+            .expect("join")
+            .expect("loop");
+    }
+
+    #[tokio::test]
+    async fn session_list_load_delete_only_touch_acp_sessions() {
+        // 非 ACP 前缀的会话（TUI/WebUI 等）不能被宿主 list/load/delete 触及。
+        let foreign_id = dtcloud_code_core::session_store::new_session_id();
+        assert!(!foreign_id.starts_with(ACP_SESSION_PREFIX));
+        let foreign_msg = dtcloud_code_core::message::Message::user("foreign session data");
+        let append_id = foreign_id.clone();
+        tokio::task::spawn_blocking(move || {
+            dtcloud_code_core::session_store::append_message(&append_id, &foreign_msg)
+        })
+        .await
+        .expect("append task")
+        .expect("append foreign session");
+
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (server_read, mut server_write) = tokio::io::split(server);
+        let deps = test_deps();
+        let server_task = tokio::spawn(async move {
+            run_loop(BufReader::new(server_read), &mut server_write, deps).await
+        });
+        let (client_read, mut client_write) = tokio::io::split(client);
+        let mut lines = BufReader::new(client_read).lines();
+
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
+        )
+        .await;
+        assert_eq!(next_response(&mut lines).await["id"], 1);
+
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":2,"method":"session/list","params":{}}),
+        )
+        .await;
+        let listed = next_response(&mut lines).await;
+        assert!(
+            !listed["result"]["sessions"]
+                .as_array()
+                .expect("sessions")
+                .iter()
+                .any(|s| s["sessionId"] == foreign_id),
+            "session/list 不得泄露非 ACP 会话: {listed}"
+        );
+
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":3,"method":"session/load","params":{
+                "sessionId": foreign_id, "cwd": ".", "mcpServers": []
+            }}),
+        )
+        .await;
+        let load_err = next_response(&mut lines).await;
+        assert_eq!(load_err["error"]["code"], -32602);
+
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":4,"method":"session/delete","params":{
+                "sessionId": foreign_id
+            }}),
+        )
+        .await;
+        let delete_err = next_response(&mut lines).await;
+        assert_eq!(delete_err["error"]["code"], -32602);
+
+        let check_id = foreign_id.clone();
+        let remaining = tokio::task::spawn_blocking(move || {
+            dtcloud_code_core::session_store::load_session(&check_id)
+        })
+        .await
+        .expect("load task")
+        .expect("load foreign");
+        assert!(
+            !remaining.is_empty(),
+            "非 ACP 会话不得被 session/delete 删除"
+        );
+
+        drop(client_write);
+        drop(lines);
+        timeout(Duration::from_secs(10), server_task)
+            .await
+            .expect("server did not exit")
+            .expect("join")
+            .expect("loop");
+
+        // 清理测试造的外来会话，避免污染共享测试库。
+        let clean_id = foreign_id;
+        let _ = tokio::task::spawn_blocking(move || {
+            dtcloud_code_core::session_store::delete_session(&clean_id)
+        })
+        .await;
+    }
+
     #[test]
     fn prompt_text_joins_blocks_and_ignores_non_text() {
         let prompt = json!([
@@ -2116,6 +2878,13 @@ mod tests {
             false
         );
         assert_eq!(init["agentCapabilities"]["mcpCapabilities"]["http"], false);
+        assert_eq!(init["agentCapabilities"]["loadSession"], true);
+        for cap in ["list", "delete", "resume"] {
+            assert!(
+                init["agentCapabilities"]["sessionCapabilities"][cap].is_object(),
+                "sessionCapabilities.{cap} 必须声明为对象"
+            );
+        }
         assert_eq!(init["authMethods"], json!([]));
     }
 

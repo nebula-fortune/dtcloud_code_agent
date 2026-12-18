@@ -93,6 +93,14 @@ impl UpdateProjector {
     }
 }
 
+/// 当前权限模式变更通知（session/set_mode 后推给宿主）。
+pub(super) fn current_mode_update(mode_id: &str) -> Value {
+    json!({
+        "sessionUpdate": "current_mode_update",
+        "currentModeId": mode_id
+    })
+}
+
 /// 工具开始的 `tool_call`。`kind` 按工具名归一（ACP 的 ToolKind 枚举）。
 pub(super) fn tool_call_update(name: &str, id: &str, arguments: &str) -> Value {
     json!({
