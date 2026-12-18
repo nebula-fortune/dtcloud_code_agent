@@ -320,6 +320,174 @@ fn normalize_bare_ampersand(cmd: &str) -> String {
     out
 }
 
+/// Git Bash 常见安装布局（相对 base 目录）。顺序即优先级：`Git\bin` 先于
+/// `Git\usr\bin`（两者都是 msys bash，但 `bin` 是 Git for Windows 的首选入口）。
+#[cfg(any(windows, test))]
+const GIT_BASH_LAYOUTS: &[&[&str]] = &[
+    &["Git", "bin", "bash.exe"],
+    &["Git", "usr", "bin", "bash.exe"],
+    &["Programs", "Git", "bin", "bash.exe"],
+    &["Programs", "Git", "usr", "bin", "bash.exe"],
+];
+
+/// 路径比较用的规范化：分隔符统一成 `\`、剥掉 `\\?\` 扩展前缀与尾部分隔符、
+/// ASCII 小写。Windows 路径比较大小写不敏感，而 PATH 里混用正/反斜杠很常见
+/// （Git Bash / MSYS 写入的 PATH 多为正斜杠），旧实现的 `starts_with("{root}\\")`
+/// 只认反斜杠，正斜杠的系统目录会被漏判成「非系统目录」而选中 WSL 启动器。
+#[cfg(any(windows, test))]
+fn normalize_path_for_compare(path: &str) -> String {
+    let unified = path.trim().replace('/', "\\");
+    // 空输入必须留空：补分隔符的规则只对真路径生效，否则 `path_is_within` 的
+    // 「root 为空恒 false」守卫会被 `"\\"` 顶掉。
+    if unified.is_empty() {
+        return String::new();
+    }
+    let stripped = unified.strip_prefix(r"\\?\").unwrap_or(&unified);
+    let trimmed = stripped.trim_end_matches('\\');
+    // 盘符根 `C:\` / `\` 不能被剥成 `C:` / 空串——补回一个分隔符交给前缀比较。
+    let normalized = if trimmed.is_empty() || trimmed.ends_with(':') {
+        format!("{trimmed}\\")
+    } else {
+        trimmed.to_string()
+    };
+    normalized.to_ascii_lowercase()
+}
+
+/// `dir` 是否等于 `root` 或位于其下（规范化后比较）；`root` 为空时恒 false。
+/// 前缀相同但不是子目录（`C:\WindowsOld` vs `C:\Windows`）必须判 false。
+#[cfg(any(windows, test))]
+fn path_is_within(dir: &str, root: &str) -> bool {
+    let root = normalize_path_for_compare(root);
+    if root.is_empty() {
+        return false;
+    }
+    let dir = normalize_path_for_compare(dir);
+    if dir == root {
+        return true;
+    }
+    let prefix = if root.ends_with('\\') {
+        root
+    } else {
+        format!("{root}\\")
+    };
+    dir.starts_with(&prefix)
+}
+
+/// `dir` 是否是 Windows 系统目录（或其子目录）。`roots` 同时含 env 原值与
+/// canonicalize 后的真实路径：PATH 里可能出现 8.3 短名或经 junction/symlink 的
+/// 等价路径，纯字符串比较认不出，对 `dir` 也做一次 canonicalize 兜底。
+#[cfg(any(windows, test))]
+fn is_system_dir(dir: &std::path::Path, roots: &[String]) -> bool {
+    let raw = dir.to_string_lossy();
+    if roots.iter().any(|root| path_is_within(&raw, root)) {
+        return true;
+    }
+    match std::fs::canonicalize(dir) {
+        Ok(canon) => {
+            let canon = canon.to_string_lossy();
+            roots.iter().any(|root| path_is_within(&canon, root))
+        }
+        Err(_) => false,
+    }
+}
+
+/// 在给定的 base 目录里按常见布局找 Git Bash；都找不到返回 None。
+#[cfg(any(windows, test))]
+fn find_git_bash(bases: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
+    for base in bases {
+        for layout in GIT_BASH_LAYOUTS {
+            let candidate = layout.iter().fold(base.clone(), |p, part| p.join(part));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// 按 PATH 顺序找第一个不在 Windows 系统目录内的 `bash.exe`；找不到返回 None
+/// （调用方退回裸名 `bash`，保留 WSL 兜底）。
+#[cfg(any(windows, test))]
+fn find_bash_in_path(
+    path: &std::ffi::OsStr,
+    system_root: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    let roots: Vec<String> = system_root
+        .map(|root| {
+            let mut v = vec![root.to_string()];
+            if let Ok(canon) = std::fs::canonicalize(root) {
+                v.push(canon.to_string_lossy().into_owned());
+            }
+            v
+        })
+        .unwrap_or_default();
+    for dir in std::env::split_paths(path) {
+        if is_system_dir(&dir, &roots) {
+            continue;
+        }
+        let candidate = dir.join("bash.exe");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Git Bash 的 base 目录候选（顺序即优先级）：先环境变量，再常见硬编码安装根。
+/// 后者是必需的——沙箱/服务环境下 `ProgramFiles` 等变量可能被裁掉，而那正是
+/// 这个兜底存在的场景；没有它时默认安装的 `C:\Program Files\Git` 就找不到了。
+#[cfg(windows)]
+fn git_bash_base_dirs() -> Vec<std::path::PathBuf> {
+    let mut bases = Vec::new();
+    for var in [
+        "ProgramFiles",
+        "ProgramW6432",
+        "ProgramFiles(x86)",
+        "LOCALAPPDATA",
+    ] {
+        if let Some(base) = std::env::var_os(var) {
+            bases.push(std::path::PathBuf::from(base));
+        }
+    }
+    bases.push(std::path::PathBuf::from(r"C:\Program Files"));
+    bases.push(std::path::PathBuf::from(r"C:\Program Files (x86)"));
+    bases
+}
+
+/// 定位 bash 可执行文件。
+///
+/// Windows 的 CreateProcess 搜索顺序把系统目录排在 PATH 之前，机器装了 WSL
+/// 时裸名 `bash` 会命中 `System32\bash.exe`（WSL 启动器）而不是 Git Bash：
+/// 子进程看不到 Windows 环境变量、工作目录/路径语义也全变。优先找 Git Bash
+/// 常见安装位置，再按 PATH 顺序找第一个 `bash.exe`（跳过 Windows 系统目录），
+/// 都没有才退回裸名保留 WSL 兜底。
+#[cfg(windows)]
+pub(crate) fn bash_program() -> std::ffi::OsString {
+    use std::ffi::OsString;
+    use std::sync::OnceLock;
+    static RESOLVED: OnceLock<OsString> = OnceLock::new();
+    RESOLVED
+        .get_or_init(|| {
+            if let Some(found) = find_git_bash(&git_bash_base_dirs()) {
+                return found.into_os_string();
+            }
+            let system_root =
+                std::env::var_os("SystemRoot").map(|p| p.to_string_lossy().into_owned());
+            if let Some(path) = std::env::var_os("PATH") {
+                if let Some(found) = find_bash_in_path(&path, system_root.as_deref()) {
+                    return found.into_os_string();
+                }
+            }
+            OsString::from("bash")
+        })
+        .clone()
+}
+
+#[cfg(not(windows))]
+pub(crate) fn bash_program() -> std::ffi::OsString {
+    std::ffi::OsString::from("bash")
+}
+
 /// 对子进程应用 env 隔离开关：`safe_env=true` 时 `env_clear()` 然后仅透传
 /// `core::util::safe_env_subset` 列出的白名单内变量；`false` 时不动 cmd，
 /// 让子进程继承父进程完整环境（逃生门）。
@@ -471,7 +639,12 @@ fn escape_win32_argv_token(s: &str) -> String {
 /// （`check_dangerous_command`）检查的就是这份原始 command 串。
 #[cfg(windows)]
 fn windows_bash_command_line(command: &str) -> String {
-    format!("bash -c {}", escape_win32_argv_token(command))
+    let bash = bash_program();
+    format!(
+        "{} -c {}",
+        escape_win32_argv_token(&bash.to_string_lossy()),
+        escape_win32_argv_token(command)
+    )
 }
 
 #[async_trait]
@@ -703,7 +876,7 @@ impl Tool for Bash {
         };
 
         let output = tokio::time::timeout(std::time::Duration::from_secs(timeout_seconds), {
-            let mut cmd = tokio::process::Command::new("bash");
+            let mut cmd = tokio::process::Command::new(bash_program());
             cmd.kill_on_drop(true).arg("-c").arg(&command);
             apply_safe_env_tokio(&mut cmd, self.safe_env);
             if let Some(wd) = &workdir {
@@ -847,7 +1020,7 @@ impl Bash {
                 None => None,
             };
 
-            let mut child = std::process::Command::new("bash");
+            let mut child = std::process::Command::new(bash_program());
             child.arg("-c").arg(&cmd_for_spawn);
             apply_safe_env(&mut child, safe_env);
             if let Some(wd) = &workdir {
@@ -1846,6 +2019,176 @@ mod tests {
         ] {
             win32_token_roundtrip(cmd);
         }
+    }
+
+    // ── Git Bash 路径解析（bash_program 的可测内核）──────────────────────
+
+    /// 规范化：正/反斜杠统一、尾部分隔符与 `\\?\` 扩展前缀剥掉、ASCII 小写。
+    #[test]
+    fn normalize_path_for_compare_unifies_separators_case_and_prefix() {
+        assert_eq!(
+            normalize_path_for_compare("C:/Windows/System32/"),
+            r"c:\windows\system32"
+        );
+        assert_eq!(
+            normalize_path_for_compare(r"C:\WINDOWS\System32"),
+            r"c:\windows\system32"
+        );
+        assert_eq!(
+            normalize_path_for_compare(r"\\?\C:\Windows\"),
+            r"c:\windows"
+        );
+        // 盘符根不能被剥成 `C:`（前缀比较会失效）。
+        assert_eq!(normalize_path_for_compare(r"C:\"), r"c:\");
+        assert_eq!(normalize_path_for_compare(""), "");
+    }
+
+    /// 系统目录判定：正斜杠 / 大小写 / 尾斜杠 / `\\?\` 变体都算系统目录内；
+    /// 前缀相同但不是子目录（`WindowsOld`）必须判 false。
+    #[test]
+    fn path_is_within_matches_system_root_variants() {
+        for dir in [
+            r"C:\Windows",
+            r"C:\WINDOWS",
+            r"C:\Windows\",
+            "C:/Windows/System32",
+            r"C:\Windows\System32",
+            r"C:\Windows\System32\",
+            r"\\?\C:\Windows\System32",
+            r"c:\windows\system32",
+        ] {
+            assert!(path_is_within(dir, r"C:\Windows"), "{dir} 应判为系统目录内");
+        }
+        for dir in [
+            r"C:\WindowsOld",
+            r"C:\Windows2\System32",
+            r"D:\Windows\System32",
+            r"C:\Program Files\Git\bin",
+        ] {
+            assert!(
+                !path_is_within(dir, r"C:\Windows"),
+                "{dir} 不应判为系统目录内"
+            );
+        }
+        assert!(!path_is_within(r"C:\Windows", ""), "root 为空时恒 false");
+        assert!(path_is_within(r"C:\Windows\System32", r"C:\"));
+    }
+
+    /// 默认安装的 `Program Files\Git\bin\bash.exe`（即 `C:\Program Files\Git`）
+    /// 必须能命中；同一 base 下 `bin` 优先于 `usr\bin`。
+    #[test]
+    fn find_git_bash_locates_program_files_layout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let program_files = tmp.path().join("Program Files");
+        let bin = program_files.join("Git").join("bin");
+        let usr_bin = program_files.join("Git").join("usr").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&usr_bin).unwrap();
+        std::fs::write(bin.join("bash.exe"), b"stub").unwrap();
+        std::fs::write(usr_bin.join("bash.exe"), b"stub").unwrap();
+
+        let found = find_git_bash(&[program_files]).expect("应命中 Git\\bin\\bash.exe");
+        assert_eq!(found, bin.join("bash.exe"), "bin 布局优先于 usr\\bin");
+    }
+
+    /// 其余布局：`Git\usr\bin` 与 per-user 的 `Programs\Git\bin` 也要能命中。
+    #[test]
+    fn find_git_bash_covers_usr_bin_and_programs_layouts() {
+        let tmp = tempfile::tempdir().unwrap();
+
+        let base_usr = tmp.path().join("usr-only");
+        let usr_bin = base_usr.join("Git").join("usr").join("bin");
+        std::fs::create_dir_all(&usr_bin).unwrap();
+        std::fs::write(usr_bin.join("bash.exe"), b"stub").unwrap();
+        assert_eq!(
+            find_git_bash(&[base_usr]).expect("Git\\usr\\bin 布局"),
+            usr_bin.join("bash.exe")
+        );
+
+        let local = tmp.path().join("Local");
+        let programs_bin = local.join("Programs").join("Git").join("bin");
+        std::fs::create_dir_all(&programs_bin).unwrap();
+        std::fs::write(programs_bin.join("bash.exe"), b"stub").unwrap();
+        assert_eq!(
+            find_git_bash(&[local]).expect("Programs\\Git\\bin 布局"),
+            programs_bin.join("bash.exe")
+        );
+    }
+
+    /// base 目录里没有 Git Bash（含目录根本不存在）时返回 None，交给 PATH 兜底。
+    #[test]
+    fn find_git_bash_returns_none_when_absent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let empty = tmp.path().join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert_eq!(find_git_bash(&[empty, tmp.path().join("missing")]), None);
+    }
+
+    /// PATH 扫描：系统目录（`System32`）里的 `bash.exe` 是 WSL 启动器，必须跳过，
+    /// 命中后面的 Git Bash。
+    #[test]
+    fn find_bash_in_path_skips_system_dir_bash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sys_root = tmp.path().join("Windows");
+        let system32 = sys_root.join("System32");
+        let git_bin = tmp.path().join("Git").join("bin");
+        for dir in [&system32, &git_bin] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("bash.exe"), b"stub").unwrap();
+        }
+        let root = sys_root.to_string_lossy().into_owned();
+
+        let path = std::env::join_paths([&system32, &git_bin]).unwrap();
+        assert_eq!(
+            find_bash_in_path(&path, Some(&root)).expect("应跳过 System32 命中 Git Bash"),
+            git_bin.join("bash.exe")
+        );
+    }
+
+    /// Windows 专项：PATH 条目写成正斜杠 / 大写 / 尾斜杠时仍要跳过系统目录。
+    /// Git Bash / MSYS 写入的 PATH 多为正斜杠，旧实现的
+    /// `starts_with("{root}\\")` 只认反斜杠，会漏判并选中 WSL 启动器。
+    #[test]
+    #[cfg(windows)]
+    fn find_bash_in_path_skips_forward_slash_uppercase_system_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sys_root = tmp.path().join("Windows");
+        let system32 = sys_root.join("System32");
+        let git_bin = tmp.path().join("Git").join("bin");
+        for dir in [&system32, &git_bin] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("bash.exe"), b"stub").unwrap();
+        }
+        let root = sys_root.to_string_lossy().replace('\\', "/");
+        let sys_entry = system32.to_string_lossy().replace('\\', "/").to_uppercase() + "/";
+        let git_entry = git_bin.to_string_lossy().replace('\\', "/");
+        let path = format!("{sys_entry};{git_entry}");
+
+        assert_eq!(
+            find_bash_in_path(std::ffi::OsStr::new(&path), Some(&root))
+                .expect("正斜杠/大写/尾斜杠的系统目录也必须跳过"),
+            git_bin.join("bash.exe")
+        );
+    }
+
+    /// 只有系统目录里有 `bash.exe` 时返回 None——调用方退回裸名 `bash`（WSL
+    /// 兜底），而不是选中 `System32\bash.exe` 的绝对路径。
+    #[test]
+    fn find_bash_in_path_returns_none_when_only_system_dir_has_bash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sys_root = tmp.path().join("Windows");
+        let system32 = sys_root.join("System32");
+        std::fs::create_dir_all(&system32).unwrap();
+        std::fs::write(system32.join("bash.exe"), b"stub").unwrap();
+        let root = sys_root.to_string_lossy().into_owned();
+
+        let path = std::env::join_paths([&system32]).unwrap();
+        assert_eq!(find_bash_in_path(&path, Some(&root)), None);
+        // 没有 SystemRoot 时不跳过任何目录（保持旧行为：按 PATH 顺序取第一个）。
+        assert_eq!(
+            find_bash_in_path(&path, None),
+            Some(system32.join("bash.exe"))
+        );
     }
 }
 
