@@ -1,7 +1,9 @@
 # Batch 14 RFC：ACP 服务端出口——让 dtcode 被 Orca / Zed / JetBrains / Neovim、Emacs 驱动
 
-> 状态：**提案（待拍板）**；S1 骨架已实现（!268）。P1/P2/P4 已由 S1 取证关闭
-> （见 §7），剩余 P3/P5 待宿主联调（S5）。来源：自家计划
+> 状态：**S1–S4 已实现**（S1 !268；S2/S3 !285；S4 见 §11）。P1/P2/P4 已由 S1 取证关闭
+> （见 §7），剩余 P3/P5 待宿主联调（S5）；Orca 侧还需新增 dtcode 的 canonical ACP
+> agent 定义（当前 Orca 内置 ACP 目录硬编码，`agentCmdOverrides` 对 dsh 等槽位被忽略）。
+> 来源：自家计划
 > [coding_agent_product_optimization_2026-10.md](coding_agent_product_optimization_2026-10.md) Batch 8 首条
 > 「ACP 适配器——一次接入 Zed/JetBrains/Neovim/Emacs，不自研 fork 先行 | 24h」；
 > 触发点是 2026-12-11 的 Orca 接入调研（Orca 只认内置 agent 目录，dtcode 既不在
@@ -211,3 +213,21 @@ ACP = JSON-RPC 2.0，宿主是 client、我们是 agent（**方向与 MCP 相反
 - **意外约束**：给子命令挂自有 `--model/--max-steps` 会让 clap 在 Windows
   debug 构建下渲染**任意**子命令 help 时栈溢出（命令树已接近 1MB 主线程栈），
   已改为复用全局旗标；后续新增带参数子命令会遇到同一个坑。
+
+## 12. 实现记录（S2–S4，2026-12-18）
+
+- **S2/S3（!285）**：`StreamEvent → session/update` 投影层（文本/思考合并、工具卡片
+  状态机、`ToolKind` 映射）；`AcpApprover` + `session/request_permission` 一次性
+  `allow_once`/`reject_once`、超时/断连 fail-closed。后续 !286/!289 修复取消路径、
+  取消安全读帧（`read_until` + Server 级行缓冲）与 turn 期间 JSON-RPC 错误边界。
+- **S4**：`initialize` 声明 `loadSession=true` 与 `sessionCapabilities.{list,delete,resume}`；
+  `session/new` 返回 `modes`（plan=只读+Ask / build=工作区写入+当前 CLI 审批策略）与
+  `configOptions: []`；实现 `session/load` / `session/resume`（从 `sessions.db` 恢复
+  历史消息，SQLite 读取走 `spawn_blocking`）、`session/list`、`session/delete`、
+  `session/set_model`、`session/set_mode`（热重建 gate/文件/网络沙箱并发
+  `current_mode_update`）、`session/set_config_option`（model/mode）。只暴露 plan/build，
+  不向宿主开放 yolo/never。
+- **未做/边界**：`session/fork`、`session/close`、`additionalDirectories` 与宿主侧
+  `fs/*`/`terminal/*` 不在范围；`session/new` 的 `cwd` 仍以进程启动目录为准（仅记录
+  警告），Orca 实际以工作区为进程 cwd 拉起。真实宿主联调（S5）与 Orca canonical
+  agent 定义待外部推进。
