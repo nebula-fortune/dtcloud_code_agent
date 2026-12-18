@@ -132,6 +132,12 @@ struct Server<'a, R, W> {
     turn_seq: u64,
     /// agent → client 请求的 id 分配器（权限请求用）。
     request_ids: u64,
+    /// 行装配缓冲，挂在 Server 上跨 turn 持久。tokio 的 `read_line` 不是
+    /// 取消安全的：select 分支让位时它会丢掉已读到的部分行（文档明说
+    /// no guarantees，当前实现把 buf 清空）。改用取消安全的
+    /// `read_until(b'\n')`——让位时已读字节留存在本缓冲，下次续读；
+    /// 缓冲只保存未终结的部分行，取走整行后清空。
+    line_buf: Vec<u8>,
 }
 
 impl<R, W> Server<'_, R, W>
@@ -140,13 +146,25 @@ where
     W: AsyncWrite + Unpin,
 {
     async fn run(mut self) -> anyhow::Result<()> {
-        let mut line = String::new();
         loop {
-            line.clear();
-            if self.reader.read_line(&mut line).await? == 0 {
+            if self.reader.read_until(b'\n', &mut self.line_buf).await? == 0 {
                 break;
             }
-            let trimmed = line.trim();
+            // read_until 在 '\n' 或 EOF 处停下：缓冲里是一条完整消息（EOF
+            // 兜底的未换行尾巴也照常处理）。字节不是合法 UTF-8 时按
+            // JSON-RPC 回解析错误——帧对齐仍在，不断连接。
+            let raw = match take_line(&mut self.line_buf) {
+                Ok(line) => line,
+                Err(e) => {
+                    write_message(
+                        self.writer,
+                        &error_response(Value::Null, -32700, format!("parse error: {e}")),
+                    )
+                    .await?;
+                    continue;
+                }
+            };
+            let trimmed = raw.trim();
             if trimmed.is_empty() {
                 continue;
             }
@@ -278,12 +296,14 @@ where
         let mut projector = updates::UpdateProjector::new(message_id);
         let mut summary = None;
         let mut pending: HashMap<u64, tokio::sync::oneshot::Sender<Approval>> = HashMap::new();
-        let mut line = String::new();
-        // 宿主已关输入（EOF）：置位后禁用 select 的读分支。EOF 之后
-        // read_line 恒立即返回 0，读分支继续留在 select 里会让循环空转
-        // 忙等——turn 收敛慢时进程打满 CPU，单线程运行时下还会饿死其它
-        // 任务，令 turn 永远无法收敛。
+        // 宿主输入不可再读（EOF 或读取错误）：置位后禁用 select 的读分支。
+        // EOF 之后 read_until 恒立即返回 0，读分支继续留在 select 里会让
+        // 循环空转忙等——turn 收敛慢时进程打满 CPU，单线程运行时下还会饿死
+        // 其它任务，令 turn 永远无法收敛。
         let mut host_gone = false;
+        // 读取错误 ≠ EOF：不能当成宿主消失静默吞掉（空闲主循环对读取错误
+        // 是按 `?` 传播的）。记下来，turn 收敛后按传输失败回给宿主。
+        let mut read_error: Option<std::io::Error> = None;
         let mut ticker = tokio::time::interval(updates::FLUSH_INTERVAL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         ticker.tick().await; // interval 的第一次 tick 立即可用，先消费掉
@@ -355,55 +375,129 @@ where
                         }
                     }
                     // turn 期间的宿主消息：权限回包、取消、其它请求。
-                    read = self.reader.read_line(&mut line), if !host_gone => {
-                        if read.unwrap_or(0) == 0 {
+                    // 读分支用取消安全的 read_until：让位时半行留存在
+                    // Server 的行缓冲里，turn 结束后由空闲主循环续读拼回，
+                    // 不丢帧（read_line 在这里会让位丢数据）。
+                    read = self.reader.read_until(b'\n', &mut self.line_buf), if !host_gone => {
+                        match read {
                             // 宿主进程没了：取消 turn，等它收敛后返回；
                             // 此后不再读（见 host_gone 上的说明）。
-                            host_gone = true;
-                            cancel.cancel();
-                            continue;
-                        }
-                        let raw = line.trim().to_string();
-                        line.clear();
-                        if raw.is_empty() {
-                            continue;
-                        }
-                        // turn 期间不因宿主噪音中断：解析失败直接忽略。
-                        if let Ok(message) = serde_json::from_str::<Value>(&raw) {
-                                if message.get("method").is_none() {
-                                    // 对我们请求的回包
-                                    if let Some(id) = message.get("id").and_then(Value::as_u64) {
-                                        if let Some(reply) = pending.remove(&id) {
-                                            let decision = message
-                                                .get("result")
-                                                .map(approver::outcome_to_approval)
-                                                .unwrap_or(Approval::Deny);
-                                            let _ = reply.send(decision);
+                            Ok(0) => {
+                                host_gone = true;
+                                cancel.cancel();
+                            }
+                            Ok(_) => {
+                                let raw = match take_line(&mut self.line_buf) {
+                                    Ok(line) => line,
+                                    Err(e) => {
+                                        // 字节层畸形：帧对齐仍在，按 JSON-RPC
+                                        // 回解析错误，不打断当前 turn。
+                                        let _ = write_message(
+                                            &mut *self.writer,
+                                            &error_response(
+                                                Value::Null,
+                                                -32700,
+                                                format!("parse error: {e}"),
+                                            ),
+                                        )
+                                        .await;
+                                        continue;
+                                    }
+                                };
+                                let raw = raw.trim();
+                                if raw.is_empty() {
+                                    continue;
+                                }
+                                // 畸形 JSON 不打断 turn，但按 JSON-RPC 回
+                                // -32700（id 为 null），与空闲主循环一致。
+                                let message = match serde_json::from_str::<Value>(raw) {
+                                    Ok(message) => message,
+                                    Err(e) => {
+                                        let _ = write_message(
+                                            &mut *self.writer,
+                                            &error_response(
+                                                Value::Null,
+                                                -32700,
+                                                format!("parse error: {e}"),
+                                            ),
+                                        )
+                                        .await;
+                                        continue;
+                                    }
+                                };
+                                match message.get("method").and_then(Value::as_str) {
+                                    // 对我们请求的回包：按 id 配对权限回包；
+                                    // 配不上的（迟到/不认识）直接丢弃。
+                                    None => {
+                                        if let Some(id) =
+                                            message.get("id").and_then(Value::as_u64)
+                                        {
+                                            if let Some(reply) = pending.remove(&id) {
+                                                let decision = message
+                                                    .get("result")
+                                                    .map(approver::outcome_to_approval)
+                                                    .unwrap_or(Approval::Deny);
+                                                let _ = reply.send(decision);
+                                            }
                                         }
                                     }
-                                } else if message.get("method").and_then(Value::as_str)
-                                    == Some("session/cancel")
-                                {
                                     // 只取消与当前 turn 匹配的会话：多会话时，
                                     // 对其它/未知会话（或缺 sessionId）的取消
                                     // 不能误伤正在跑的 turn（ACP 的
                                     // session/cancel 是带 sessionId 的通知）。
-                                    let target = message
-                                        .get("params")
-                                        .and_then(|p| p.get("sessionId"))
-                                        .and_then(Value::as_str);
-                                    if target == Some(session_id.as_str()) {
-                                        cancel.cancel();
+                                    Some("session/cancel") => {
+                                        let target = message
+                                            .get("params")
+                                            .and_then(|p| p.get("sessionId"))
+                                            .and_then(Value::as_str);
+                                        if target == Some(session_id.as_str()) {
+                                            cancel.cancel();
+                                        }
                                     }
-                                } else if let Some(id) = message.get("id").cloned() {
-                                    // 同一会话同一时刻只跑一个 turn（对齐 dsh）
-                                    let response = error_response(
-                                        id,
-                                        -32600,
-                                        "a prompt is already in flight for this session",
-                                    );
-                                    let _ = write_message(&mut *self.writer, &response).await;
+                                    // 同一会话同一时刻只跑一个 turn（对齐
+                                    // dsh）：turn 期间到达的 prompt 一律按
+                                    // 繁忙拒绝，宿主收到错误后可重发；turn
+                                    // 结束后才到达的由空闲主循环当新 turn 执行。
+                                    Some("session/prompt") => {
+                                        if let Some(id) = message.get("id").cloned() {
+                                            let response = error_response(
+                                                id,
+                                                -32600,
+                                                "a turn is already in flight; resend after it finishes",
+                                            );
+                                            let _ =
+                                                write_message(&mut *self.writer, &response)
+                                                    .await;
+                                        }
+                                    }
+                                    // 其它带 id 的请求：单 turn 架构下 turn
+                                    // 期间不服务——已知方法按繁忙拒绝；未知
+                                    // 方法按 JSON-RPC 语义回 -32601。通知
+                                    //（无 id）按协议不回包。
+                                    Some(method) => {
+                                        if let Some(id) = message.get("id").cloned() {
+                                            let (code, text) = match method {
+                                                "initialize" | "session/new" => (
+                                                    -32600,
+                                                    "a turn is already in flight; retry after it finishes"
+                                                        .to_string(),
+                                                ),
+                                                other => {
+                                                    (-32601, format!("method not found: {other}"))
+                                                }
+                                            };
+                                            let response = error_response(id, code, text);
+                                            let _ = write_message(&mut *self.writer, &response)
+                                                .await;
+                                        }
+                                    }
                                 }
+                            }
+                            Err(e) => {
+                                host_gone = true;
+                                read_error = Some(e);
+                                cancel.cancel();
+                            }
                         }
                     }
                     _ = ticker.tick(), if projector.has_pending() => {
@@ -417,6 +511,13 @@ where
         let _ = emit_updates(&mut self.writer, &session_id, projector.flush()).await;
         // 未决权限请求（turn 已结束/宿主已断）：一律按拒绝收敛，不挂住 Approver。
         drop(pending);
+
+        // 传输层读失败已让 turn 按取消收敛；这里不伪造 stopReason，按
+        // JSON-RPC 错误报给宿主。连接是否继续由空闲主循环的下一次读取
+        // 裁决（持续错误会在那里按既有 `?` 语义传播退出）。
+        if let Some(e) = read_error {
+            return Err(RpcError::new(-32603, format!("stdin read failed: {e}")));
+        }
 
         match outcome {
             Ok(()) => {
@@ -452,6 +553,7 @@ where
         asks,
         turn_seq: 0,
         request_ids: 0,
+        line_buf: Vec::new(),
     }
     .run()
     .await
@@ -525,6 +627,14 @@ where
     writer.flush().await
 }
 
+/// 取走并清空行缓冲，解码成 UTF-8。`read_until` 返回后缓冲要么以 '\n'
+/// 结尾、要么是 EOF 兜底的最后一行。字节不合法时返回 Err——此时字节已被
+/// 消费、帧对齐保持，按解析错误上报即可，不丢连接。
+fn take_line(buf: &mut Vec<u8>) -> Result<String, String> {
+    let bytes = std::mem::take(buf);
+    String::from_utf8(bytes).map_err(|e| format!("invalid utf-8 in line: {e}"))
+}
+
 /// 写一批 update；返回 false 表示传输已断。
 async fn emit_updates<W>(writer: &mut W, session_id: &str, updates: Vec<Value>) -> bool
 where
@@ -551,8 +661,10 @@ mod tests {
     use dtcloud_code_core::message::ToolCall as MessageToolCall;
     use dtcloud_code_core::provider::{Chunk, Provider, ProviderConfig, Request};
     use dtcloud_code_core::tool::{Registry, Tool};
+    use std::collections::VecDeque;
     use std::pin::Pin;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
     use std::time::Duration;
     use tokio::io::AsyncRead;
     use tokio::io::BufReader;
@@ -713,6 +825,239 @@ mod tests {
             });
             Ok(rx)
         }
+    }
+
+    /// 测试放行（Notify）之前停在 provider.stream() 里不发任何 chunk——
+    /// 给「turn 进行中」留出任意长度的编排窗口；放行后发一轮文本并正常
+    /// 收尾（end_turn，而非走取消路径）。
+    struct GatedProvider {
+        /// stream() 已被调用（turn 已进入 provider）。
+        ack_tx: mpsc::UnboundedSender<()>,
+        release: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl Provider for GatedProvider {
+        fn name(&self) -> &str {
+            "gated"
+        }
+        fn model(&self) -> &str {
+            "gated-model"
+        }
+        async fn stream(
+            &self,
+            _request: Request,
+            _cancel: CancellationToken,
+        ) -> CoreResult<mpsc::Receiver<CoreResult<Chunk>>> {
+            let (tx, rx) = mpsc::channel(4);
+            let ack_tx = self.ack_tx.clone();
+            let release = Arc::clone(&self.release);
+            tokio::spawn(async move {
+                let _ = ack_tx.send(());
+                release.notified().await;
+                let _ = tx.send(Ok(Chunk::TextDelta("gated turn".into()))).await;
+                let _ = tx
+                    .send(Ok(Chunk::Usage {
+                        prompt_tokens: 1,
+                        completion_tokens: 1,
+                        cached_tokens: 0,
+                    }))
+                    .await;
+            });
+            Ok(rx)
+        }
+    }
+
+    /// 测试专用的宿主输入源：测试按 chunk 推字节，reader 在 fill_buf 里
+    /// 逐个投递；队列空且未封口时挂起等推。每个 chunk 可带 oneshot 回执
+    /// ——被 reader 取走时兑现，测试据此对齐「字节已进入服务端行缓冲」
+    /// 的时序（单线程 runtime 下无竞态）。还能注入一次读取错误，复现
+    /// 传输层故障。用它替代 duplex 写入，是因为 chunk 交付时机必须由测试
+    /// 精确控制（半行、错误注入都做不到「写完即知已读」）。
+    #[derive(Clone)]
+    struct FedReader {
+        state: Arc<Mutex<FedInput>>,
+        /// 已从共享队列取出的当前 chunk；`poll_fill_buf` 返回的切片必须
+        /// 借用 self 的字段（不能借用临时 MutexGuard），所以 staging 放在
+        /// reader 本体上。clone 出来的句柄只负责 push，不做读取。
+        current: Vec<u8>,
+        pos: usize,
+    }
+
+    /// 共享推送状态：只有 test 句柄写、reader 读的字段才进锁。
+    struct FedInput {
+        queue: VecDeque<(Vec<u8>, Option<tokio::sync::oneshot::Sender<()>>)>,
+        waker: Option<std::task::Waker>,
+        closed: bool,
+        fail: Option<std::io::Error>,
+    }
+
+    impl FedReader {
+        fn new() -> Self {
+            Self {
+                state: Arc::new(Mutex::new(FedInput {
+                    queue: VecDeque::new(),
+                    waker: None,
+                    closed: false,
+                    fail: None,
+                })),
+                current: Vec::new(),
+                pos: 0,
+            }
+        }
+
+        /// 推一个 chunk；返回的回执在 reader 取走 chunk 时兑现。
+        fn push(&self, chunk: &[u8]) -> tokio::sync::oneshot::Receiver<()> {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let waker = {
+                let mut st = self.state.lock().expect("fed input");
+                st.queue.push_back((chunk.to_vec(), Some(tx)));
+                st.waker.take()
+            };
+            if let Some(w) = waker {
+                w.wake();
+            }
+            rx
+        }
+
+        /// 封口：之后读到 EOF。
+        fn close(&self) {
+            let waker = {
+                let mut st = self.state.lock().expect("fed input");
+                st.closed = true;
+                st.waker.take()
+            };
+            if let Some(w) = waker {
+                w.wake();
+            }
+        }
+
+        /// 注入一次读取错误（下一次 fill_buf 返回 Err）。
+        fn fail_next_read(&self, error: std::io::Error) {
+            let waker = {
+                let mut st = self.state.lock().expect("fed input");
+                st.fail = Some(error);
+                st.waker.take()
+            };
+            if let Some(w) = waker {
+                w.wake();
+            }
+        }
+    }
+
+    impl AsyncRead for FedReader {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            let this = self.get_mut();
+            let n = {
+                // &mut *this 重借用：Pin::new(this) 会把 `this` 本身 move 走，
+                // consume 就没法再用它了。
+                let slice = match std::task::ready!(Pin::new(&mut *this).poll_fill_buf(cx))? {
+                    // EOF：不填充直接返回。
+                    [] => return std::task::Poll::Ready(Ok(())),
+                    slice => slice,
+                };
+                let n = slice.len().min(buf.remaining());
+                buf.put_slice(&slice[..n]);
+                n
+            };
+            Pin::new(this).consume(n);
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    impl AsyncBufRead for FedReader {
+        fn poll_fill_buf(
+            self: Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<&[u8]>> {
+            let this = self.get_mut();
+            loop {
+                // 剩余 staging 先服务：返回的切片借用 this.current（self 的
+                // 字段），满足 poll_fill_buf 的借用约定。
+                if this.pos < this.current.len() {
+                    return std::task::Poll::Ready(Ok(&this.current[this.pos..]));
+                }
+                let mut st = this.state.lock().expect("fed input");
+                if let Some(err) = st.fail.take() {
+                    return std::task::Poll::Ready(Err(err));
+                }
+                if let Some((chunk, ack)) = st.queue.pop_front() {
+                    if let Some(ack) = ack {
+                        let _ = ack.send(());
+                    }
+                    this.current = chunk;
+                    this.pos = 0;
+                    // 空 chunk 不是 EOF（fill_buf 返回空切片按约定表示
+                    // EOF），跳过它继续取下一条。
+                    if !this.current.is_empty() {
+                        return std::task::Poll::Ready(Ok(&this.current[..]));
+                    }
+                    continue;
+                }
+                if st.closed {
+                    return std::task::Poll::Ready(Ok(&[]));
+                }
+                st.waker = Some(cx.waker().clone());
+                return std::task::Poll::Pending;
+            }
+        }
+
+        fn consume(self: Pin<&mut Self>, amt: usize) {
+            let this = self.get_mut();
+            this.pos += amt;
+        }
+    }
+
+    type HostLines = tokio::io::Lines<BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>>;
+
+    fn line_bytes(value: Value) -> Vec<u8> {
+        let mut text = serde_json::to_string(&value).expect("encode");
+        text.push('\n');
+        text.into_bytes()
+    }
+
+    /// 等服务端把推入的 chunk 取走（字节已进入行缓冲）。
+    async fn consumed(rx: tokio::sync::oneshot::Receiver<()>) {
+        timeout(Duration::from_secs(20), rx)
+            .await
+            .expect("chunk 未被服务端读取")
+            .expect("ack channel");
+    }
+
+    /// FedReader 输入源的公共编排：推 initialize / session/new 并回读两个
+    /// 响应，再推 session/prompt。prompt 行要带真实 sessionId，只能在拿到
+    /// session/new 响应后构造——这也是必须用可控输入源的原因之一。
+    async fn fed_setup(reader: &FedReader, lines: &mut HostLines, prompt_text: &str) -> String {
+        let ack = reader.push(&line_bytes(json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}
+        })));
+        let init = next_json(lines).await;
+        assert_eq!(init["id"], 1);
+        consumed(ack).await;
+
+        let ack = reader.push(&line_bytes(json!({
+            "jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "."}
+        })));
+        let created = next_json(lines).await;
+        let session_id = created["result"]["sessionId"]
+            .as_str()
+            .expect("sessionId")
+            .to_string();
+        consumed(ack).await;
+
+        let ack = reader.push(&line_bytes(json!({
+            "jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+            "params": {
+                "sessionId": session_id.clone(),
+                "prompt": [{"type": "text", "text": prompt_text}]
+            }
+        })));
+        consumed(ack).await;
+        session_id
     }
 
     /// 统计「已见 EOF」之后仍发起的读取次数：旧实现 EOF 后继续把读分支
@@ -1256,6 +1601,495 @@ mod tests {
         drop(client_write);
         drop(lines);
         let _ = timeout(Duration::from_secs(10), server_task).await;
+    }
+
+    /// 回归：turn 期间的畸形 JSON 按 JSON-RPC 回 -32700（id 为 null），未知
+    /// 方法的请求回 -32601，未知通知按协议不回包；三者都不打断 turn。旧
+    /// 实现对畸形输入一概静默、对未知方法错回 -32600「prompt 已在跑」。
+    #[tokio::test]
+    async fn malformed_input_mid_turn_gets_jsonrpc_errors() {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (_server_read, mut server_write) = tokio::io::split(server);
+        let (client_read, _client_write) = tokio::io::split(client);
+        let mut lines = BufReader::new(client_read).lines();
+        let reader = FedReader::new();
+        let deps = AcpDeps {
+            provider: Arc::new(SlowEchoProvider),
+            ..test_deps()
+        };
+        let server_reader = reader.clone();
+        let server_task =
+            tokio::spawn(async move { run_loop(server_reader, &mut server_write, deps).await });
+
+        fed_setup(&reader, &mut lines, "keep going").await;
+        // 等 turn 真正开始出文本。
+        loop {
+            let msg = next_json(&mut lines).await;
+            if msg.get("method").and_then(Value::as_str) == Some("session/update")
+                && msg["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
+            {
+                break;
+            }
+        }
+
+        // 畸形 JSON（Value 表示不了，直接推原始字节）、未知方法请求、未知通知。
+        // 回执不等待：这几个用例靠响应顺序对齐，不靠 ack 时序。
+        let _ack = reader.push(b"{\"jsonrpc\":\"2.0\",\"id\":\n");
+        // 回执不等待：这几个用例靠响应顺序对齐，不靠 ack 时序。
+        let _ack = reader.push(&line_bytes(json!({
+            "jsonrpc": "2.0", "id": 21, "method": "session/fork", "params": {}
+        })));
+        // 回执不等待：这几个用例靠响应顺序对齐，不靠 ack 时序。
+        let _ack = reader.push(&line_bytes(json!({
+            "jsonrpc": "2.0", "method": "host/heartbeat", "params": {}
+        })));
+
+        let mut saw_parse_error = false;
+        let mut saw_method_not_found = false;
+        let stop_reason = loop {
+            let msg = next_json(&mut lines).await;
+            if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+                continue;
+            }
+            if msg.get("error").is_some() {
+                if msg["id"].as_i64() == Some(21) {
+                    assert_eq!(msg["error"]["code"], -32601, "未知方法应回 -32601: {msg}");
+                    saw_method_not_found = true;
+                } else if msg["id"].is_null() {
+                    assert_eq!(msg["error"]["code"], -32700, "畸形 JSON 应回 -32700: {msg}");
+                    assert!(!saw_parse_error, "畸形输入只应有一条 -32700");
+                    saw_parse_error = true;
+                } else {
+                    panic!("unexpected error response: {msg}");
+                }
+                continue;
+            }
+            assert_eq!(msg["id"], 3, "unexpected message: {msg}");
+            break msg["result"]["stopReason"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+        };
+        assert!(saw_parse_error, "turn 期间的畸形 JSON 必须回 -32700");
+        assert!(saw_method_not_found, "turn 期间的未知方法请求必须回 -32601");
+        assert_eq!(stop_reason, "end_turn", "畸形输入不得打断 turn");
+
+        reader.close();
+        drop(lines);
+        timeout(Duration::from_secs(10), server_task)
+            .await
+            .expect("server did not exit")
+            .expect("join")
+            .expect("loop");
+    }
+
+    /// 回归（钉住语义）：turn 期间同会话的 session/prompt 按 -32600 拒绝
+    /// （对齐 dsh 单 turn 语义）；turn 结束后到达的 prompt 由空闲主循环
+    /// 当下一轮 turn 正常执行——不会被当成无关消息吞掉。
+    #[tokio::test]
+    async fn prompt_mid_turn_is_rejected_and_next_prompt_runs() {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (_server_read, mut server_write) = tokio::io::split(server);
+        let (client_read, _client_write) = tokio::io::split(client);
+        let mut lines = BufReader::new(client_read).lines();
+        let reader = FedReader::new();
+        let deps = AcpDeps {
+            provider: Arc::new(SlowEchoProvider),
+            ..test_deps()
+        };
+        let server_reader = reader.clone();
+        let server_task =
+            tokio::spawn(async move { run_loop(server_reader, &mut server_write, deps).await });
+
+        let session_id = fed_setup(&reader, &mut lines, "first").await;
+        loop {
+            let msg = next_json(&mut lines).await;
+            if msg.get("method").and_then(Value::as_str) == Some("session/update")
+                && msg["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
+            {
+                break;
+            }
+        }
+
+        // turn 进行中再来一条同会话 prompt → -32600。
+        // 回执不等待：这几个用例靠响应顺序对齐，不靠 ack 时序。
+        let _ack = reader.push(&line_bytes(json!({
+            "jsonrpc": "2.0", "id": 99, "method": "session/prompt",
+            "params": {
+                "sessionId": session_id.clone(),
+                "prompt": [{"type": "text", "text": "too early"}]
+            }
+        })));
+        let stop_reason = loop {
+            let msg = next_json(&mut lines).await;
+            if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+                continue;
+            }
+            if msg["id"].as_i64() == Some(99) {
+                assert_eq!(
+                    msg["error"]["code"], -32600,
+                    "turn 期间的 prompt 应被拒绝: {msg}"
+                );
+                continue;
+            }
+            assert_eq!(msg["id"], 3, "unexpected message: {msg}");
+            break msg["result"]["stopReason"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+        };
+        assert_eq!(stop_reason, "end_turn");
+
+        // turn 结束后：新 prompt 由主循环当下一轮 turn 正常执行。
+        // 回执不等待：这几个用例靠响应顺序对齐，不靠 ack 时序。
+        let _ack = reader.push(&line_bytes(json!({
+            "jsonrpc": "2.0", "id": 5, "method": "session/prompt",
+            "params": {
+                "sessionId": session_id,
+                "prompt": [{"type": "text", "text": "second"}]
+            }
+        })));
+        let stop_reason = loop {
+            let msg = next_json(&mut lines).await;
+            if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+                continue;
+            }
+            assert_eq!(msg["id"], 5, "unexpected message: {msg}");
+            break msg["result"]["stopReason"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+        };
+        assert_eq!(stop_reason, "end_turn", "turn 尾部/之后的 prompt 应被执行");
+
+        reader.close();
+        drop(lines);
+        timeout(Duration::from_secs(10), server_task)
+            .await
+            .expect("server did not exit")
+            .expect("join")
+            .expect("loop");
+    }
+
+    /// 回归（评审点3）：turn 尾部到达、行又被 turn 结束拆开的同会话
+    /// prompt，不得被空闲主循环当成无关消息吞掉——半行留存在 Server 行
+    /// 缓冲，拼回完整帧后当下一轮 turn 执行。旧实现在这丢掉前半行，宿主
+    /// 的 prompt 永远得不到响应。
+    #[tokio::test]
+    async fn prompt_line_split_across_turn_end_runs_as_next_turn() {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (_server_read, mut server_write) = tokio::io::split(server);
+        let (client_read, _client_write) = tokio::io::split(client);
+        let mut lines = BufReader::new(client_read).lines();
+        let reader = FedReader::new();
+        let (turn_ack_tx, mut turn_ack_rx) = mpsc::unbounded_channel();
+        let release = Arc::new(tokio::sync::Notify::new());
+        let deps = AcpDeps {
+            provider: Arc::new(GatedProvider {
+                ack_tx: turn_ack_tx,
+                release: Arc::clone(&release),
+            }),
+            ..test_deps()
+        };
+        let server_reader = reader.clone();
+        let server_task =
+            tokio::spawn(async move { run_loop(server_reader, &mut server_write, deps).await });
+
+        let session_id = fed_setup(&reader, &mut lines, "go").await;
+        // 第一个 turn 已停在 provider 里等放行。
+        timeout(Duration::from_secs(5), turn_ack_rx.recv())
+            .await
+            .expect("turn 未启动")
+            .expect("ack channel");
+
+        // 推入半条同会话 prompt（无换行）：被 turn 读分支收进行缓冲。
+        let prompt_line = line_bytes(json!({
+            "jsonrpc": "2.0", "id": 7, "method": "session/prompt",
+            "params": {
+                "sessionId": session_id,
+                "prompt": [{"type": "text", "text": "tail prompt"}]
+            }
+        }));
+        // 尾部 4 字节（`]}}\n`）留作后半段，前半段没有换行符。
+        let (part1, part2) = prompt_line.split_at(prompt_line.len() - 4);
+        consumed(reader.push(part1)).await;
+
+        // 放行 turn → 正常收敛 end_turn（半行必须原样留在行缓冲里）。
+        release.notify_one();
+        let stop_reason = loop {
+            let msg = next_json(&mut lines).await;
+            if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+                continue;
+            }
+            assert_eq!(msg["id"], 3, "unexpected message: {msg}");
+            break msg["result"]["stopReason"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+        };
+        assert_eq!(stop_reason, "end_turn");
+
+        // 后半段到达：空闲主循环拼回完整 prompt 并当新 turn 执行（第二个
+        // turn 用的还是 GatedProvider，同样直接放行）。
+        release.notify_one();
+        consumed(reader.push(part2)).await;
+        let stop_reason = loop {
+            let msg = next_json(&mut lines).await;
+            if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+                continue;
+            }
+            assert_eq!(msg["id"], 7, "unexpected message: {msg}");
+            break msg["result"]["stopReason"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+        };
+        assert_eq!(stop_reason, "end_turn", "拆散的 prompt 必须拼回完整帧执行");
+
+        reader.close();
+        drop(lines);
+        timeout(Duration::from_secs(10), server_task)
+            .await
+            .expect("server did not exit")
+            .expect("join")
+            .expect("loop");
+    }
+
+    /// 回归：宿主一条消息被拆成两半，中间 turn 结束。tokio 的 `read_line`
+    /// 不是取消安全的——select 分支让位/结束时半行数据随 future 内部缓冲
+    /// 丢弃（文档明说 no guarantees）；旧实现的 turn 局部行缓冲又随
+    /// run_prompt 返回丢弃，剩余半行被空闲主循环误读成 parse error。新
+    /// 实现用取消安全的 `read_until` + Server 级行缓冲：半行留存活，turn
+    /// 结束后拼回完整帧正常处理。
+    #[tokio::test]
+    async fn host_line_split_across_turn_end_is_not_lost() {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (_server_read, mut server_write) = tokio::io::split(server);
+        let (client_read, _client_write) = tokio::io::split(client);
+        let mut lines = BufReader::new(client_read).lines();
+        let reader = FedReader::new();
+        let (turn_ack_tx, mut turn_ack_rx) = mpsc::unbounded_channel();
+        let release = Arc::new(tokio::sync::Notify::new());
+        let deps = AcpDeps {
+            provider: Arc::new(GatedProvider {
+                ack_tx: turn_ack_tx,
+                release: Arc::clone(&release),
+            }),
+            ..test_deps()
+        };
+        let server_reader = reader.clone();
+        let server_task =
+            tokio::spawn(async move { run_loop(server_reader, &mut server_write, deps).await });
+
+        fed_setup(&reader, &mut lines, "go").await;
+        // turn 已停在 provider 里等放行。
+        timeout(Duration::from_secs(5), turn_ack_rx.recv())
+            .await
+            .expect("turn 未启动")
+            .expect("ack channel");
+
+        // 推入半条 initialize(id=42)，确认它已被 turn 读分支收进行缓冲。
+        let part1 = br#"{"jsonrpc":"2.0","id":42,"method":"initialize","par"#;
+        consumed(reader.push(part1)).await;
+
+        // 放行 turn → 正常收敛 end_turn（半行必须原样留在行缓冲里）。
+        release.notify_one();
+        let stop_reason = loop {
+            let msg = next_json(&mut lines).await;
+            if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+                continue;
+            }
+            assert_eq!(msg["id"], 3, "unexpected message: {msg}");
+            break msg["result"]["stopReason"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+        };
+        assert_eq!(stop_reason, "end_turn");
+
+        // 后半段到达：空闲主循环必须拼回完整帧并响应 id=42（旧实现在这
+        // 一步丢半行、把后半行误报成 -32700）。
+        consumed(reader.push(b"ams\":{}}\n")).await;
+        let msg = next_json(&mut lines).await;
+        assert_eq!(
+            msg["id"].as_i64(),
+            Some(42),
+            "拆散的 initialize 必须拼回完整帧处理: {msg}"
+        );
+        assert_eq!(msg["result"]["protocolVersion"], PROTOCOL_VERSION);
+
+        // 连接继续可用：再来一条完整消息。
+        consumed(reader.push(&line_bytes(json!({
+            "jsonrpc": "2.0", "id": 10, "method": "initialize", "params": {}
+        }))))
+        .await;
+        let msg = next_json(&mut lines).await;
+        assert_eq!(msg["id"], 10);
+
+        reader.close();
+        drop(lines);
+        timeout(Duration::from_secs(10), server_task)
+            .await
+            .expect("server did not exit")
+            .expect("join")
+            .expect("loop");
+    }
+
+    /// 回归：turn 期间的 stdin 读取错误不能被当成 EOF 静默吞掉（旧实现
+    /// `read.unwrap_or(0) == 0` 一律按宿主消失处理）。新实现：停读 + 取消
+    /// turn，收敛后对 prompt 回 -32603「stdin read failed」。
+    #[tokio::test]
+    async fn stdin_read_error_mid_turn_is_reported_not_swallowed() {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (_server_read, mut server_write) = tokio::io::split(server);
+        let (client_read, _client_write) = tokio::io::split(client);
+        let mut lines = BufReader::new(client_read).lines();
+        let reader = FedReader::new();
+        let (ack_tx, mut ack_rx) = mpsc::unbounded_channel();
+        let deps = AcpDeps {
+            provider: Arc::new(HandoffProvider { ack_tx }),
+            ..test_deps()
+        };
+        let server_reader = reader.clone();
+        let server_task =
+            tokio::spawn(async move { run_loop(server_reader, &mut server_write, deps).await });
+
+        fed_setup(&reader, &mut lines, "slow").await;
+        // turn 已停在 provider.stream() 的握手点（取消观察不到）。
+        timeout(Duration::from_secs(5), ack_rx.recv())
+            .await
+            .expect("turn 未启动")
+            .expect("ack channel");
+
+        // 注入一次读取错误。
+        reader.fail_next_read(std::io::Error::other("injected read failure"));
+
+        // prompt 响应必须是 -32603 错误，而不是伪造的 stopReason=cancelled。
+        let msg = next_json(&mut lines).await;
+        assert_eq!(msg["id"], 3, "unexpected message: {msg}");
+        assert_eq!(
+            msg["error"]["code"], -32603,
+            "读取错误必须按 -32603 上报: {msg}"
+        );
+        assert!(
+            msg["error"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("stdin read failed"),
+            "错误信息应说明是读取失败: {msg}"
+        );
+
+        // 封口后服务端随 EOF 正常退出。
+        reader.close();
+        drop(lines);
+        timeout(Duration::from_secs(10), server_task)
+            .await
+            .expect("server did not exit")
+            .expect("join")
+            .expect("loop");
+    }
+
+    /// 回归：空闲主循环收到非法 UTF-8 行按 JSON-RPC 回 -32700 并继续服务；
+    /// 旧实现 read_line 对非法 UTF-8 报 Err，被 `?` 传播后整个连接退出。
+    #[tokio::test]
+    async fn invalid_utf8_line_gets_parse_error_and_connection_survives() {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (_server_read, mut server_write) = tokio::io::split(server);
+        let (client_read, _client_write) = tokio::io::split(client);
+        let mut lines = BufReader::new(client_read).lines();
+        let reader = FedReader::new();
+        let deps = test_deps();
+        let server_reader = reader.clone();
+        let server_task =
+            tokio::spawn(async move { run_loop(server_reader, &mut server_write, deps).await });
+
+        // 非法 UTF-8 行（0xFF 0xFE）→ -32700（id 为 null）。
+        consumed(reader.push(&[0xFF_u8, 0xFE, b'\n'])).await;
+        let msg = next_json(&mut lines).await;
+        assert!(msg["id"].is_null(), "解析错误的响应 id 必须为 null: {msg}");
+        assert_eq!(
+            msg["error"]["code"], -32700,
+            "非法 UTF-8 应回 -32700: {msg}"
+        );
+
+        // 连接仍然可用：合法请求照常响应。
+        consumed(reader.push(&line_bytes(json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}
+        }))))
+        .await;
+        let msg = next_json(&mut lines).await;
+        assert_eq!(msg["id"], 1);
+        assert_eq!(msg["result"]["protocolVersion"], PROTOCOL_VERSION);
+
+        reader.close();
+        drop(lines);
+        timeout(Duration::from_secs(10), server_task)
+            .await
+            .expect("server did not exit")
+            .expect("join")
+            .expect("loop");
+    }
+
+    /// 回归：turn 期间的非法 UTF-8 行回 -32700 且不打断 turn。旧实现
+    /// read_line 报 InvalidData 后被当成 EOF → 取消当前 turn。
+    #[tokio::test]
+    async fn invalid_utf8_mid_turn_gets_parse_error_and_turn_survives() {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (_server_read, mut server_write) = tokio::io::split(server);
+        let (client_read, _client_write) = tokio::io::split(client);
+        let mut lines = BufReader::new(client_read).lines();
+        let reader = FedReader::new();
+        let deps = AcpDeps {
+            provider: Arc::new(SlowEchoProvider),
+            ..test_deps()
+        };
+        let server_reader = reader.clone();
+        let server_task =
+            tokio::spawn(async move { run_loop(server_reader, &mut server_write, deps).await });
+
+        fed_setup(&reader, &mut lines, "keep going").await;
+        loop {
+            let msg = next_json(&mut lines).await;
+            if msg.get("method").and_then(Value::as_str) == Some("session/update")
+                && msg["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
+            {
+                break;
+            }
+        }
+
+        consumed(reader.push(&[0xFF_u8, b'\n'])).await;
+
+        let mut saw_parse_error = false;
+        let stop_reason = loop {
+            let msg = next_json(&mut lines).await;
+            if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+                continue;
+            }
+            if msg.get("error").is_some() {
+                assert!(msg["id"].is_null(), "解析错误的响应 id 必须为 null: {msg}");
+                assert_eq!(
+                    msg["error"]["code"], -32700,
+                    "非法 UTF-8 应回 -32700: {msg}"
+                );
+                saw_parse_error = true;
+                continue;
+            }
+            assert_eq!(msg["id"], 3, "unexpected message: {msg}");
+            break msg["result"]["stopReason"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+        };
+        assert!(saw_parse_error, "turn 期间的非法 UTF-8 必须回 -32700");
+        assert_eq!(stop_reason, "end_turn", "非法 UTF-8 行不得打断 turn");
+
+        reader.close();
+        drop(lines);
+        timeout(Duration::from_secs(10), server_task)
+            .await
+            .expect("server did not exit")
+            .expect("join")
+            .expect("loop");
     }
 
     #[test]
