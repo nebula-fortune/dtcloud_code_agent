@@ -44,6 +44,21 @@ const AGENT_NAME: &str = "dtcode";
 const MODE_PLAN: &str = "plan";
 const MODE_BUILD: &str = "build";
 
+/// ACP 自建会话的 id 前缀：sessions.db 与 TUI/WebUI 共用，必须仅暴露/操作
+/// 本入口创建的会话，避免宿主 list/delete/load 触及其他入口的会话。
+const ACP_SESSION_PREFIX: &str = "acp-";
+
+fn new_acp_session_id() -> String {
+    format!(
+        "{ACP_SESSION_PREFIX}{}",
+        dtcloud_code_core::session_store::new_session_id()
+    )
+}
+
+fn is_acp_session_id(id: &str) -> bool {
+    id.starts_with(ACP_SESSION_PREFIX)
+}
+
 /// 进程级装配：provider / registry / config 只建一次，会话各自建 Agent。
 struct AcpDeps {
     provider: Arc<dyn dtcloud_code_core::provider::Provider>,
@@ -238,7 +253,7 @@ where
             }
         }
 
-        let session_id = dtcloud_code_core::session_store::new_session_id();
+        let session_id = new_acp_session_id();
         let mode = self.default_mode();
         let agent = self.build_agent(session_id.clone(), mode);
         self.sessions
@@ -338,6 +353,11 @@ where
     /// （同步 SQLite 放 spawn_blocking）并安装到新 Agent。
     async fn load_session(&mut self, params: &Value) -> Result<Value, RpcError> {
         let session_id = required_session_id(params)?;
+        if !is_acp_session_id(&session_id) {
+            return Err(RpcError::invalid_params(format!(
+                "unknown session: {session_id}"
+            )));
+        }
         if !self.sessions.contains_key(&session_id) {
             let id = session_id.clone();
             let messages = tokio::task::spawn_blocking(move || {
@@ -377,14 +397,20 @@ where
         let cwd = self.deps.cwd.to_string_lossy().into_owned();
         let items: Vec<Value> = sessions
             .into_iter()
+            .filter(|s| is_acp_session_id(&s.id))
             .map(|s| json!({ "sessionId": s.id, "cwd": cwd }))
             .collect();
         Ok(json!({ "sessions": items }))
     }
 
-    /// `session/delete`：从 sessions.db 与会话表移除。
+    /// `session/delete`：从 sessions.db 与会话表移除（只允许删 ACP 自建会话）。
     async fn delete_session(&mut self, params: &Value) -> Result<Value, RpcError> {
         let session_id = required_session_id(params)?;
+        if !is_acp_session_id(&session_id) {
+            return Err(RpcError::invalid_params(format!(
+                "not an ACP session: {session_id}"
+            )));
+        }
         let id = session_id.clone();
         tokio::task::spawn_blocking(move || dtcloud_code_core::session_store::delete_session(&id))
             .await
@@ -2430,6 +2456,10 @@ mod tests {
             .as_str()
             .expect("sessionId")
             .to_string();
+        assert!(
+            session_id.starts_with(ACP_SESSION_PREFIX),
+            "ACP 会话 id 必须带前缀，避免与其他入口会话混用: {session_id}"
+        );
         let modes = &created["result"]["modes"];
         assert_eq!(modes["currentModeId"], MODE_BUILD);
         let ids: Vec<&str> = modes["availableModes"]
@@ -2722,6 +2752,99 @@ mod tests {
             .expect("server2 did not exit")
             .expect("join")
             .expect("loop");
+    }
+
+    #[tokio::test]
+    async fn session_list_load_delete_only_touch_acp_sessions() {
+        // 非 ACP 前缀的会话（TUI/WebUI 等）不能被宿主 list/load/delete 触及。
+        let foreign_id = dtcloud_code_core::session_store::new_session_id();
+        assert!(!foreign_id.starts_with(ACP_SESSION_PREFIX));
+        let foreign_msg = dtcloud_code_core::message::Message::user("foreign session data");
+        let append_id = foreign_id.clone();
+        tokio::task::spawn_blocking(move || {
+            dtcloud_code_core::session_store::append_message(&append_id, &foreign_msg)
+        })
+        .await
+        .expect("append task")
+        .expect("append foreign session");
+
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (server_read, mut server_write) = tokio::io::split(server);
+        let deps = test_deps();
+        let server_task = tokio::spawn(async move {
+            run_loop(BufReader::new(server_read), &mut server_write, deps).await
+        });
+        let (client_read, mut client_write) = tokio::io::split(client);
+        let mut lines = BufReader::new(client_read).lines();
+
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
+        )
+        .await;
+        assert_eq!(next_response(&mut lines).await["id"], 1);
+
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":2,"method":"session/list","params":{}}),
+        )
+        .await;
+        let listed = next_response(&mut lines).await;
+        assert!(
+            !listed["result"]["sessions"]
+                .as_array()
+                .expect("sessions")
+                .iter()
+                .any(|s| s["sessionId"] == foreign_id),
+            "session/list 不得泄露非 ACP 会话: {listed}"
+        );
+
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":3,"method":"session/load","params":{
+                "sessionId": foreign_id, "cwd": ".", "mcpServers": []
+            }}),
+        )
+        .await;
+        let load_err = next_response(&mut lines).await;
+        assert_eq!(load_err["error"]["code"], -32602);
+
+        send_line(
+            &mut client_write,
+            json!({"jsonrpc":"2.0","id":4,"method":"session/delete","params":{
+                "sessionId": foreign_id
+            }}),
+        )
+        .await;
+        let delete_err = next_response(&mut lines).await;
+        assert_eq!(delete_err["error"]["code"], -32602);
+
+        let check_id = foreign_id.clone();
+        let remaining = tokio::task::spawn_blocking(move || {
+            dtcloud_code_core::session_store::load_session(&check_id)
+        })
+        .await
+        .expect("load task")
+        .expect("load foreign");
+        assert!(
+            !remaining.is_empty(),
+            "非 ACP 会话不得被 session/delete 删除"
+        );
+
+        drop(client_write);
+        drop(lines);
+        timeout(Duration::from_secs(10), server_task)
+            .await
+            .expect("server did not exit")
+            .expect("join")
+            .expect("loop");
+
+        // 清理测试造的外来会话，避免污染共享测试库。
+        let clean_id = foreign_id;
+        let _ = tokio::task::spawn_blocking(move || {
+            dtcloud_code_core::session_store::delete_session(&clean_id)
+        })
+        .await;
     }
 
     #[test]

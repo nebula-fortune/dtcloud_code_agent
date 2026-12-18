@@ -227,6 +227,9 @@ ACP = JSON-RPC 2.0，宿主是 client、我们是 agent（**方向与 MCP 相反
   `session/set_model`、`session/set_mode`（热重建 gate/文件/网络沙箱并发
   `current_mode_update`）、`session/set_config_option`（model/mode）。只暴露 plan/build，
   不向宿主开放 yolo/never。
+- **会话数据边界**：ACP 自建会话 id 带 `acp-` 前缀；`session/list` 只列 ACP 会话，
+  `session/load|resume|delete` 拒绝非 ACP 会话，避免宿主触及其他入口共用
+  `sessions.db` 的会话。
 - **未做/边界**：`session/fork`、`session/close`、`additionalDirectories` 与宿主侧
   `fs/*`/`terminal/*` 不在范围；`session/new` 的 `cwd` 仍以进程启动目录为准（仅记录
   警告），Orca 实际以工作区为进程 cwd 拉起。真实宿主联调（S5）与 Orca canonical
