@@ -10,18 +10,19 @@
 //! 尾部 `/**` 等价于「该目录及所有子目录」（即目录前缀，唯一支持的通配
 //! 形态）；其他通配符一律 fail-closed 不匹配——宽松解释只会放大信任面。
 
+use sha2::Digest;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// 不受信工作区的降级提示文案（启动日志一次性输出）。
-pub const UNTRUSTED_NOTICE_TEXT: &str = "🔒 项目设置未受信：项目级 hooks / MCP / skills 已停用（用户级配置不受影响）。运行 `dtcode trust add` 信任当前目录。";
+pub const UNTRUSTED_NOTICE_TEXT: &str = "🔒 项目设置未受信：项目级 hooks / MCP / skills / 自定义代理已停用（用户级配置不受影响）。运行 `dtcode trust add` 信任当前目录。";
 
 /// 路径已受信、但项目可执行内容与授权时不一致时的提示。
 ///
 /// 这是内容绑定带来的**预期行为**：路径信任只说明「愿意在这个目录里跑东西」，
 /// 不说明「愿意跑此刻这份内容」。`git pull` / 分支切换都会改内容，所以必须
 /// 重新授权一次。
-pub const CONTENT_CHANGED_NOTICE_TEXT: &str = "🔒 项目可执行内容已变更（hooks / skills 与授权时不同）：项目级 hooks / MCP / skills 已停用。确认无误后运行 `dtcode trust add` 重新授权当前内容。";
+pub const CONTENT_CHANGED_NOTICE_TEXT: &str = "🔒 项目可执行内容已变更（与授权时不同）：项目级 hooks / MCP / skills / 自定义代理已停用。确认无误后运行 `dtcode trust add` 重新授权当前内容。";
 
 /// 工作区信任状态。
 ///
@@ -50,6 +51,7 @@ pub enum TrustAddOutcome {
 
 static UNTRUSTED_NOTICE: OnceLock<()> = OnceLock::new();
 static CONTENT_CHANGED_NOTICE: OnceLock<()> = OnceLock::new();
+static CONFIG_GATE_NOTICE: OnceLock<()> = OnceLock::new();
 
 /// 读取用户级 `[workspace].trusted_paths`。
 ///
@@ -102,7 +104,8 @@ pub fn path_is_trusted(workspace: &Path, entries: &[String]) -> bool {
         .any(|entry| workspace.starts_with(normalize(&entry)))
 }
 
-/// 项目**可执行内容**的指纹：项目级 hooks 与项目 skills 的 SKILL.md。
+/// 项目**可执行内容**的指纹（v2）：项目配置、hooks、skills、commands、
+/// 自定义代理与 AGENTS.md。
 ///
 /// 路径信任只说明「愿意在这个目录里跑东西」，不说明「愿意跑此刻这份内容」。
 /// `git pull`、切换分支、`git checkout` 都会在不改变路径的前提下换掉内容——
@@ -110,15 +113,109 @@ pub fn path_is_trusted(workspace: &Path, entries: &[String]) -> bool {
 ///
 /// 摘要输入是**规范化**的：文件按相对路径排序后逐个喂入「路径 + 内容」，
 /// 缺失的文件以 `absent` 参与摘要，保证「删掉 hooks.json」也会改变指纹。
+///
+/// v2（15.0a / D-03）在 v1（hooks + skills）基础上扩面：`dtcloud-code.toml`
+/// 现在能携带权限/provider/插件等敏感段、项目 commands 与 `.dtcloud-code/
+/// agents/*.md` 是可执行声明、AGENTS.md 是注入上下文的内容——它们都进了
+/// 「授权的是此刻这份内容」的范围。旧指纹按 v1 语义迁移，见
+/// [`trust_status_with_fingerprints`]。
 #[must_use]
 pub fn project_surface_fingerprint(workspace: &Path) -> String {
     use sha2::{Digest, Sha256};
 
     let mut hasher = Sha256::new();
-    hasher.update(b"dtcode-project-surface-v1\0");
+    hasher.update(b"dtcode-project-surface-v2\0");
+
+    // 项目配置与仓库说明：dtcloud-code.toml 携带敏感段，AGENTS.md 注入上下文。
+    hash_optional_file(
+        &mut hasher,
+        b"config\0",
+        &workspace.join("dtcloud-code.toml"),
+    );
+    hash_optional_file(&mut hasher, b"agents_md\0", &workspace.join("AGENTS.md"));
 
     // 项目 hooks
-    hasher.update(b"hooks\0");
+    hash_optional_file(
+        &mut hasher,
+        b"hooks\0",
+        &workspace.join(".dtcloud-code").join("hooks.json"),
+    );
+
+    // 目录面：skills / commands / 自定义代理。递归收全部文件，按相对路径
+    // 排序消除目录序影响；目录不存在时整体以空集参与摘要。
+    hash_dir_files(
+        &mut hasher,
+        b"skill\0",
+        &workspace.join(".dtcloud-code").join("skills"),
+        workspace,
+    );
+    hash_dir_files(
+        &mut hasher,
+        b"command\0",
+        &workspace.join(".dtcloud-code").join("commands"),
+        workspace,
+    );
+    hash_dir_files(
+        &mut hasher,
+        b"agent\0",
+        &workspace.join(".dtcloud-code").join("agents"),
+        workspace,
+    );
+
+    format!("{:x}", hasher.finalize())
+}
+
+/// 单个可选文件进摘要：存在喂「present + 内容」，缺失喂 `absent`。
+fn hash_optional_file(hasher: &mut sha2::Sha256, tag: &[u8], path: &Path) {
+    hasher.update(tag);
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            hasher.update(b"present\0");
+            hasher.update(&bytes);
+        }
+        Err(_) => hasher.update(b"absent\0"),
+    }
+}
+
+/// 递归收集 `dir` 下的全部普通文件，按相对路径排序后逐个进摘要。
+fn hash_dir_files(hasher: &mut sha2::Sha256, tag: &[u8], dir: &Path, workspace: &Path) {
+    fn collect(dir: &Path, workspace: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect(&path, workspace, out);
+            } else if let Ok(bytes) = std::fs::read(&path) {
+                let rel = path
+                    .strip_prefix(workspace)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push((rel, bytes));
+            }
+        }
+    }
+
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    collect(dir, workspace, &mut files);
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    for (rel, bytes) in files {
+        hasher.update(tag);
+        hasher.update(rel.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(&bytes);
+    }
+}
+
+/// v1 指纹（hooks + 项目 skills 的 SKILL.md），仅供旧授权迁移时复算。
+/// 新授权一律写 [`project_surface_fingerprint`]（v2）。
+fn project_surface_fingerprint_v1(workspace: &Path) -> String {
+    use sha2::{Digest, Sha256};
+
+    let mut hasher = Sha256::new();
+    hasher.update(b"dtcode-project-surface-v1\0");
     match std::fs::read(workspace.join(".dtcloud-code").join("hooks.json")) {
         Ok(bytes) => {
             hasher.update(b"present\0");
@@ -126,8 +223,6 @@ pub fn project_surface_fingerprint(workspace: &Path) -> String {
         }
         Err(_) => hasher.update(b"absent\0"),
     }
-
-    // 项目 skills（每个子目录一个 SKILL.md），按相对路径排序消除目录序影响
     let skills_dir = workspace.join(".dtcloud-code").join("skills");
     let mut skills: Vec<(String, Vec<u8>)> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&skills_dir) {
@@ -151,7 +246,6 @@ pub fn project_surface_fingerprint(workspace: &Path) -> String {
         hasher.update(b"\0");
         hasher.update(&bytes);
     }
-
     format!("{:x}", hasher.finalize())
 }
 
@@ -212,6 +306,13 @@ pub fn trusted_fingerprints() -> std::collections::BTreeMap<String, String> {
     read_fingerprints()
 }
 
+/// 指纹库键：规范化后的工作区路径字符串（生产写入与跨 crate 测试构造库时
+/// 都用它，保证键形一致）。
+#[must_use]
+pub fn fingerprint_store_key(workspace: &Path) -> String {
+    normalize(workspace).to_string_lossy().to_string()
+}
+
 /// 完全可注入的判定内核：路径表与指纹库都由调用方提供。
 ///
 /// 闸门用它做**纯判定**，测试因此不必读写真实用户配置。
@@ -226,10 +327,21 @@ pub fn trust_status_with_fingerprints(
         return TrustStatus::Untrusted;
     }
     let key = normalized.to_string_lossy().to_string();
-    match fingerprints.get(&key) {
-        Some(stored) if *stored == project_surface_fingerprint(&normalized) => TrustStatus::Trusted,
-        _ => TrustStatus::ContentChanged,
+    let Some(stored) = fingerprints.get(&key) else {
+        // 指纹缺失（升级前信任过的老路径）fail-closed，要求重新授权一次。
+        return TrustStatus::ContentChanged;
+    };
+    if *stored == project_surface_fingerprint(&normalized) {
+        return TrustStatus::Trusted;
     }
+    // 15.0a 把指纹面从 v1（hooks + skills）扩到了 config/commands/agents/
+    // AGENTS.md。升级前授权的库里的都是 v1 值：复算 v1 对得上就视为内容未变、
+    // 信任延续（用户授权过的是那份 hooks/skills，它们确实没变）；扩出来的新面
+    // 借这次收口一并接管。库里的 v1 值在下次 `trust add` 重授权时升级为 v2。
+    if *stored == project_surface_fingerprint_v1(&normalized) {
+        return TrustStatus::Trusted;
+    }
+    TrustStatus::ContentChanged
 }
 
 /// 项目级可执行内容是否可以生效（hooks / MCP / skills 的共同闸门）。
@@ -365,6 +477,32 @@ pub fn note_blocked_once(status: TrustStatus) -> bool {
     }
 }
 
+/// 项目配置敏感段被忽略的一次性提示（15.0a 配置收口专用，与 hooks/MCP 的
+/// 通用提示分开计一次：这里点名被忽略的段，修法说明也不同）。
+///
+/// 返回 `true` 表示本次真的打印了（首次命中）。
+pub fn note_config_gate_once(status: TrustStatus, sections: &[&str]) -> bool {
+    if sections.is_empty() {
+        return false;
+    }
+    if CONFIG_GATE_NOTICE.set(()).is_err() {
+        return false;
+    }
+    let list = sections.join(", ");
+    match status {
+        TrustStatus::Untrusted => eprintln!(
+            "🔒 工作区不受信：项目 dtcloud-code.toml 的敏感段（{list}）已忽略，用户级配置不受影响。\
+             如需启用请用 `dtcode trust add` 信任当前工作区，或把这些设置写进用户级配置。"
+        ),
+        TrustStatus::ContentChanged => eprintln!(
+            "🔒 项目可执行内容已变更：项目 dtcloud-code.toml 的敏感段（{list}）已忽略。\
+             确认无误后运行 `dtcode trust add` 重新授权当前内容。"
+        ),
+        TrustStatus::Trusted => {}
+    }
+    true
+}
+
 /// 【MCP 过滤点】工作区未受信（或内容已变更）时项目级 mcpServers 不启用。
 ///
 /// `merged` 是 loader 把项目层（项目 TOML `[[mcp_servers]]` / `.dtcloud-code`
@@ -423,8 +561,9 @@ pub struct GatedMcpServers {
 ///
 /// - `mcp_servers`：沿用 [`gate_project_mcp_servers`]（不受信且项目层贡献过
 ///   条目时整体回落用户层；一次性提示也由它负责）。
-/// - `plugins`：不拦启动（把这一段纳入信任门是 Batch 15.0a 的范围），但同样
-///   按来源判定敏感变量权限。
+/// - `plugins`：loader 已在不受信时整段丢弃项目层条目（15.0a 配置收口，与
+///   `mcp_servers` 同门——2026-12-20 D-03 拍板），所以这里通常只见用户层条目；
+///   本函数保留同样的来源判定作为第二道防线。
 /// - 敏感变量权限：工作区受信则全部允许；否则只有用户文件层里原样存在的条目
 ///   允许。`user_layer` 读不到（`None`）时门控照旧跳过，但除受信工作区外一律
 ///   拿不到父进程凭据——证明不了来源就不给。
@@ -994,6 +1133,95 @@ mod tests {
         )
         .unwrap();
         assert_eq!(trust_status(&ws), TrustStatus::ContentChanged);
+
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    #[serial]
+    fn fingerprint_v2_covers_config_commands_agents_and_agents_md() {
+        // 15.0a 扩面：项目配置（携带敏感段）、项目 commands / agents（可执行
+        // 声明）与 AGENTS.md（上下文注入面）都必须进指纹——改任何一处都要让
+        // 授权失效。同时验证目录面递归收集。
+        let (home, _guard) = redirect_home("fp-v2");
+        let ws = home.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let base = project_surface_fingerprint(&ws);
+        std::fs::write(ws.join("dtcloud-code.toml"), "[permissions]\nallow = []\n").unwrap();
+        let with_config = project_surface_fingerprint(&ws);
+        assert_ne!(base, with_config, "dtcloud-code.toml 必须进指纹");
+
+        std::fs::write(ws.join("AGENTS.md"), "# agent rules").unwrap();
+        assert_ne!(
+            with_config,
+            project_surface_fingerprint(&ws),
+            "AGENTS.md 必须进指纹"
+        );
+
+        let after_md = project_surface_fingerprint(&ws);
+        let commands = ws.join(".dtcloud-code").join("commands");
+        std::fs::create_dir_all(&commands).unwrap();
+        std::fs::write(commands.join("deploy.md"), "deploy steps").unwrap();
+        assert_ne!(
+            after_md,
+            project_surface_fingerprint(&ws),
+            "项目 commands 必须进指纹"
+        );
+
+        let after_commands = project_surface_fingerprint(&ws);
+        let agents = ws.join(".dtcloud-code").join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("reviewer.md"), "review prompt").unwrap();
+        assert_ne!(
+            after_commands,
+            project_surface_fingerprint(&ws),
+            "项目 agents 必须进指纹"
+        );
+
+        let after_agents = project_surface_fingerprint(&ws);
+        std::fs::create_dir_all(agents.join("nested")).unwrap();
+        std::fs::write(agents.join("nested").join("deep.md"), "deep").unwrap();
+        assert_ne!(
+            after_agents,
+            project_surface_fingerprint(&ws),
+            "目录面应递归收集"
+        );
+
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    #[serial]
+    fn legacy_v1_fingerprint_still_grants_trust() {
+        // 升级迁移：库里存的是 v1 指纹（升级前 `trust add` 写入）时，只要
+        // v1 面（hooks + skills）的内容没变，信任延续；v1 面内的文件变了
+        // 照样 ContentChanged。库里 v1 值在下次重授权时升级为 v2。
+        let (home, _guard) = redirect_home("fp-v1-legacy");
+        let ws = home.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        assert_eq!(add_trusted_path(&ws).unwrap(), TrustAddOutcome::Added);
+        // add_trusted_path 现在写 v2；手工把库降级回 v1，模拟升级前的库。
+        let key = fingerprint_store_key(&ws);
+        let v1 = project_surface_fingerprint_v1(&ws);
+        write_fingerprint(&key, &v1).unwrap();
+        assert_eq!(trust_status(&ws), TrustStatus::Trusted, "v1 授权应延续");
+
+        // v1 面内的 hooks 变了 → ContentChanged。
+        let hooks = ws.join(".dtcloud-code").join("hooks.json");
+        std::fs::create_dir_all(hooks.parent().unwrap()).unwrap();
+        std::fs::write(&hooks, "{\"on\":\"x\"}").unwrap();
+        assert_eq!(trust_status(&ws), TrustStatus::ContentChanged);
+
+        // 重新授权把库升级到 v2；此后改 v2 扩面的文件（AGENTS.md）也会被发现。
+        assert_eq!(add_trusted_path(&ws).unwrap(), TrustAddOutcome::Refreshed);
+        assert_eq!(trust_status(&ws), TrustStatus::Trusted);
+        std::fs::write(ws.join("AGENTS.md"), "# changed rules").unwrap();
+        assert_eq!(
+            trust_status(&ws),
+            TrustStatus::ContentChanged,
+            "v2 授权后 AGENTS.md 变更必须被发现"
+        );
 
         std::fs::remove_dir_all(&home).ok();
     }
