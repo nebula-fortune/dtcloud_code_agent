@@ -230,6 +230,7 @@ async fn stdio_transport_round_trips_tool_call() {
             .collect(),
         call_timeout: std::time::Duration::from_secs(30),
         inherit_parent_env: false,
+        parent_secrets: false,
     };
     let transport = dtcloud_code_plugin::transport::stdio::StdioTransport::launch(&config)
         .await
@@ -331,6 +332,7 @@ async fn stdio_mcp_respects_call_timeout() {
         .collect(),
         call_timeout: std::time::Duration::from_secs(1),
         inherit_parent_env: false,
+        parent_secrets: false,
     };
     let transport = dtcloud_code_plugin::transport::stdio::StdioTransport::launch(&config)
         .await

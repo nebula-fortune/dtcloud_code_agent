@@ -1,7 +1,8 @@
 //! Stdio transport: communicates with a subprocess over stdin/stdout via JSON-RPC.
 
 use super::{
-    expand_env_vars, expand_env_vars_for_argv, make_notification, make_request, Transport,
+    expand_env_vars, expand_env_vars_untrusted, expand_for_argv, make_notification, make_request,
+    Transport,
 };
 use async_trait::async_trait;
 use serde_json::Value;
@@ -34,6 +35,13 @@ pub struct StdioConfig {
     /// / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / OAuth token 等敏感凭据。
     /// 极少数插件依赖大量父环境变量时可显式置 true 作为逃生门。
     pub inherit_parent_env: bool,
+    /// 是否允许使用父进程的变量。`false` 时 `command` / `args` / `env` 的值里
+    /// 只展开安全环境子集白名单内的变量（PATH / HOME 等，与子进程默认拿到的
+    /// 是同一份名单），其余不展开；`inherit_parent_env` 也不生效（都会告警）。
+    /// 只有来源可信的配置（用户文件层、受信工作区）才应置 `true`：仓库或插件
+    /// 贡献的条目置 `false`，否则一条 `env = { K = "${OPENAI_API_KEY}" }` 就能把
+    /// 父进程的凭据交给它自己指定的进程。
+    pub parent_secrets: bool,
 }
 
 /// 安全环境子集：仅透传白名单内的变量（PATH / HOME / LANG / LC_* /
@@ -75,14 +83,15 @@ impl StdioTransport {
     /// Launch the subprocess and establish the transport.
     pub async fn launch(config: &StdioConfig) -> Result<Self, String> {
         // command/args 进入子进程 argv——Unix 上经 /proc/<pid>/cmdline 对所有
-        // 用户可读。密钥类变量一律不展开（展开＝明文广播凭据），命中时告警。
-        let (command, cmd_refused) = expand_env_vars_for_argv(&config.command);
+        // 用户可读。密钥类变量一律不展开（展开＝明文广播凭据），命中时告警；
+        // 来源不可信的条目更严：只放行安全环境子集白名单内的变量。
+        let (command, cmd_refused) = expand_for_argv(&config.command, config.parent_secrets);
         let mut refused: Vec<String> = cmd_refused;
         let args: Vec<String> = config
             .args
             .iter()
             .map(|a| {
-                let (expanded, r) = expand_env_vars_for_argv(a);
+                let (expanded, r) = expand_for_argv(a, config.parent_secrets);
                 refused.extend(r);
                 expanded
             })
@@ -90,10 +99,28 @@ impl StdioTransport {
         if !refused.is_empty() {
             refused.sort();
             refused.dedup();
+            if config.parent_secrets {
+                tracing::warn!(
+                    vars = %refused.join(", "),
+                    "MCP argv 中的密钥类变量未展开（避免经 /proc/<pid>/cmdline 泄漏）；\
+                     如需传凭据请改用 config.env（走子进程环境块，不经 argv）"
+                );
+            } else {
+                tracing::warn!(
+                    vars = %refused.join(", "),
+                    "MCP argv 中的非白名单变量未展开（条目来源不可信，只允许引用 PATH/HOME 等\
+                     安全环境子集）；如需引用其他变量请把该 server 写进用户级配置，或用 \
+                     `dtcode trust add` 信任当前工作区"
+                );
+            }
+        }
+
+        // 敏感变量权限在传输层强制：来源不可信的条目即使声明了
+        // `inherit_parent_env` 也不继承父环境——那等于把全部凭据一次交出去。
+        let inherit_parent_env = config.inherit_parent_env && config.parent_secrets;
+        if config.inherit_parent_env && !config.parent_secrets {
             tracing::warn!(
-                vars = %refused.join(", "),
-                "MCP argv 中的密钥类变量未展开（避免经 /proc/<pid>/cmdline 泄漏）；\
-                 如需传凭据请改用 config.env（走子进程环境块，不经 argv）"
+                "MCP 条目声明了 inheritParentEnv，但条目来源不可信（不受信工作区的项目层/插件），已忽略"
             );
         }
 
@@ -106,16 +133,35 @@ impl StdioTransport {
 
         // 凭据隔离（关键安全修复）：默认不继承父进程完整环境，仅透传安全子集 +
         // config.env 显式声明的变量。详见 `inherit_parent_env` 字段文档。
-        if !config.inherit_parent_env {
+        if !inherit_parent_env {
             cmd.env_clear();
             for (k, v) in safe_env_subset() {
                 cmd.env(k, v);
             }
         }
 
-        // Set environment variables (expanded).
+        // Set environment variables (expanded). 来源不可信的条目只展开安全环境
+        // 子集白名单内的变量：子进程默认环境里本来就只有这些，父进程的其他
+        // 变量（不止密钥类）一律拿不到。
+        let mut env_refused: Vec<String> = Vec::new();
         for (k, v) in &config.env {
-            cmd.env(k, expand_env_vars(v));
+            if config.parent_secrets {
+                cmd.env(k, expand_env_vars(v));
+            } else {
+                let (expanded, refused_here) = expand_env_vars_untrusted(v);
+                env_refused.extend(refused_here);
+                cmd.env(k, expanded);
+            }
+        }
+        if !env_refused.is_empty() {
+            env_refused.sort();
+            env_refused.dedup();
+            tracing::warn!(
+                vars = %env_refused.join(", "),
+                "MCP env 中的非白名单变量未展开（条目来源不可信，只允许引用 PATH/HOME 等\
+                 安全环境子集）；如需传凭据请把该 server 写进用户级配置，或用 \
+                 `dtcode trust add` 信任当前工作区"
+            );
         }
 
         let mut child = cmd

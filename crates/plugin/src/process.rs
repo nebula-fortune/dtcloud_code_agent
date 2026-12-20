@@ -37,12 +37,17 @@ impl McpProcessManager {
     }
 
     /// 启动一个 MCP 服务器并注册其工具。
+    ///
+    /// `parent_secrets`：该条目的来源是否可信到可以拿到父进程的敏感变量——
+    /// 调用方按工作区信任状态与条目来源算出（`dtcloud_code_config::trust::
+    /// gate_mcp_servers`），拿不准就传 `false`。
     pub async fn spawn(
         &mut self,
         name: &str,
         command: &str,
         args: &[String],
         env: &HashMap<String, String>,
+        parent_secrets: bool,
     ) -> Result<Vec<Arc<dyn Tool>>, String> {
         let config = StdioConfig {
             command: command.to_string(),
@@ -51,6 +56,7 @@ impl McpProcessManager {
             call_timeout: std::time::Duration::from_secs(30),
             // 安全默认：不继承父进程完整环境，详见 StdioConfig 字段文档。
             inherit_parent_env: false,
+            parent_secrets,
         };
 
         let transport = StdioTransport::launch(&config)

@@ -151,6 +151,29 @@ fn default_plugin_type() -> String {
     "stdio".to_string()
 }
 
+impl PluginEntry {
+    /// 转成运行期 MCP server 条目——`[[plugins]]` 与 `[[mcp_servers]]` 是同一
+    /// 运行时形态的两种写法。`trusted_read_only_tools` 不参与转换。
+    ///
+    /// 放在 config 而不是 CLI 装配面：CLI 与 Desktop 各有一套 MCP 装配，信任
+    /// 判定要逐条比对两段的条目，两边必须用同一份映射。
+    #[must_use]
+    pub fn to_mcp_server_entry(&self) -> McpServerEntry {
+        McpServerEntry {
+            name: self.name.clone(),
+            transport: self.r#type.clone(),
+            command: self.command.clone(),
+            args: self.args.clone(),
+            env: self.env.clone(),
+            url: self.url.clone(),
+            headers: self.headers.clone(),
+            call_timeout_seconds: self.call_timeout_seconds,
+            inherit_parent_env: self.inherit_parent_env,
+            oauth_client_id: None,
+        }
+    }
+}
+
 /// Hooks 配置段(对标参仓 AtomCode `hook/config_loader::HooksConfig` 軚量子集).
 ///
 /// 档A 軚量只接 `hooks` 列表(对标参仓 `HooksConfig.hooks`);参仓另有
