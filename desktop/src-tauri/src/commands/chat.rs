@@ -137,12 +137,17 @@ pub async fn chat_send(
             help
         } else {
             match dtcloud_code_permission::parse_mode_command(args) {
+                // 桌面端的模式事实源是前端的模式选择器（每条 chat_send 都显式带
+                // mode），后端没有可被 `/mode` 修改的状态——此前这里打印「已切换」
+                // 是谎报。如实指引到 UI；模式对应的 gate/沙箱在每轮 turn 装配时
+                // 按显式 mode 参数生效（15.0c 起 plan=只读门+只读沙箱）。
                 Ok(Some(preset)) => format!(
-                    "✅ 模式已切换 → **{}** ({}) + ({}) — {}",
+                    "ℹ️ 桌面端请用**界面的模式选择器**切换模式（当前命令不做切换）。\n\
+                     目标模式 **{}**：{} + {}。\n\
+                     切换后下一轮 turn 生效：plan = 只读沙箱 + 权限门只放行读操作。",
                     preset.name,
                     sandbox_zh(preset.sandbox),
                     approval_zh(preset.approval),
-                    preset.desc
                 ),
                 Ok(None) => help,
                 Err(msg) => msg,
@@ -381,8 +386,12 @@ async fn run_local_turn(
         let map = state.runtime.lock().await;
         super::runtime_registry::worktree_path(&map, &turn_session).map(Arc::new)
     };
-    let registry = match session_root {
-        Some(root) => super::agent_components::registry_for_root(state, Some(root)).await?,
+    // 全量注册表：plan 模式只过滤顶层工具面（见下），子代理能力仍挂全量——
+    // 与 serve 一致，plan 的只读约束靠继承的只读沙箱/权限门与提示词兜底。
+    let full_registry = match session_root.as_ref() {
+        Some(root) => {
+            super::agent_components::registry_for_root(state, Some(Arc::clone(root))).await?
+        }
         None => state
             .registry
             .lock()
@@ -392,9 +401,11 @@ async fn run_local_turn(
     };
     let registry = if plan_mode {
         // 评审 C2②：白名单下沉 core::plan，与 serve plan preset 同一事实源。
-        Arc::new(dtcloud_code_core::plan::build_read_only_registry(&registry))
+        Arc::new(dtcloud_code_core::plan::build_read_only_registry(
+            &full_registry,
+        ))
     } else {
-        registry
+        Arc::clone(&full_registry)
     };
     let session_id = state.session_id.lock().await.clone();
 
@@ -460,7 +471,7 @@ async fn run_local_turn(
         verify: Default::default(),
     };
 
-    let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config)
+    let mut agent = dtcloud_code_core::agent::Agent::new(provider.clone(), registry, agent_config)
         .with_chunk_sender(tx);
 
     // 思考程度：核心层 ReasoningEffort 只有 Low/Medium/High，前端用 "max" 复用 High。
@@ -481,18 +492,48 @@ async fn run_local_turn(
         super::runtime_registry::begin_turn_with(&mut map, &session_id, agent_cancel);
     }
 
-    // 设置沙箱
-    let cwd = std::env::current_dir()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| ".".into());
-    let sandbox = dtcloud_code_permission::Sandbox::from_config(&cwd, &[], &[], &[]).with_mode(
-        if plan_mode {
-            dtcloud_code_permission::SandboxMode::ReadOnly
-        } else {
-            dtcloud_code_permission::SandboxMode::WorkspaceWrite
-        },
-    );
-    agent = agent.with_sandbox(Some(Arc::new(sandbox)));
+    // 沙箱 + 权限门 + 网络沙箱（15.0c 桌面 parity）。
+    //
+    // 与 CLI/serve 走同一份 `permission::assembly` builder、同一套默认轴：
+    // - 沙箱根与会话工作根同源（`turn_sandbox`）：worktree 会话用 worktree 根
+    //   （此前 Registry 用 worktree 根、Sandbox 用进程 cwd，两根不一致）；
+    // - `[sandbox]` / `[network]` / `[permissions]` 配置首次在桌面端生效；
+    // - plan 模式对齐 serve 的 plan preset（只读沙箱 + Untrusted 审批），
+    //   build 模式用默认轴（WorkspaceWrite + config）；
+    // - 桌面端没有交互 approver：Ask 一律 fail-closed（与 serve 一致）——
+    //   这是行为变化：此前桌面端完全不过 gate，连 [permissions].deny 都不生效。
+    let sandbox_mode = if plan_mode {
+        dtcloud_code_permission::SandboxMode::ReadOnly
+    } else {
+        dtcloud_code_permission::SandboxMode::default()
+    };
+    let approval_policy = if plan_mode {
+        dtcloud_code_permission::ApprovalPolicy::Untrusted
+    } else {
+        dtcloud_code_permission::ApprovalPolicy::default()
+    };
+    agent = agent.with_sandbox(super::agent_components::turn_sandbox(
+        &current_cfg,
+        session_root.as_ref().map(|root| root.as_path()),
+        sandbox_mode,
+    ));
+    agent = agent.with_network_sandbox(dtcloud_code_permission::assembly::build_network_sandbox(
+        &current_cfg,
+        sandbox_mode,
+    ));
+    if let Some(gate) = dtcloud_code_permission::assembly::build_permission_gate(
+        &current_cfg,
+        false,
+        approval_policy,
+        sandbox_mode,
+    ) {
+        agent = agent.with_permission_gate_arc(Some(gate));
+    }
+    // 子代理能力（serve 同款）：子代理继承父 gate/沙箱（core::subagent），
+    // registry 用 plan 过滤前的全量（plan 的只读约束对子代理由继承的只读
+    // 沙箱/权限门兜底）。此前桌面端的 subagent 工具只会报 "no provider
+    // configured"——能力从未接上。
+    agent = agent.with_subagent_capability(provider.clone(), Arc::clone(&full_registry));
 
     // 启动事件转发（并行于 agent.run）
     let app_fwd = app.clone();

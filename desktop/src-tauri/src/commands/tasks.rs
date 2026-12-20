@@ -163,6 +163,30 @@ pub async fn task_create(app: AppHandle, title: String, prompt: String) -> Resul
         let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config)
             .with_chunk_sender(tx);
 
+        // 沙箱 + 权限门 + 网络沙箱（15.0c 桌面 parity）：任务 agent 此前**完全
+        // 没有**沙箱与权限门——所有路径无约束。对齐 chat build 模式的默认轴
+        // （WorkspaceWrite + config `[permissions]`），桌面端无交互 approver，
+        // Ask fail-closed。
+        let config = dtcloud_code_config::loader::load_or_auto(None);
+        agent = agent.with_sandbox(super::agent_components::turn_sandbox(
+            &config,
+            None,
+            dtcloud_code_permission::SandboxMode::default(),
+        ));
+        agent =
+            agent.with_network_sandbox(dtcloud_code_permission::assembly::build_network_sandbox(
+                &config,
+                dtcloud_code_permission::SandboxMode::default(),
+            ));
+        if let Some(gate) = dtcloud_code_permission::assembly::build_permission_gate(
+            &config,
+            false,
+            dtcloud_code_permission::ApprovalPolicy::default(),
+            dtcloud_code_permission::SandboxMode::default(),
+        ) {
+            agent = agent.with_permission_gate_arc(Some(gate));
+        }
+
         // 转发事件
         let app_fwd = app_clone.clone();
         let fwd_id = task_id.clone();

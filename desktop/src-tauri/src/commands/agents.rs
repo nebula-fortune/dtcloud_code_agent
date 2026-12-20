@@ -5,7 +5,6 @@ use crate::commands::agent_components::build_agent_components;
 use crate::commands::state::AppState;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -299,12 +298,28 @@ pub async fn subagent_run(app: AppHandle, agent_name: String, task: String) -> R
     let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config)
         .with_chunk_sender(tx);
 
-    // 只读沙箱（子 Agent 默认只读）
-    let cwd = std::env::current_dir()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| ".".into());
-    let sandbox = dtcloud_code_permission::Sandbox::from_config(&cwd, &[], &[], &[]);
-    agent = agent.with_sandbox(Some(Arc::new(sandbox)));
+    // 只读沙箱 + 权限门（15.0c 桌面 parity）：与 CLI/serve 同一份
+    // `permission::assembly` builder，读 `[sandbox]` / `[permissions]` 配置
+    // （此前硬编码进程 cwd + 空列表，配置边界失效）。桌面端无交互 approver，
+    // Ask 一律 fail-closed；depth 0 不给子代理能力。
+    let config = dtcloud_code_config::loader::load_or_auto(None);
+    agent = agent.with_sandbox(super::agent_components::turn_sandbox(
+        &config,
+        None,
+        dtcloud_code_permission::SandboxMode::ReadOnly,
+    ));
+    agent = agent.with_network_sandbox(dtcloud_code_permission::assembly::build_network_sandbox(
+        &config,
+        dtcloud_code_permission::SandboxMode::ReadOnly,
+    ));
+    if let Some(gate) = dtcloud_code_permission::assembly::build_permission_gate(
+        &config,
+        false,
+        dtcloud_code_permission::ApprovalPolicy::Untrusted,
+        dtcloud_code_permission::SandboxMode::ReadOnly,
+    ) {
+        agent = agent.with_permission_gate_arc(Some(gate));
+    }
 
     // 转发事件
     let app_fwd = app.clone();
