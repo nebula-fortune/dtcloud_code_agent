@@ -2,6 +2,7 @@
 
 pub mod approver;
 pub mod arity;
+pub mod assembly;
 pub mod bash_safety;
 pub mod dangerous_commands;
 mod gate;
