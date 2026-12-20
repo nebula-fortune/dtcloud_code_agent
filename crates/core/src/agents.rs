@@ -70,18 +70,20 @@ pub fn load_all() -> Vec<AgentDeclaration> {
     match std::env::current_dir() {
         Ok(cwd) => {
             let entries = dtcloud_code_config::trust::trusted_paths();
-            load_all_gated(global_dir.as_deref(), Some(&cwd), &entries).0
+            let fingerprints = dtcloud_code_config::trust::trusted_fingerprints();
+            load_all_gated_with(global_dir.as_deref(), Some(&cwd), &entries, &fingerprints).0
         }
-        Err(_) => load_all_gated(global_dir.as_deref(), None, &[]).0,
+        Err(_) => load_all_gated_with(global_dir.as_deref(), None, &[], &Default::default()).0,
     }
 }
 
 /// 信任门控后的发现内核（[`load_all`] 的可测版本，注入 global_dir/workspace/
 /// 受信路径快照，避免耦合进程 HOME / cwd）。返回 (声明列表, 项目层是否被拦)。
-fn load_all_gated(
+fn load_all_gated_with(
     global_dir: Option<&Path>,
     workspace: Option<&Path>,
     trusted_entries: &[String],
+    fingerprints: &std::collections::BTreeMap<String, String>,
 ) -> (Vec<AgentDeclaration>, bool) {
     let mut declarations: Vec<AgentDeclaration> = Vec::new();
     let load_dir = |dir: &Path, source: AgentSource, out: &mut Vec<AgentDeclaration>| {
@@ -138,20 +140,34 @@ fn load_all_gated(
     if let Some(dir) = global_dir {
         load_dir(dir, AgentSource::Global, &mut declarations);
     }
-    let mut project_gated = false;
+    // 项目层是「不可信仓库内容可触达的 system prompt 注入面」，与 hooks 同一
+    // 信任模型：路径 + 内容指纹双判（15.0a——此前只判路径，授权过的仓库一次
+    // pull 换掉 agent 声明也不会被发现）。指纹面包含 agents 目录本身
+    // （`trust::project_surface_fingerprint` v2）。
+    let mut project_gate: Option<dtcloud_code_config::trust::TrustStatus> = None;
     if let Some(ws) = workspace {
         let project_dir = ws.join(".dtcloud-code").join("agents");
-        if project_dir.exists() && !dtcloud_code_config::trust::path_is_trusted(ws, trusted_entries)
-        {
-            project_gated = true;
+        let status = dtcloud_code_config::trust::trust_status_with_fingerprints(
+            ws,
+            trusted_entries,
+            fingerprints,
+        );
+        if project_dir.exists() && status != dtcloud_code_config::trust::TrustStatus::Trusted {
+            project_gate = Some(status);
         } else {
             load_dir(&project_dir, AgentSource::Project, &mut declarations);
         }
     }
-    if project_gated {
-        dtcloud_code_config::trust::note_untrusted_once();
+    match project_gate {
+        Some(dtcloud_code_config::trust::TrustStatus::ContentChanged) => {
+            dtcloud_code_config::trust::note_content_changed_once();
+        }
+        Some(_) => {
+            dtcloud_code_config::trust::note_untrusted_once();
+        }
+        None => {}
     }
-    (declarations, project_gated)
+    (declarations, project_gate.is_some())
 }
 
 /// 代理名校验：与桌面 `commands/agents.rs::validate_agent_name` 同规则——
@@ -298,7 +314,8 @@ mod tests {
     fn builtin_role_names_are_rejected_at_discovery() {
         let agents_dir = tempfile::TempDir::new().expect("temp dir");
         write_md(agents_dir.path(), "reviewer", "shadow attempt");
-        let (declarations, _gated) = load_all_gated(Some(agents_dir.path()), None, &[]);
+        let (declarations, _gated) =
+            load_all_gated_with(Some(agents_dir.path()), None, &[], &Default::default());
         assert!(
             declarations.iter().all(|d| d.name != "reviewer"),
             "builtin shadowing must be skipped: {declarations:?}"
@@ -317,22 +334,48 @@ mod tests {
         write_md(global_agents.path(), "global-agent", "Global prompt.");
 
         // cwd 不受信（trusted_entries 为空）→ 项目层排除 + 拦截标记。
-        let (declarations, gated) =
-            load_all_gated(Some(global_agents.path()), Some(ws.path()), &[]);
+        let (declarations, gated) = load_all_gated_with(
+            Some(global_agents.path()),
+            Some(ws.path()),
+            &[],
+            &Default::default(),
+        );
         assert!(gated, "project layer must be flagged as gated");
         assert!(declarations.iter().all(|d| d.name != "project-agent"));
         assert!(declarations.iter().any(|d| d.name == "global-agent"));
 
-        // cwd 受信（trust 规则见 config/src/trust.rs：trusted_entries 含 cwd
-        // 前缀）→ 项目层生效并覆盖全局同名。
-        let cwd_str = ws.path().to_string_lossy().to_string();
-        let (declarations, gated) = load_all_gated(
+        // cwd 受信且内容与授权一致（指纹库含 v2 指纹）→ 项目层生效。
+        let entries = vec![format!("{}/**", ws.path().to_string_lossy())];
+        let key = dtcloud_code_config::trust::fingerprint_store_key(ws.path());
+        let mut fingerprints = std::collections::BTreeMap::new();
+        fingerprints.insert(
+            key,
+            dtcloud_code_config::trust::project_surface_fingerprint(ws.path()),
+        );
+        let (declarations, gated) = load_all_gated_with(
             Some(global_agents.path()),
             Some(ws.path()),
-            &[format!("{cwd_str}/**")],
+            &entries,
+            &fingerprints,
         );
         assert!(!gated);
         assert!(declarations.iter().any(|d| d.name == "project-agent"));
+
+        // 路径受信但内容与授权时不同（指纹对不上，比如授权后改了 agent 声明）
+        // → 同样拦截。这是 15.0a 补上的洞：此前只判路径。
+        let mut stale = std::collections::BTreeMap::new();
+        stale.insert(
+            dtcloud_code_config::trust::fingerprint_store_key(ws.path()),
+            "stale-fingerprint".to_string(),
+        );
+        let (declarations, gated) = load_all_gated_with(
+            Some(global_agents.path()),
+            Some(ws.path()),
+            &entries,
+            &stale,
+        );
+        assert!(gated, "content change after authorization must gate");
+        assert!(declarations.iter().all(|d| d.name != "project-agent"));
     }
 
     #[test]
@@ -342,11 +385,17 @@ mod tests {
         write_md(global_agents.path(), "dual", "Global prompt.");
         write_md(&project_agents_dir(ws.path()), "dual", "Project prompt.");
 
-        let cwd_str = ws.path().to_string_lossy().to_string();
-        let (declarations, _) = load_all_gated(
+        let entries = vec![format!("{}/**", ws.path().to_string_lossy())];
+        let mut fingerprints = std::collections::BTreeMap::new();
+        fingerprints.insert(
+            dtcloud_code_config::trust::fingerprint_store_key(ws.path()),
+            dtcloud_code_config::trust::project_surface_fingerprint(ws.path()),
+        );
+        let (declarations, _) = load_all_gated_with(
             Some(global_agents.path()),
             Some(ws.path()),
-            &[format!("{cwd_str}/**")],
+            &entries,
+            &fingerprints,
         );
         let dual = declarations
             .iter()
