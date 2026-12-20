@@ -97,42 +97,71 @@ pub async fn registry_for_root(
 }
 
 /// 启动 MCP 服务器并将其工具注册到 Registry。
+///
+/// 与 CLI 装配面（`plugin_tools::connect`）走同一个信任闸门
+/// `trust::gate_mcp_servers`：不受信工作区里项目层贡献的 `mcp_servers` 不启动，
+/// 每条 server 自带「能否使用父进程敏感变量」的判定。此前这里直接拿合并后的
+/// 配置启动——桌面端打开一个不受信的仓库，仓库配置里声明的命令就会跑起来，
+/// `env` 里的 `${OPENAI_API_KEY}` 也会原样展开交给它。
 async fn register_mcp_tools(
     mcp_manager: &Mutex<dtcloud_code_plugin::process::McpProcessManager>,
     registry: &mut dtcloud_code_core::tool::Registry,
 ) {
-    let config = dtcloud_code_config::loader::load_or_auto(None);
-    let mut mcp_servers = config.mcp_servers.clone();
-
-    // 合并 config.toml 中的 plugins 为 MCP servers
-    for plugin in &config.plugins {
-        if plugin.r#type == "stdio"
-            && !plugin.command.is_empty()
-            && !mcp_servers.iter().any(|s| s.name == plugin.name)
-        {
-            mcp_servers.push(dtcloud_code_config::McpServerEntry {
-                name: plugin.name.clone(),
-                transport: "stdio".to_string(),
-                command: plugin.command.clone(),
-                args: plugin.args.clone(),
-                env: plugin.env.clone(),
-                url: plugin.url.clone(),
-                headers: plugin.headers.clone(),
-                call_timeout_seconds: plugin.call_timeout_seconds,
-                inherit_parent_env: plugin.inherit_parent_env,
-                oauth_client_id: None,
-            });
+    // 配置、用户层、信任列表都是同步文件读取，整体放 spawn_blocking。
+    let gated = tokio::task::spawn_blocking(|| {
+        let config = dtcloud_code_config::loader::load_or_auto(None);
+        let user_layer = dtcloud_code_config::loader::load_user_layer();
+        let status = std::env::current_dir().map_or(
+            dtcloud_code_config::trust::TrustStatus::Untrusted,
+            |cwd| {
+                dtcloud_code_config::trust::trust_status_with(
+                    &cwd,
+                    &dtcloud_code_config::trust::trusted_paths(),
+                )
+            },
+        );
+        dtcloud_code_config::trust::gate_mcp_servers(status, &config, Some(&user_layer))
+    })
+    .await;
+    let gated = match gated {
+        Ok(gated) => gated,
+        Err(error) => {
+            eprintln!("[mcp] 信任门控装配失败，本次不启动任何 MCP server: {error}");
+            return;
         }
-    }
+    };
 
-    if mcp_servers.is_empty() {
+    // `[[plugins]]` 只接 stdio 形态，且不与 mcp_servers 重名（与既有行为一致）。
+    let server_names: std::collections::HashSet<String> = gated
+        .servers
+        .iter()
+        .map(|spec| spec.entry.name.clone())
+        .collect();
+    let specs: Vec<dtcloud_code_config::trust::McpServerSpec> = gated
+        .servers
+        .into_iter()
+        .chain(gated.plugins.into_iter().filter(|spec| {
+            spec.entry.transport == "stdio"
+                && !spec.entry.command.is_empty()
+                && !server_names.contains(&spec.entry.name)
+        }))
+        .collect();
+
+    if specs.is_empty() {
         return;
     }
 
     let mut manager = mcp_manager.lock().await;
-    for server in &mcp_servers {
+    for spec in &specs {
+        let server = &spec.entry;
         match manager
-            .spawn(&server.name, &server.command, &server.args, &server.env)
+            .spawn(
+                &server.name,
+                &server.command,
+                &server.args,
+                &server.env,
+                spec.parent_secrets,
+            )
             .await
         {
             Ok(tools) => {

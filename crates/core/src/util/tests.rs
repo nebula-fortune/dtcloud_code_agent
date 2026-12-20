@@ -355,6 +355,7 @@ fn redact_secrets_skips_already_redacted_env_values() {
 #[cfg(test)]
 mod safe_env_subset_tests {
     use super::*;
+    use crate::util::is_safe_env_var_name;
 
     #[test]
     fn safe_env_subset_only_includes_whitelisted_keys() {
@@ -374,6 +375,43 @@ mod safe_env_subset_tests {
             assert!(!k.is_empty());
             assert!(!v.is_empty());
         }
+        // 每个键至多出现一次，且都在白名单内。
+        let mut keys: Vec<&str> = subset.iter().map(|(k, _)| k.as_str()).collect();
+        keys.sort_unstable();
+        let before = keys.len();
+        keys.dedup();
+        assert_eq!(before, keys.len(), "白名单里两个变量同值时不应丢掉其中一个");
+        for k in keys {
+            assert!(is_safe_env_var_name(k), "{k} 应在白名单内");
+        }
+    }
+
+    #[test]
+    fn safe_env_var_name_is_the_whitelist() {
+        for name in ["PATH", "HOME", "LANG", "TZ", "TMPDIR"] {
+            assert!(is_safe_env_var_name(name), "{name} 应在白名单内");
+        }
+        for name in [
+            "OPENAI_API_KEY",
+            "DATABASE_URL",
+            "GITHUB_TOKEN",
+            "",
+            "PATH_EXTRA",
+        ] {
+            assert!(!is_safe_env_var_name(name), "{name} 不应在白名单内");
+        }
+        // Unix 上变量名区分大小写；Windows 上 `${Path}` 就是 PATH。
+        assert_eq!(is_safe_env_var_name("Path"), cfg!(windows));
+        // Windows 系统变量在 Windows 上属于白名单（node / PowerShell 没有它们
+        // 起不来），Unix 上不存在这些变量、也不属于。
+        assert_eq!(is_safe_env_var_name("SystemRoot"), cfg!(windows));
+        assert_eq!(
+            is_safe_env_var_name("SystemRoot".to_uppercase().as_str()),
+            cfg!(windows)
+        );
+        assert_eq!(is_safe_env_var_name("PATHEXT"), cfg!(windows));
+        assert_eq!(is_safe_env_var_name("APPDATA"), cfg!(windows));
+        assert_eq!(is_safe_env_var_name("USERPROFILE"), cfg!(windows));
     }
 }
 

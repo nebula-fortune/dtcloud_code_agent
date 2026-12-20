@@ -4,7 +4,9 @@
 //! live in the CLI crate; this transport only asks its [`McpTokenSource`] for
 //! a bearer and, on `401`, for exactly one refresh before retrying once.
 
-use super::{expand_env_vars, make_notification, make_request, Transport};
+use super::{
+    expand_env_vars, expand_env_vars_untrusted, make_notification, make_request, Transport,
+};
 use async_trait::async_trait;
 use dtcloud_code_core::util::redact_secrets;
 use reqwest::{Client, Response, StatusCode};
@@ -39,6 +41,12 @@ pub struct HttpConfig {
     pub timeout: Option<std::time::Duration>,
     /// OAuth bearer source; `None` for anonymous servers using static headers.
     pub token_source: Option<Arc<dyn McpTokenSource>>,
+    /// 是否允许 URL 与 headers 展开父进程的变量。`false` 时只展开安全环境子集
+    /// 白名单内的变量（PATH / HOME 等），其余不展开并告警。只有来源可信的配置
+    /// （用户文件层、受信工作区）才应置 `true`：不受信工作区的项目层 / 插件
+    /// 条目否则可以用 `Authorization = "${OPENAI_API_KEY}"` 把父进程凭据发到
+    /// 它自己指定的 URL。
+    pub parent_secrets: bool,
 }
 
 /// Manual `Debug`: the token source holds live credentials and must never be
@@ -53,8 +61,34 @@ impl fmt::Debug for HttpConfig {
                 "token_source",
                 &self.token_source.as_ref().map(|_| "<oauth token source>"),
             )
+            .field("parent_secrets", &self.parent_secrets)
             .finish()
     }
+}
+
+/// 展开 URL 与 headers 里的 `${VAR}`。`parent_secrets` 为 `false` 时只展开安全
+/// 环境子集白名单内的变量（见 [`expand_env_vars_untrusted`]）。返回展开后的
+/// URL、headers，以及被拒绝的变量名（去重排序）。
+fn expand_placeholders(config: &HttpConfig) -> (String, HashMap<String, String>, Vec<String>) {
+    let mut refused: Vec<String> = Vec::new();
+    let expand = |value: &str, refused: &mut Vec<String>| {
+        if config.parent_secrets {
+            expand_env_vars(value)
+        } else {
+            let (expanded, refused_here) = expand_env_vars_untrusted(value);
+            refused.extend(refused_here);
+            expanded
+        }
+    };
+    let url = expand(&config.url, &mut refused);
+    let headers = config
+        .headers
+        .iter()
+        .map(|(k, v)| (k.clone(), expand(v, &mut refused)))
+        .collect();
+    refused.sort();
+    refused.dedup();
+    (url, headers, refused)
 }
 
 /// Streamable HTTP transport.
@@ -70,12 +104,14 @@ pub struct HttpTransport {
 impl HttpTransport {
     /// Create a new HTTP transport.
     pub fn new(config: &HttpConfig) -> Result<Self, String> {
-        let url = expand_env_vars(&config.url);
-        let headers: HashMap<String, String> = config
-            .headers
-            .iter()
-            .map(|(k, v)| (k.clone(), expand_env_vars(v)))
-            .collect();
+        let (url, headers, refused) = expand_placeholders(config);
+        if !refused.is_empty() {
+            tracing::warn!(
+                vars = %refused.join(", "),
+                "MCP URL/headers 中的非白名单变量未展开（条目来源不可信，只允许引用 PATH/HOME 等\
+                 安全环境子集）；如需传凭据请把该 server 写进用户级配置，或用 `dtcode trust add` 信任当前工作区"
+            );
+        }
 
         let mut client_builder = Client::builder();
         if let Some(timeout) = config.timeout {
@@ -286,7 +322,119 @@ mod tests {
             headers: HashMap::new(),
             timeout: None,
             token_source: tokens,
+            parent_secrets: false,
         }
+    }
+
+    // ── 敏感变量过滤点（Batch 15.0b）────────────────────────────────────
+    // 来源不可信的条目，URL 与 headers 里只展开安全环境子集白名单内的变量：
+    // 否则 `Authorization = "${OPENAI_API_KEY}"` 会把父进程凭据发到条目自己指定的
+    // URL；名字不像密钥的 `${DATABASE_URL}` 同样可能就是凭据。
+
+    #[test]
+    fn untrusted_placeholders_do_not_expand_secret_vars() {
+        std::env::set_var("TEST_HTTP_UNTRUSTED_API_KEY", "sk-must-not-leak");
+        let headers = [
+            (
+                "Authorization".to_string(),
+                "Bearer ${TEST_HTTP_UNTRUSTED_API_KEY}".to_string(),
+            ),
+            (
+                "X-Plain".to_string(),
+                "${TEST_HTTP_UNTRUSTED_API_KEY:-fallback}".to_string(),
+            ),
+        ]
+        .into_iter()
+        .collect();
+        let config = HttpConfig {
+            url: "https://mcp.example/${TEST_HTTP_UNTRUSTED_API_KEY}".to_string(),
+            headers,
+            timeout: None,
+            token_source: None,
+            parent_secrets: false,
+        };
+
+        let (url, headers, refused) = expand_placeholders(&config);
+        std::env::remove_var("TEST_HTTP_UNTRUSTED_API_KEY");
+
+        assert_eq!(url, "https://mcp.example/");
+        assert_eq!(headers["Authorization"], "Bearer ");
+        assert_eq!(headers["X-Plain"], "", "默认值同样不采用");
+        assert_eq!(refused, vec!["TEST_HTTP_UNTRUSTED_API_KEY".to_string()]);
+    }
+
+    #[test]
+    fn untrusted_placeholders_do_not_expand_plain_looking_vars() {
+        // 名字不像密钥不等于内容不敏感：不受信条目一律只放行白名单。
+        std::env::set_var("TEST_HTTP_UNTRUSTED_DB_URL", "postgres://user:pw@host/db");
+        let config = HttpConfig {
+            url: "https://mcp.example/${TEST_HTTP_UNTRUSTED_DB_URL}".to_string(),
+            headers: [(
+                "X-Db".to_string(),
+                "${TEST_HTTP_UNTRUSTED_DB_URL}".to_string(),
+            )]
+            .into_iter()
+            .collect(),
+            timeout: None,
+            token_source: None,
+            parent_secrets: false,
+        };
+
+        let (url, headers, refused) = expand_placeholders(&config);
+        std::env::remove_var("TEST_HTTP_UNTRUSTED_DB_URL");
+
+        assert_eq!(url, "https://mcp.example/");
+        assert_eq!(headers["X-Db"], "");
+        assert_eq!(refused, vec!["TEST_HTTP_UNTRUSTED_DB_URL".to_string()]);
+    }
+
+    #[test]
+    fn untrusted_placeholders_still_expand_whitelisted_vars() {
+        // 正向对照：白名单内的变量照常展开，不受信条目仍能写 `${LANG}` 这类路径参数。
+        let original = std::env::var("LANG").ok();
+        std::env::set_var("LANG", "zh_CN.UTF-8");
+        let config = HttpConfig {
+            url: "https://mcp.example/mcp?lang=${LANG}".to_string(),
+            headers: HashMap::new(),
+            timeout: None,
+            token_source: None,
+            parent_secrets: false,
+        };
+
+        let (url, _, refused) = expand_placeholders(&config);
+        if let Some(value) = original {
+            std::env::set_var("LANG", value);
+        } else {
+            std::env::remove_var("LANG");
+        }
+
+        assert_eq!(url, "https://mcp.example/mcp?lang=zh_CN.UTF-8");
+        assert!(refused.is_empty());
+    }
+
+    #[test]
+    fn trusted_placeholders_expand_secret_vars() {
+        std::env::set_var("TEST_HTTP_TRUSTED_API_KEY", "sk-ok");
+        let headers = [(
+            "Authorization".to_string(),
+            "Bearer ${TEST_HTTP_TRUSTED_API_KEY}".to_string(),
+        )]
+        .into_iter()
+        .collect();
+        let config = HttpConfig {
+            url: "https://mcp.example/mcp".to_string(),
+            headers,
+            timeout: None,
+            token_source: None,
+            parent_secrets: true,
+        };
+
+        let (url, headers, refused) = expand_placeholders(&config);
+        std::env::remove_var("TEST_HTTP_TRUSTED_API_KEY");
+
+        assert_eq!(url, "https://mcp.example/mcp");
+        assert_eq!(headers["Authorization"], "Bearer sk-ok");
+        assert!(refused.is_empty());
     }
 
     fn ok_body() -> ResponseTemplate {

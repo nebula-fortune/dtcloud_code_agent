@@ -394,6 +394,87 @@ pub fn gate_project_mcp_servers(
     Some(user_layer.to_vec())
 }
 
+/// 一条待启动的 MCP server，以及它能否使用父进程的环境变量与已存凭据。
+#[derive(Debug, Clone, PartialEq)]
+pub struct McpServerSpec {
+    pub entry: crate::McpServerEntry,
+    /// `true` 才允许：`command` / `args` / `env` / headers / URL 里的 `${VAR}`
+    /// 展开父进程的全部变量（否则只展开安全环境子集白名单，PATH / HOME 等），
+    /// `inherit_parent_env` 生效，http 条目可以挂按名字解析的 OAuth 凭据。
+    /// 只有受信工作区的条目、或在用户文件层原样存在的条目才为 `true`：
+    /// 不受信工作区里的项目层 / 插件条目是仓库内容带来的，一条
+    /// `env = { K = "${OPENAI_API_KEY}" }` 就能把父进程的凭据交给它自己
+    /// 指定的进程。
+    pub parent_secrets: bool,
+}
+
+/// [`gate_mcp_servers`] 的结果：两段配置各自的待启动条目。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GatedMcpServers {
+    /// `[[mcp_servers]]` 段（已过 [`gate_project_mcp_servers`]）。
+    pub servers: Vec<McpServerSpec>,
+    /// `[[plugins]]` 段（经 [`crate::PluginEntry::to_mcp_server_entry`]）。
+    pub plugins: Vec<McpServerSpec>,
+}
+
+/// 【MCP 过滤点 + 敏感变量过滤点】按工作区信任状态算出应启动的 server，以及
+/// 每一条能否使用父进程的敏感变量（占位符展开、`inheritParentEnv`、OAuth
+/// 凭据）。CLI 与 Desktop 的装配面都走这里——两端的信任判定只此一份。
+///
+/// - `mcp_servers`：沿用 [`gate_project_mcp_servers`]（不受信且项目层贡献过
+///   条目时整体回落用户层；一次性提示也由它负责）。
+/// - `plugins`：不拦启动（把这一段纳入信任门是 Batch 15.0a 的范围），但同样
+///   按来源判定敏感变量权限。
+/// - 敏感变量权限：工作区受信则全部允许；否则只有用户文件层里原样存在的条目
+///   允许。`user_layer` 读不到（`None`）时门控照旧跳过，但除受信工作区外一律
+///   拿不到父进程凭据——证明不了来源就不给。
+///
+/// `status` / `user_layer` 由调用方提供（生产 = [`trust_status_with`] 与
+/// `crate::loader::load_user_layer`）：闸门保持纯函数，测试不读写真实用户配置。
+#[must_use]
+pub fn gate_mcp_servers(
+    status: TrustStatus,
+    config: &crate::Config,
+    user_layer: Option<&crate::Config>,
+) -> GatedMcpServers {
+    let trusted = status == TrustStatus::Trusted;
+    let spec = |entry: &crate::McpServerEntry, user_authored: bool| McpServerSpec {
+        parent_secrets: trusted || user_authored,
+        entry: entry.clone(),
+    };
+
+    let servers = match user_layer {
+        Some(user) => gate_project_mcp_servers(status, &config.mcp_servers, &user.mcp_servers)
+            .unwrap_or_else(|| config.mcp_servers.clone()),
+        None => config.mcp_servers.clone(),
+    };
+    let user_servers = user_layer.map_or(&[][..], |user| user.mcp_servers.as_slice());
+    let user_plugins: Vec<crate::McpServerEntry> = user_layer
+        .map(|user| {
+            user.plugins
+                .iter()
+                .map(crate::PluginEntry::to_mcp_server_entry)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    GatedMcpServers {
+        servers: servers
+            .iter()
+            .map(|entry| spec(entry, user_servers.contains(entry)))
+            .collect(),
+        plugins: config
+            .plugins
+            .iter()
+            .map(|plugin| {
+                let entry = plugin.to_mcp_server_entry();
+                let user_authored = user_plugins.contains(&entry);
+                spec(&entry, user_authored)
+            })
+            .collect(),
+    }
+}
+
 /// 绝对路径规范化：相对路径按 cwd 展开，尽量 `canonicalize`，再剥离
 /// Windows verbatim 前缀（否则 `\\?\C:\...` 永远匹配不上用户手写的
 /// `C:\...`）。
@@ -589,6 +670,145 @@ mod tests {
             inherit_parent_env: false,
             oauth_client_id: None,
         }
+    }
+
+    fn plugin_entry(name: &str, command: &str) -> crate::PluginEntry {
+        crate::PluginEntry {
+            name: name.to_string(),
+            r#type: "stdio".to_string(),
+            command: command.to_string(),
+            args: Vec::new(),
+            env: std::collections::HashMap::new(),
+            url: String::new(),
+            headers: std::collections::HashMap::new(),
+            call_timeout_seconds: None,
+            inherit_parent_env: false,
+            trusted_read_only_tools: Vec::new(),
+        }
+    }
+
+    fn config_with(
+        servers: Vec<McpServerEntry>,
+        plugins: Vec<crate::PluginEntry>,
+    ) -> crate::Config {
+        crate::Config {
+            mcp_servers: servers,
+            plugins,
+            ..crate::Config::default()
+        }
+    }
+
+    #[test]
+    fn plugin_entry_maps_to_runtime_server_entry() {
+        let mapped = plugin_entry("alpha", "alpha-server").to_mcp_server_entry();
+        assert_eq!(mapped.name, "alpha");
+        assert_eq!(mapped.transport, "stdio");
+        assert_eq!(mapped.command, "alpha-server");
+        assert_eq!(mapped.oauth_client_id, None);
+    }
+
+    // ── 敏感变量过滤点（Batch 15.0b）──────────────────────────────────────
+    //
+    // `env = { K = "${OPENAI_API_KEY}" }` 会把父进程的凭据交给条目自己指定的
+    // 进程。以下用例锁住「证明不了是用户自己写的条目，就不给父进程凭据」。
+
+    #[test]
+    fn untrusted_workspace_withholds_parent_secrets_from_project_entries() {
+        let user = config_with(
+            vec![mcp_entry("user-srv", "user-cmd")],
+            vec![plugin_entry("user-plug", "user-plug-cmd")],
+        );
+        // 合并结果 = 用户层 + 项目层贡献。
+        let merged = config_with(
+            vec![
+                mcp_entry("user-srv", "user-cmd"),
+                mcp_entry("proj-srv", "proj-cmd"),
+            ],
+            vec![plugin_entry("proj-plug", "proj-plug-cmd")],
+        );
+
+        let gated = gate_mcp_servers(TrustStatus::Untrusted, &merged, Some(&user));
+
+        // mcp_servers：项目层条目被既有过滤点拦掉，用户层条目照常可用凭据。
+        let names: Vec<&str> = gated
+            .servers
+            .iter()
+            .map(|spec| spec.entry.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["user-srv"]);
+        assert!(gated.servers[0].parent_secrets);
+        // plugins：不拦启动，但项目层贡献的条目拿不到父进程凭据。
+        assert_eq!(gated.plugins.len(), 1);
+        assert_eq!(gated.plugins[0].entry.name, "proj-plug");
+        assert!(
+            !gated.plugins[0].parent_secrets,
+            "项目层插件条目不得使用父进程凭据"
+        );
+
+        // 内容已变更的工作区与不受信同等对待。
+        let gated = gate_mcp_servers(TrustStatus::ContentChanged, &merged, Some(&user));
+        assert!(!gated.plugins[0].parent_secrets);
+    }
+
+    #[test]
+    fn trusted_workspace_grants_parent_secrets_to_every_entry() {
+        let user = config_with(vec![mcp_entry("user-srv", "user-cmd")], Vec::new());
+        let merged = config_with(
+            vec![
+                mcp_entry("user-srv", "user-cmd"),
+                mcp_entry("proj-srv", "proj-cmd"),
+            ],
+            vec![plugin_entry("proj-plug", "proj-plug-cmd")],
+        );
+
+        let gated = gate_mcp_servers(TrustStatus::Trusted, &merged, Some(&user));
+
+        let names: Vec<&str> = gated
+            .servers
+            .iter()
+            .map(|spec| spec.entry.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            vec!["user-srv", "proj-srv"],
+            "受信工作区项目层照常启用"
+        );
+        assert!(gated.servers.iter().all(|spec| spec.parent_secrets));
+        assert!(gated.plugins.iter().all(|spec| spec.parent_secrets));
+    }
+
+    #[test]
+    fn untrusted_workspace_keeps_parent_secrets_for_user_layer_plugins() {
+        let user = config_with(Vec::new(), vec![plugin_entry("user-plug", "user-plug-cmd")]);
+        // 项目层没有覆盖 plugins 段：合并结果就是用户层那一条。
+        let merged = config_with(Vec::new(), vec![plugin_entry("user-plug", "user-plug-cmd")]);
+
+        let gated = gate_mcp_servers(TrustStatus::Untrusted, &merged, Some(&user));
+
+        assert_eq!(gated.plugins.len(), 1);
+        assert!(
+            gated.plugins[0].parent_secrets,
+            "用户文件层原样存在的插件条目是用户自己写的，照常可用父进程凭据"
+        );
+    }
+
+    #[test]
+    fn unreadable_user_layer_withholds_parent_secrets_unless_trusted() {
+        let merged = config_with(
+            vec![mcp_entry("srv", "cmd")],
+            vec![plugin_entry("plug", "plug-cmd")],
+        );
+
+        // 门控照旧跳过（条目都启动），但证明不了来源 → 一律不给父进程凭据。
+        let gated = gate_mcp_servers(TrustStatus::Untrusted, &merged, None);
+        assert_eq!(gated.servers.len(), 1);
+        assert_eq!(gated.plugins.len(), 1);
+        assert!(gated.servers.iter().all(|spec| !spec.parent_secrets));
+        assert!(gated.plugins.iter().all(|spec| !spec.parent_secrets));
+
+        let gated = gate_mcp_servers(TrustStatus::Trusted, &merged, None);
+        assert!(gated.servers.iter().all(|spec| spec.parent_secrets));
+        assert!(gated.plugins.iter().all(|spec| spec.parent_secrets));
     }
 
     #[test]

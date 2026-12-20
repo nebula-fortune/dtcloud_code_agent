@@ -48,13 +48,21 @@ pub async fn run(action: PluginAction) -> anyhow::Result<()> {
                     )
                 })?
             };
-            dtcloud_code_core::plugin_install::install(&resolved)
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            // install 内含同步 git clone + 文件操作，放 spawn_blocking。
+            tokio::task::spawn_blocking(move || {
+                dtcloud_code_core::plugin_install::install(&resolved)
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("安装任务异常: {e}"))?
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
             Ok(())
         }
         PluginAction::List => {
-            let plugins = dtcloud_code_core::plugin_install::list_installed()
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            let plugins =
+                tokio::task::spawn_blocking(dtcloud_code_core::plugin_install::list_installed)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("列出任务异常: {e}"))?
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
             if plugins.is_empty() {
                 println!("没有已安装的插件。");
                 println!(
@@ -88,14 +96,20 @@ pub async fn run(action: PluginAction) -> anyhow::Result<()> {
             }
             Ok(())
         }
-        PluginAction::Remove { name } => match dtcloud_code_core::plugin_install::remove(&name) {
-            Ok(true) => Ok(()),
-            Ok(false) => {
-                println!("没有名为 '{name}' 的插件。");
-                Ok(())
+        PluginAction::Remove { name } => {
+            // remove 内含递归删除目录，放 spawn_blocking。
+            let display_name = name.clone();
+            let removed = tokio::task::spawn_blocking(move || {
+                dtcloud_code_core::plugin_install::remove(&name)
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("移除任务异常: {e}"))?
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            if !removed {
+                println!("没有名为 '{display_name}' 的插件。");
             }
-            Err(e) => Err(anyhow::anyhow!("{e}")),
-        },
+            Ok(())
+        }
         PluginAction::Market { refresh } => market(refresh).await,
     }
 }
@@ -119,7 +133,9 @@ async fn market(refresh: bool) -> anyhow::Result<()> {
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     let installed: std::collections::HashSet<String> =
-        dtcloud_code_core::plugin_install::list_installed()
+        tokio::task::spawn_blocking(dtcloud_code_core::plugin_install::list_installed)
+            .await
+            .map_err(|e| anyhow::anyhow!("列出任务异常: {e}"))?
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .into_iter()
             .map(|(n, _)| n)

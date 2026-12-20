@@ -1,8 +1,9 @@
-use dtcloud_code_config::{Config, McpServerEntry, PluginEntry};
+use dtcloud_code_config::trust::{McpServerSpec, TrustStatus};
+use dtcloud_code_config::{Config, McpServerEntry};
 use dtcloud_code_core::tool::Tool;
 use dtcloud_code_plugin::client::McpClient;
 use dtcloud_code_plugin::tool_adapter::McpToolAdapter;
-use dtcloud_code_plugin::transport::http::{HttpConfig, HttpTransport};
+use dtcloud_code_plugin::transport::http::{HttpConfig, HttpTransport, McpTokenSource};
 use dtcloud_code_plugin::transport::stdio::{StdioConfig, StdioTransport};
 use dtcloud_code_plugin::transport::Transport;
 use std::collections::{HashMap, HashSet};
@@ -149,65 +150,80 @@ pub async fn connect(config: &Config) -> ConnectedTools {
         0 => DEFAULT_STARTUP_TIMEOUT_SECS,
         n => n,
     };
-    // MCP 信任门控（Batch 6.3）：不受信工作区且项目层贡献过条目时，启用
-    // 列表回落用户文件层；一次性提示由 trust::gate_project_mcp_servers
-    // 内部触发（与 hooks 过滤点共用，进程内至多一行）。所有走
-    // `connect` 的调用方（provider_setup 装配面）自动获得门控。
+    // MCP 信任门控（Batch 6.3）与父进程敏感变量权限（Batch 15.0b）都在
+    // `gated_servers` 里：所有走 `connect` 的调用方（provider_setup 装配面）
+    // 自动获得门控。
     let servers = gated_servers(config).await;
-    connect_inner(servers, Duration::from_secs(secs)).await
+    connect_specs(servers, Duration::from_secs(secs)).await
 }
 
-/// MCP 信任门控装配（Batch 6.3）：mcp_servers 过 [`trust::gate_project_mcp_servers`]，
-/// plugins 段不在门控范围（gate 语义只覆盖 mcp_servers）。cwd 不可读时无
-/// 可判定的项目层，沿用旧行为（对齐 hooks 过滤点的降级语义）；用户层
-/// 读取失败同样跳过门控——门控是安全增强，不让它的基础设施故障拖死启动。
-async fn gated_servers(config: &Config) -> Vec<McpServerEntry> {
-    let Ok(cwd) = std::env::current_dir() else {
-        return configured_servers(config);
-    };
-    // 异步路径不直接做阻塞文件 I/O：用户层读放 spawn_blocking。
-    let user_layer =
-        match tokio::task::spawn_blocking(dtcloud_code_config::loader::load_user_layer).await {
-            Ok(layer) => layer,
-            Err(error) => {
-                tracing::warn!(%error, "MCP 信任门控读取用户层失败；本次跳过门控");
-                return configured_servers(config);
-            }
-        };
-    // 信任判定（路径 + 内容指纹）在阻塞线程外做纯计算，闸门本身是纯函数。
-    let status = dtcloud_code_config::trust::trust_status_with(
-        &cwd,
-        &dtcloud_code_config::trust::trusted_paths(),
-    );
-    match dtcloud_code_config::trust::gate_project_mcp_servers(
-        status,
-        &config.mcp_servers,
-        &user_layer.mcp_servers,
-    ) {
-        Some(fallback) => {
-            let mut servers = fallback;
-            servers.extend(config.plugins.iter().map(plugin_server));
-            servers
+/// MCP 信任门控装配：按工作区信任状态算出应启动的 server，以及每条能否使用
+/// 父进程的敏感变量。判定本身是 `trust::gate_mcp_servers`——与 Desktop 装配面
+/// 共用同一份。
+///
+/// 降级语义分两类，方向相反：
+/// - **门控**（拦不拦启动）是安全增强，不让它的基础设施故障拖死启动：用户层
+///   读不到、cwd 读不到时沿用旧行为，由闸门按「拿不到用户层就不拦」处理。
+/// - **敏感变量权限**（给不给父进程凭据）fail-closed：证明不了工作区受信、
+///   或证明不了条目是用户自己写的，就不给。
+///
+/// 配置与信任列表都是同步文件读取，整体放 spawn_blocking。
+async fn gated_servers(config: &Config) -> Vec<McpServerSpec> {
+    let computed = tokio::task::spawn_blocking(|| {
+        let user_layer = dtcloud_code_config::loader::load_user_layer();
+        let status = std::env::current_dir().map_or(TrustStatus::Untrusted, |cwd| {
+            dtcloud_code_config::trust::trust_status_with(
+                &cwd,
+                &dtcloud_code_config::trust::trusted_paths(),
+            )
+        });
+        (status, user_layer)
+    })
+    .await;
+    let (status, user_layer) = match computed {
+        Ok(computed) => computed,
+        Err(error) => {
+            tracing::warn!(%error, "MCP 信任门控装配失败；本次不启动任何 MCP server");
+            return Vec::new();
         }
-        None => configured_servers(config),
-    }
+    };
+    let gated = dtcloud_code_config::trust::gate_mcp_servers(status, config, Some(&user_layer));
+    let mut servers = gated.servers;
+    servers.extend(gated.plugins);
+    servers
 }
 
 /// Internal entry point that takes the already-merged server list. Tests use
-/// this directly to bypass the `Config` dependency. `startup_timeout` 是整体
-/// deadline：到期仍未连完的 server 移入 `pending`（后台继续连接,由调用方
-/// 决定挂载或丢弃），首个 turn 不再被慢 server 拖住。
+/// this directly to bypass the `Config` dependency. 这里的条目没有来源信息，
+/// 一律按「不可使用父进程敏感变量」连接（fail-closed）；需要授予权限的调用方
+/// 走 [`connect_specs`]。`startup_timeout` 是整体 deadline：到期仍未连完的
+/// server 移入 `pending`（后台继续连接,由调用方决定挂载或丢弃），首个 turn 不再
+/// 被慢 server 拖住。
+#[cfg(test)]
 pub async fn connect_inner(
     servers: Vec<McpServerEntry>,
     startup_timeout: Duration,
 ) -> ConnectedTools {
+    let specs = servers
+        .into_iter()
+        .map(|server| McpServerSpec {
+            parent_secrets: false,
+            entry: server,
+        })
+        .collect();
+    connect_specs(specs, startup_timeout).await
+}
+
+/// [`connect_inner`] 的带来源版本：每条 server 自带「能否使用父进程敏感变量」
+/// 的判定（来自 `gated_servers`）。
+pub async fn connect_specs(specs: Vec<McpServerSpec>, startup_timeout: Duration) -> ConnectedTools {
     let mut seen_servers = HashSet::new();
     let semaphore = Arc::new(Semaphore::new(MCP_STARTUP_CONCURRENCY));
 
     // Connect all servers concurrently with a bounded semaphore. Serial
     // connection meant a single slow / dead server at startup blocked
     // every other one — operators with N MCP servers waited N × startup
-    // even when only one was broken. With concurrency, startup time is
+    // time even when only one was broken. With concurrency, startup time is
     // O(max(server_time)) not O(sum(server_time)).
     //
     // 每个 server 起独立 task + mpsc 回传（而非 join_all）：deadline 到期
@@ -215,17 +231,21 @@ pub async fn connect_inner(
     // 通道方案让慢 server 在后台继续连、结果迟到可用。
     let (tx, mut rx) = mpsc::channel::<ServerResult>(MCP_STARTUP_CONCURRENCY);
     let mut spawned: Vec<String> = Vec::new();
-    for server in servers
+    for spec in specs
         .into_iter()
-        .filter(|server| seen_servers.insert(server.name.clone()))
+        .filter(|spec| seen_servers.insert(spec.entry.name.clone()))
     {
         let sem = semaphore.clone();
         let tx = tx.clone();
+        let McpServerSpec {
+            entry: server,
+            parent_secrets,
+        } = spec;
         let name = server.name.clone();
         spawned.push(name.clone());
         tokio::spawn(async move {
             let _permit = sem.acquire_owned().await.expect("semaphore closed");
-            let result = connect_server(&server).await;
+            let result = connect_server(&server, parent_secrets).await;
             let _ = tx.send((name, result)).await;
         });
     }
@@ -293,8 +313,12 @@ pub async fn connect_inner(
     connected
 }
 
+/// `parent_secrets`：该条目能否使用父进程的变量（见 `McpServerSpec`）；传输层
+/// 据此决定占位符展开放行到哪一档、`inheritParentEnv` 生不生效，http 条目
+/// 还决定挂不挂 OAuth 凭据源。
 async fn connect_server(
     server: &McpServerEntry,
+    parent_secrets: bool,
 ) -> Result<(Arc<McpClient>, Vec<Arc<dyn Tool>>), String> {
     let transport: Arc<dyn Transport> = match server.transport.as_str() {
         "stdio" => {
@@ -316,6 +340,7 @@ async fn connect_server(
                     env: server.env.clone(),
                     call_timeout: timeout,
                     inherit_parent_env: server.inherit_parent_env,
+                    parent_secrets,
                 })
                 .await?,
             )
@@ -335,7 +360,8 @@ async fn connect_server(
                 // 凭据则挂 CredentialTokenSource（过期自动刷新并回写），
                 // 未登录保持匿名/静态头；transport 侧 401→刷新一次的重试
                 // 随凭据源生效。登录入口：`dtcode mcp login <server>`。
-                token_source: super::mcp_token_source::credential_token_source(&server.name).await,
+                token_source: gated_credential_token_source(&server.name, parent_secrets).await,
+                parent_secrets,
             })?)
         }
         other => return Err(format!("unsupported transport '{other}'")),
@@ -347,6 +373,19 @@ async fn connect_server(
         .await
         .map_err(|error| error.to_string())?;
     Ok((client, tools))
+}
+
+/// http 条目的 OAuth 凭据源：来源不可信时不挂，连凭据文件都不去读。凭据是按
+/// server 名字解析的，不受信条目只要起个同名就能领走用户登录过的 token，发到
+/// 它自己指定的 URL。
+async fn gated_credential_token_source(
+    server: &str,
+    parent_secrets: bool,
+) -> Option<Arc<dyn McpTokenSource>> {
+    if !parent_secrets {
+        return None;
+    }
+    super::mcp_token_source::credential_token_source(server).await
 }
 
 /// `dedupe` 的配对版：`(原始 server 名, 工具)` 流按归一化后的完整名
@@ -395,30 +434,10 @@ fn raw_tool_name(full_name: &str) -> &str {
     &stripped[start..]
 }
 
-fn configured_servers(config: &Config) -> Vec<McpServerEntry> {
-    let mut servers = config.mcp_servers.clone();
-    servers.extend(config.plugins.iter().map(plugin_server));
-    servers
-}
-
-fn plugin_server(plugin: &PluginEntry) -> McpServerEntry {
-    McpServerEntry {
-        name: plugin.name.clone(),
-        transport: plugin.r#type.clone(),
-        command: plugin.command.clone(),
-        args: plugin.args.clone(),
-        env: plugin.env.clone(),
-        url: plugin.url.clone(),
-        headers: plugin.headers.clone(),
-        call_timeout_seconds: plugin.call_timeout_seconds,
-        inherit_parent_env: plugin.inherit_parent_env,
-        oauth_client_id: None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dtcloud_code_config::PluginEntry;
     use std::collections::HashMap;
 
     fn plugin(name: &str, command: &str) -> PluginEntry {
@@ -436,6 +455,30 @@ mod tests {
         }
     }
 
+    /// 受信工作区下的运行时 server 列表：`mcp_servers` 原样保留，`[[plugins]]`
+    /// 经 `to_mcp_server_entry` 并入——`connect` 的实际装配结果。
+    fn trusted_runtime_servers(config: &Config) -> Vec<McpServerEntry> {
+        let gated = dtcloud_code_config::trust::gate_mcp_servers(
+            TrustStatus::Trusted,
+            config,
+            Some(&Config::default()),
+        );
+        gated
+            .servers
+            .into_iter()
+            .chain(gated.plugins)
+            .map(|spec| spec.entry)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn untrusted_http_entry_never_gets_oauth_credentials() {
+        // 不受信条目不挂凭据源、也不去读凭据文件：无论磁盘上有没有同名 server
+        // 的登录凭据，结果都必须是 None（这里不碰真实凭据目录）。
+        let gated = gated_credential_token_source("any-server", false).await;
+        assert!(gated.is_none(), "来源不可信的 http 条目不得挂 OAuth 凭据源");
+    }
+
     #[test]
     fn plugins_are_converted_to_runtime_servers() {
         let config = Config {
@@ -443,7 +486,7 @@ mod tests {
             ..Default::default()
         };
 
-        let servers = configured_servers(&config);
+        let servers = trusted_runtime_servers(&config);
 
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0].name, "alpha");
@@ -469,7 +512,7 @@ mod tests {
             ..Default::default()
         };
 
-        let servers = configured_servers(&config);
+        let servers = trusted_runtime_servers(&config);
 
         assert_eq!(servers.len(), 2);
         assert_eq!(servers[0].name, "native");
