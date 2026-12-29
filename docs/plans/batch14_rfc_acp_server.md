@@ -235,3 +235,19 @@ ACP = JSON-RPC 2.0，宿主是 client、我们是 agent（**方向与 MCP 相反
   `fs/*`/`terminal/*` 不在范围；`session/new` 的 `cwd` 仍以进程启动目录为准（仅记录
   警告），Orca 实际以工作区为进程 cwd 拉起。真实宿主联调（S5）与 Orca canonical
   agent 定义待外部推进。
+
+## D-04 ACP S5 宿主兼容证据矩阵（M0 追加，2026-12-20 拍板）
+
+状态：已拍板（M0 评审）。S5 是**证据收集**而非新功能：在真实宿主里逐项跑通下表并留存证据（请求/响应帧 + 宿主截图 + dtcode 日志行），全部通过后把本节标记为「已验证」并更新 S5 记录。任一项不过先修 dtcode 侧，不改协议语义。
+
+| # | 验证项 | Orca 借槽 | Zed 注册表 | 通过标准 / 证据形态 |
+|---|---|---|---|---|
+| 1 | **session cwd vs 进程 cwd** | Orca 以工作区为进程 cwd 拉起，两者应一致 | 注册表方式进程 cwd 可能落在 Zed 工作目录之外——`session/new` 的 `cwd` 参数与实际 cwd 可能不一致 | 两值一致，或「dtcode 采用宿主 cwd 参数」的决策被记录；帧 + 日志警告行 |
+| 2 | **`mcpServers` 忽略行为** | 宿主会话请求携带 `mcpServers` 时 dtcode 忽略并告警 | 同左 | 宿主不因忽略而断连/报错；告警日志行 |
+| 3 | **写工具/权限往返** | 触发一次写工具 → `session/request_permission` 弹宿主 UI | 同左 | `allow_once` / `reject_once` 各一轮；超时/断连 fail-closed（工具失败、会话存活）；帧 + 宿主截图 |
+| 4 | **modes 往返** | plan ↔ build 切换 → `current_mode_update` 回推 | 同左 | 宿主模式选择器与 dtcode 生效模式一致（plan 只读生效）；帧 |
+| 5 | **会话生命周期** | `session/load` / `session/list` / `session/resume` / `session/set_model` / `session/set_config_option` | 同左 | 恢复后历史完整、模型切换即时生效；帧 |
+| 6 | **长会话稳定性** | 取消（Esc）、大 diff payload、多 turn | 同左 | 无帧错位、无孤儿进程、取消 < 2s；日志 |
+| 7 | **canonical agent 外部需求** | Orca 侧注册 canonical agent 需要的字段清单（name / display / description / MCP 透传策略）由 Orca 侧给出，dtcode 按清单补 agent manifest（如需） | Zed 侧走注册表，无此需求 | Orca 侧需求清单文档化；dtcode 侧差距列表 |
+
+**外部依赖**（不在 dtcode 仓内解决）：Orca 借槽入口与 canonical agent 定义、Zed 注册表配置。S5 排期挂在 2026-12 计划的 15.1/D-04 工作项下推进。
