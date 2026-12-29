@@ -90,6 +90,8 @@ async fn finish_task(
     task_id: String,
     parent_task_id: String,
     final_status: &str,
+    tokens_prompt: Option<u32>,
+    tokens_completion: Option<u32>,
     event: serde_json::Value,
 ) -> anyhow::Result<()> {
     let inbox_dir = dtcloud_code_core::task_dispatcher::get_tasks_dir()?
@@ -108,7 +110,16 @@ async fn finish_task(
     let (write_res, status_res) = tokio::task::spawn_blocking(move || {
         let write_res =
             dtcloud_code_core::task_dispatcher::write_event_atomic(&event_path, &event.to_string());
-        let status_res = task_registry::update_status(&conn, &task_id, &final_status);
+        // 终态回填 usage 与结果引用（15.3a：registry 聚合面的数据来源）。
+        let result_ref = event_path.to_string_lossy().into_owned();
+        let status_res = task_registry::finish_with_usage(
+            &conn,
+            &task_id,
+            &final_status,
+            tokens_prompt,
+            tokens_completion,
+            Some(&result_ref),
+        );
         (write_res, status_res)
     })
     .await
@@ -178,7 +189,16 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
                     nonce.as_deref(),
                     "workspace untrusted at run time (trust snapshot mismatch)",
                 );
-                finish_task(conn, task_id.to_string(), parent_task_id, "error", event).await?;
+                finish_task(
+                    conn,
+                    task_id.to_string(),
+                    parent_task_id,
+                    "error",
+                    None,
+                    None,
+                    event,
+                )
+                .await?;
                 return Ok(());
             }
         }
@@ -212,7 +232,16 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
             let reason = reason.to_string();
             let event =
                 task_payload::error_event(task_id, &parent_task_id, nonce.as_deref(), &reason);
-            finish_task(conn, task_id.to_string(), parent_task_id, "error", event).await?;
+            finish_task(
+                conn,
+                task_id.to_string(),
+                parent_task_id,
+                "error",
+                None,
+                None,
+                event,
+            )
+            .await?;
             return Ok(());
         }
     };
@@ -317,6 +346,8 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
                 task_id.to_string(),
                 parent_task_id.clone(),
                 "done",
+                Some(prompt_tokens),
+                Some(completion_tokens),
                 task_payload::done_event(
                     task_id,
                     &parent_task_id,
@@ -338,6 +369,8 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
                 task_id.to_string(),
                 parent_task_id.clone(),
                 "cancelled",
+                None,
+                None,
                 task_payload::cancelled_event(
                     task_id,
                     &parent_task_id,
@@ -356,6 +389,8 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
                 task_id.to_string(),
                 parent_task_id.clone(),
                 "blocked",
+                None,
+                None,
                 task_payload::blocked_event(
                     task_id,
                     &parent_task_id,

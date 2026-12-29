@@ -23,6 +23,13 @@ pub struct TaskRecord {
     pub error: Option<String>,
     pub created_at: String,
     pub finished_at: Option<String>,
+    /// v2 列（15.3a）：done 事件的 usage 回填；旧库迁移后为 NULL。
+    pub tokens_prompt: Option<u32>,
+    pub tokens_completion: Option<u32>,
+    /// 最近一次状态变更时间（RFC3339）；running/终态都刷新。
+    pub last_activity: Option<String>,
+    /// 终态事件文件路径（inbox/<parent>/done-<id>.json），结果引用。
+    pub result_ref: Option<String>,
 }
 
 /// Open or create the task registry database with WAL mode enabled.
@@ -94,7 +101,68 @@ pub fn init_registry_at(db_path: std::path::PathBuf) -> Result<RegistryConn> {
             finished_at TEXT
         )",
     )?;
+    migrate_columns(&conn)?;
     Ok(conn)
+}
+
+/// v2 列迁移（15.3a）：tokens/last_activity/result_ref 四列可空新增。
+/// 按 PRAGMA table_info 逐列补齐——旧行为 NULL，新写入方按需回填；
+/// 重复执行幂等（列已存在即跳过）。schema 迁移约定：可重复执行、
+/// 失败可诊断（AGENTS.md 安全与持久化）。
+fn migrate_columns(conn: &Connection) -> Result<()> {
+    const NEW_COLUMNS: [(&str, &str); 4] = [
+        ("tokens_prompt", "INTEGER"),
+        ("tokens_completion", "INTEGER"),
+        ("last_activity", "TEXT"),
+        ("result_ref", "TEXT"),
+    ];
+    let existing: std::collections::HashSet<String> = {
+        let mut stmt = conn.prepare("PRAGMA table_info(tasks)")?;
+        let mut rows = stmt.query([])?;
+        let mut set = std::collections::HashSet::new();
+        while let Some(row) = rows.next()? {
+            let name: String = row.get(1)?;
+            set.insert(name);
+        }
+        set
+    };
+    for (name, ty) in NEW_COLUMNS {
+        if !existing.contains(name) {
+            conn.execute_batch(&format!("ALTER TABLE tasks ADD COLUMN {name} {ty}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// 终态回填：状态 + finished_at + usage + 结果引用一次写入。
+/// 与 [`update_status`] 的差别：task-run v2 的 done 事件带真实 usage，
+/// 回填到 registry 供 15.3a 状态面聚合展示。
+pub fn finish_with_usage(
+    conn: &RegistryConn,
+    task_id: &str,
+    status: &str,
+    tokens_prompt: Option<u32>,
+    tokens_completion: Option<u32>,
+    result_ref: Option<&str>,
+) -> Result<()> {
+    if !matches!(status, "done" | "error" | "blocked" | "cancelled") {
+        // 非终态走 update_status（语义分离）。
+        return update_status(conn, task_id, status);
+    }
+    let now = now_iso();
+    conn.execute(
+        "UPDATE tasks SET status = ?1, finished_at = ?2, tokens_prompt = ?3,
+         tokens_completion = ?4, last_activity = ?2, result_ref = ?5 WHERE id = ?6",
+        (
+            status,
+            &now,
+            tokens_prompt,
+            tokens_completion,
+            result_ref,
+            task_id,
+        ),
+    )?;
+    Ok(())
 }
 
 /// Generate a UTC ISO-8601 timestamp string.
@@ -106,9 +174,9 @@ fn now_iso() -> String {
 /// Create or update a task record.
 pub fn create_task(conn: &RegistryConn, task: &TaskRecord) -> Result<()> {
     conn.execute(
-        "INSERT OR REPLACE INTO tasks (id, type, status, payload, parent_id, session_id, error, created_at, finished_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        (&task.id, &task.type_name, &task.status, &task.payload, &task.parent_id, &task.session_id, &task.error, &task.created_at, &task.finished_at),
+        "INSERT OR REPLACE INTO tasks (id, type, status, payload, parent_id, session_id, error, created_at, finished_at, tokens_prompt, tokens_completion, last_activity, result_ref)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        (&task.id, &task.type_name, &task.status, &task.payload, &task.parent_id, &task.session_id, &task.error, &task.created_at, &task.finished_at, &task.tokens_prompt, &task.tokens_completion, &task.last_activity, &task.result_ref),
     )?;
     Ok(())
 }
@@ -119,13 +187,14 @@ pub fn update_status(conn: &RegistryConn, task_id: &str, status: &str) -> Result
     if matches!(status, "done" | "error" | "blocked" | "cancelled") {
         let now = now_iso();
         conn.execute(
-            "UPDATE tasks SET status = ?1, finished_at = ?2 WHERE id = ?3",
+            "UPDATE tasks SET status = ?1, finished_at = ?2, last_activity = ?2 WHERE id = ?3",
             (status, &now, task_id),
         )?;
     } else {
+        let now = now_iso();
         conn.execute(
-            "UPDATE tasks SET status = ?1 WHERE id = ?2",
-            (status, task_id),
+            "UPDATE tasks SET status = ?1, last_activity = ?2 WHERE id = ?3",
+            (status, &now, task_id),
         )?;
     }
     Ok(())
@@ -152,7 +221,7 @@ pub fn claim_task(conn: &RegistryConn, task_id: &str) -> Result<bool> {
 /// Retrieve a task by ID.
 pub fn get_task(conn: &RegistryConn, task_id: &str) -> Result<Option<TaskRecord>> {
     let mut stmt = conn.prepare(
-        "SELECT id, type, status, payload, parent_id, session_id, error, created_at, finished_at FROM tasks WHERE id = ?1",
+        "SELECT id, type, status, payload, parent_id, session_id, error, created_at, finished_at, tokens_prompt, tokens_completion, last_activity, result_ref FROM tasks WHERE id = ?1",
     )?;
     let mut rows = stmt.query([task_id])?;
     let row = match rows.next()? {
@@ -163,12 +232,17 @@ pub fn get_task(conn: &RegistryConn, task_id: &str) -> Result<Option<TaskRecord>
         id: row.get(0)?,
         type_name: row.get(1)?,
         status: row.get(2)?,
-        payload: row.get(3)?,
+        // payload 列可空（v1 旧库的手工行/外部写入方）——容错为空串。
+        payload: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
         parent_id: row.get(4)?,
         session_id: row.get(5)?,
         error: row.get(6)?,
         created_at: row.get(7)?,
         finished_at: row.get(8)?,
+        tokens_prompt: row.get(9)?,
+        tokens_completion: row.get(10)?,
+        last_activity: row.get(11)?,
+        result_ref: row.get(12)?,
     }))
 }
 
@@ -177,38 +251,46 @@ pub fn list_tasks(conn: &RegistryConn, status: Option<&str>) -> Result<Vec<TaskR
     let mut tasks = Vec::new();
     if let Some(s) = status {
         let mut stmt = conn.prepare(
-            "SELECT id, type, status, payload, parent_id, session_id, error, created_at, finished_at FROM tasks WHERE status = ?1",
+            "SELECT id, type, status, payload, parent_id, session_id, error, created_at, finished_at, tokens_prompt, tokens_completion, last_activity, result_ref FROM tasks WHERE status = ?1",
         )?;
         for row in stmt.query_map(rusqlite::params![s], |r| {
             Ok(TaskRecord {
                 id: r.get(0)?,
                 type_name: r.get(1)?,
                 status: r.get(2)?,
-                payload: r.get(3)?,
+                payload: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
                 parent_id: r.get(4)?,
                 session_id: r.get(5)?,
                 error: r.get(6)?,
                 created_at: r.get(7)?,
                 finished_at: r.get(8)?,
+                tokens_prompt: r.get(9)?,
+                tokens_completion: r.get(10)?,
+                last_activity: r.get(11)?,
+                result_ref: r.get(12)?,
             })
         })? {
             tasks.push(row?);
         }
     } else {
         let mut stmt = conn.prepare(
-            "SELECT id, type, status, payload, parent_id, session_id, error, created_at, finished_at FROM tasks",
+            "SELECT id, type, status, payload, parent_id, session_id, error, created_at, finished_at, tokens_prompt, tokens_completion, last_activity, result_ref FROM tasks",
         )?;
         for row in stmt.query_map([], |r| {
             Ok(TaskRecord {
                 id: r.get(0)?,
                 type_name: r.get(1)?,
                 status: r.get(2)?,
-                payload: r.get(3)?,
+                payload: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
                 parent_id: r.get(4)?,
                 session_id: r.get(5)?,
                 error: r.get(6)?,
                 created_at: r.get(7)?,
                 finished_at: r.get(8)?,
+                tokens_prompt: r.get(9)?,
+                tokens_completion: r.get(10)?,
+                last_activity: r.get(11)?,
+                result_ref: r.get(12)?,
             })
         })? {
             tasks.push(row?);
@@ -250,6 +332,10 @@ mod tests {
             error: None,
             created_at: now_iso(),
             finished_at: None,
+            tokens_prompt: None,
+            tokens_completion: None,
+            last_activity: None,
+            result_ref: None,
         };
         create_task(&conn, &task).expect("create task");
         let fetched = get_task(&conn, "test-001").expect("get task");
@@ -272,6 +358,10 @@ mod tests {
             error: None,
             created_at: now_iso(),
             finished_at: None,
+            tokens_prompt: None,
+            tokens_completion: None,
+            last_activity: None,
+            result_ref: None,
         };
         create_task(&conn, &task).expect("create task");
         update_status(&conn, "test-002", "running").expect("update");
@@ -286,6 +376,122 @@ mod tests {
         let t = get_task(&conn, "test-002").expect("get").unwrap();
         assert_eq!(t.status, "done");
         assert!(t.finished_at.is_some(), "done should set finished_at");
+    }
+
+    /// 15.3a 迁移回归 ①：新库一次 init 即含全部 v2 列。
+    #[test]
+    fn migration_fresh_db_has_v2_columns() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let conn = init_registry_at(dir.path().join("registry.db")).expect("init");
+        let cols: Vec<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(tasks)").expect("pragma");
+            let rows = stmt.query_map([], |r| r.get::<_, String>(1)).expect("map");
+            rows.filter_map(Result::ok).collect()
+        };
+        for name in [
+            "tokens_prompt",
+            "tokens_completion",
+            "last_activity",
+            "result_ref",
+        ] {
+            assert!(cols.contains(&name.to_string()), "missing column {name}");
+        }
+    }
+
+    /// 15.3a 迁移回归 ②：v1 旧库（无新列、带旧数据）升级后列补齐、旧行保留。
+    #[test]
+    fn migration_upgrades_v1_db_preserving_rows() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("registry.db");
+        // 手工建 v1 形状 + 一条旧记录。
+        {
+            let conn = Connection::open(&db).expect("open v1");
+            conn.execute_batch(
+                "CREATE TABLE tasks (
+                    id TEXT PRIMARY KEY, type TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending', payload TEXT,
+                    parent_id TEXT, session_id TEXT, error TEXT,
+                    created_at TEXT NOT NULL, finished_at TEXT
+                );
+                INSERT INTO tasks (id, type, status, created_at)
+                    VALUES ('legacy-1', 'install', 'done', '2026-01-01T00:00:00Z');",
+            )
+            .expect("v1 schema");
+        }
+        let conn = init_registry_at(db).expect("migrating init");
+        let t = get_task(&conn, "legacy-1")
+            .expect("get")
+            .expect("row preserved");
+        assert_eq!(t.status, "done");
+        assert_eq!(t.tokens_prompt, None, "旧行新列为 NULL");
+        assert_eq!(t.result_ref, None);
+    }
+
+    /// 15.3a 迁移回归 ③：重复 init 幂等（列已存在不再 ALTER）。
+    #[test]
+    fn migration_is_idempotent() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("registry.db");
+        init_registry_at(db.clone()).expect("first init");
+        let conn = init_registry_at(db).expect("second init");
+        let t = TaskRecord {
+            id: "idem-1".into(),
+            type_name: "reviewer".into(),
+            status: "pending".into(),
+            payload: "{}".into(),
+            parent_id: None,
+            session_id: None,
+            error: None,
+            created_at: now_iso(),
+            finished_at: None,
+            tokens_prompt: None,
+            tokens_completion: None,
+            last_activity: None,
+            result_ref: None,
+        };
+        create_task(&conn, &t).expect("insert after re-init");
+    }
+
+    /// finish_with_usage：done 终态一次写入 status/finished_at/usage/result_ref。
+    #[test]
+    fn finish_with_usage_backfills_v2_columns() {
+        let conn = test_conn();
+        let task = TaskRecord {
+            id: "usage-1".into(),
+            type_name: "explore".into(),
+            status: "running".into(),
+            payload: "{}".into(),
+            parent_id: None,
+            session_id: None,
+            error: None,
+            created_at: now_iso(),
+            finished_at: None,
+            tokens_prompt: None,
+            tokens_completion: None,
+            last_activity: None,
+            result_ref: None,
+        };
+        create_task(&conn, &task).expect("create");
+        finish_with_usage(
+            &conn,
+            "usage-1",
+            "done",
+            Some(11),
+            Some(22),
+            Some("inbox/x/done-1.json"),
+        )
+        .expect("finish");
+        let t = get_task(&conn, "usage-1").expect("get").unwrap();
+        assert_eq!(t.status, "done");
+        assert_eq!(t.tokens_prompt, Some(11));
+        assert_eq!(t.tokens_completion, Some(22));
+        assert_eq!(t.result_ref.as_deref(), Some("inbox/x/done-1.json"));
+        assert!(t.last_activity.is_some());
+        // 非终态状态回退走 update_status 语义。
+        finish_with_usage(&conn, "usage-1", "running", Some(1), Some(1), None)
+            .expect("non-terminal passthrough");
+        let t = get_task(&conn, "usage-1").expect("get").unwrap();
+        assert_eq!(t.status, "running");
     }
 
     /// v2：cancelled 是终态（区别于 blocked/error），同样落 finished_at。
@@ -304,6 +510,10 @@ mod tests {
             error: None,
             created_at: now_iso(),
             finished_at: None,
+            tokens_prompt: None,
+            tokens_completion: None,
+            last_activity: None,
+            result_ref: None,
         };
         create_task(&conn, &task).expect("create task");
         update_status(&conn, "cancel-001", "cancelled").expect("update");
@@ -327,6 +537,10 @@ mod tests {
             error: None,
             created_at: now_iso(),
             finished_at: None,
+            tokens_prompt: None,
+            tokens_completion: None,
+            last_activity: None,
+            result_ref: None,
         };
 
         create_task(&conn, &mk("claim-001", "pending")).expect("create pending");
@@ -367,6 +581,10 @@ mod tests {
                 error: None,
                 created_at: now_iso(),
                 finished_at: None,
+                tokens_prompt: None,
+                tokens_completion: None,
+                last_activity: None,
+                result_ref: None,
             };
             create_task(&conn, &task).expect("create");
         }

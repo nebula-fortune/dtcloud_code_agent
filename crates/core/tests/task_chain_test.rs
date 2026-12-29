@@ -15,6 +15,10 @@ fn test_task_registry_lifecycle() {
         error: None,
         created_at: chrono::Utc::now().to_rfc3339(),
         finished_at: None,
+        tokens_prompt: None,
+        tokens_completion: None,
+        last_activity: None,
+        result_ref: None,
     };
 
     task_registry::create_task(&conn, &task).unwrap();

@@ -439,6 +439,11 @@ impl Agent {
             error: None,
             created_at: chrono::Utc::now().to_rfc3339(),
             finished_at: None,
+            // usage/result_ref 由 task-run 终态回填（finish_with_usage）。
+            tokens_prompt: None,
+            tokens_completion: None,
+            last_activity: None,
+            result_ref: None,
         };
         let task_path = task_dispatcher::get_tasks_dir()
             .map_err(|e| CoreError::ToolError(format!("task queue unavailable: {e}")))?

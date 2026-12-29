@@ -570,6 +570,7 @@ fn build_app_with_auth(state: AppState, require_auth: bool) -> axum::Router {
     // accidentally forget the auth gate.
     let api = axum::Router::new()
         .route("/api/health", get(health))
+        .route("/api/subagents", get(subagents_handler))
         .route("/api/chat", post(chat_handler))
         .route("/api/chat/stream", post(chat_stream_handler))
         .route("/api/chat/regenerate", post(chat_regenerate_handler))
@@ -711,6 +712,19 @@ async fn health() -> axum::Json<serde_json::Value> {
     axum::Json(serde_json::json!({
         "status": "ok",
         "version": env!("CARGO_PKG_VERSION")
+    }))
+}
+
+/// GET /api/subagents：子代理运行态统一快照（15.3a）。
+/// inline 后台（各会话注册表）+ cross-process（task_registry 全量）；
+/// 鉴权与其他 /api/* 一致（session cookie / daemon IPC 面）。
+async fn subagents_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> axum::Json<serde_json::Value> {
+    let snapshots = state.manager.subagent_snapshots().await;
+    axum::Json(serde_json::json!({
+        "subagents": snapshots,
+        "total": snapshots.len(),
     }))
 }
 
