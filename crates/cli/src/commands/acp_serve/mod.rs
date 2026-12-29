@@ -352,6 +352,8 @@ where
             .mode_spec(mode)
             .unwrap_or((self.deps.sandbox_mode, self.deps.approval_policy));
         let agent_config = AgentConfig {
+            bg_concurrency: self.deps.config.agent.bg_concurrency,
+            allow_nested_bg: self.deps.config.agent.allow_nested_bg,
             max_steps: self.deps.max_steps,
             system_prompt: self.deps.system_prompt.clone(),
             session_id,

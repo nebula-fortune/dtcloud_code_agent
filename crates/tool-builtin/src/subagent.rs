@@ -18,7 +18,7 @@ impl Tool for Subagent {
     }
 
     fn description(&self) -> &'static str {
-        "Spawn a specialized sub-agent to accomplish a task. Args: 'role' (builtin: general|explore|scout|reviewer|tester|architect, or a custom agent declared in .dtcloud-code/agents/*.md), 'task' (the prompt), 'mode' (inline|cross_process), and optional 'bg'. inline runs in this process and shares recent conversation context; cross_process forks an independent dtcode process (survives context limits, cancellable) and returns the child's final reply with token usage. bg:true is NOT yet supported and errors — run in the foreground instead."
+        "Spawn a specialized sub-agent to accomplish a task. Args: 'role' (builtin: general|explore|scout|reviewer|tester|architect, or a custom agent declared in .dtcloud-code/agents/*.md), 'task' (the prompt), 'mode' (inline|cross_process), and optional 'bg'. inline runs in this process and shares recent conversation context; cross_process forks an independent dtcode process (survives context limits, cancellable) and returns the child's final reply with token usage. bg:true runs the child in the background and returns a tracking id immediately: with mode=inline the child lives in this process (concurrency-capped, result lands in the background registry); with mode=cross_process it runs in an independent task-run process and survives this one exiting."
     }
 
     fn schema(&self) -> serde_json::Value {
@@ -35,7 +35,7 @@ impl Tool for Subagent {
                 },
                 "bg": {
                     "type": "boolean",
-                    "description": "Background execution is not yet supported; true returns an error. Omit it."
+                    "description": "Run in background: return a tracking id immediately instead of waiting for the result (inline = in-process registry; cross_process = exit-survivable task-run process)"
                 },
                 "mode": {
                     "type": "string",

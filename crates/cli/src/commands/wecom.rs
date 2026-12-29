@@ -31,6 +31,8 @@ pub struct WecomAgentFactory {
 impl AgentFactory for WecomAgentFactory {
     fn build(&self, session_id: &str) -> CoreResult<dtcloud_code_core::agent::Agent> {
         let agent_config = dtcloud_code_core::agent::AgentConfig {
+            bg_concurrency: self.config.agent.bg_concurrency,
+            allow_nested_bg: self.config.agent.allow_nested_bg,
             max_steps: self.max_steps,
             system_prompt: "你是一个企业微信助手。用中文简洁回复用户的问题。".to_string(),
             session_id: session_id.to_string(),

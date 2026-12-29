@@ -301,6 +301,8 @@ mod tests {
             let provider: Arc<dyn Provider> = Arc::new(MockProvider::new("mock", "mock-model"));
             let registry = Arc::new(Registry::new());
             let config = AgentConfig {
+                bg_concurrency: 4,
+                allow_nested_bg: false,
                 max_steps: 1,
                 system_prompt: String::new(),
                 session_id: session_id.to_string(),

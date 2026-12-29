@@ -19,6 +19,8 @@ pub(crate) fn build_background_agent(
     system_prompt: String,
 ) -> dtcloud_code_core::agent::Agent {
     let cfg = dtcloud_code_core::agent::AgentConfig {
+        bg_concurrency: 4,
+        allow_nested_bg: false,
         max_steps: 10,
         system_prompt,
         session_id: String::new(),
@@ -49,6 +51,8 @@ pub(crate) fn build_side_agent(
     quota_log: Arc<dtcloud_code_core::quota_log::UsageLog>,
 ) -> dtcloud_code_core::agent::Agent {
     let cfg = dtcloud_code_core::agent::AgentConfig {
+        bg_concurrency: 4,
+        allow_nested_bg: false,
         max_steps: 10,
         system_prompt: SIDE_SYSTEM_PROMPT.to_string(),
         session_id: String::new(),

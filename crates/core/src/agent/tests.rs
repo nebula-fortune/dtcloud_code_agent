@@ -8,6 +8,8 @@ fn make_agent(max_subagent_depth: u32, current_depth: u32) -> Agent {
     let provider: Arc<dyn Provider> = Arc::new(MockProvider::new("mock", "mock-model"));
     let registry = Arc::new(Registry::new());
     let config = AgentConfig {
+        bg_concurrency: 4,
+        allow_nested_bg: false,
         max_steps: 1,
         system_prompt: String::new(),
         session_id: String::new(),
@@ -598,6 +600,8 @@ async fn usage_chunk_appends_to_log_when_attached() {
         provider,
         registry,
         AgentConfig {
+            bg_concurrency: 4,
+            allow_nested_bg: false,
             max_steps: 1,
             ..Default::default()
         },
@@ -689,6 +693,8 @@ async fn enforcement_blocks_after_configured_limit_reached() {
         Arc::new(QuotaProvider),
         Arc::new(Registry::new()),
         AgentConfig {
+            bg_concurrency: 4,
+            allow_nested_bg: false,
             quota,
             ..Default::default()
         },
@@ -770,6 +776,8 @@ async fn enforcement_blocks_when_logged_total_exceeds_limit() {
         Arc::new(OneShotProvider),
         Arc::new(Registry::new()),
         AgentConfig {
+            bg_concurrency: 4,
+            allow_nested_bg: false,
             quota,
             ..Default::default()
         },
@@ -869,6 +877,8 @@ async fn enforcement_counts_each_round_once() {
         provider,
         Arc::new(Registry::new()),
         AgentConfig {
+            bg_concurrency: 4,
+            allow_nested_bg: false,
             max_steps: 5,
             quota,
             ..Default::default()
@@ -960,6 +970,8 @@ async fn usage_chunk_does_not_log_when_unattached() {
         Arc::new(OneShotProvider) as Arc<dyn Provider>,
         Arc::new(Registry::new()),
         AgentConfig {
+            bg_concurrency: 4,
+            allow_nested_bg: false,
             max_steps: 1,
             ..Default::default()
         },
@@ -1180,6 +1192,8 @@ async fn mcp_disclosure_end_to_end_flow() {
     });
 
     let config = AgentConfig {
+        bg_concurrency: 4,
+        allow_nested_bg: false,
         max_steps: 10,
         system_prompt: String::new(),
         session_id: String::new(),
@@ -1369,6 +1383,8 @@ async fn truncation_nudge_continuation_completes_next_round() {
         std::sync::Arc::clone(&provider) as Arc<dyn Provider>,
         Arc::new(Registry::new()),
         AgentConfig {
+            bg_concurrency: 4,
+            allow_nested_bg: false,
             max_steps: 10,
             ..Default::default()
         },
@@ -1465,6 +1481,8 @@ async fn three_consecutive_truncations_end_turn_with_tail_note() {
         std::sync::Arc::clone(&provider) as Arc<dyn Provider>,
         Arc::new(Registry::new()),
         AgentConfig {
+            bg_concurrency: 4,
+            allow_nested_bg: false,
             max_steps: 10,
             ..Default::default()
         },
@@ -1530,6 +1548,8 @@ async fn normal_two_round_tool_flow_has_no_truncation_side_effects() {
         std::sync::Arc::clone(&provider) as Arc<dyn Provider>,
         Arc::new(registry),
         AgentConfig {
+            bg_concurrency: 4,
+            allow_nested_bg: false,
             max_steps: 10,
             ..Default::default()
         },
@@ -1633,6 +1653,8 @@ async fn truncated_round_with_tool_calls_executes_tools_without_nudge() {
         std::sync::Arc::clone(&provider) as Arc<dyn Provider>,
         Arc::new(registry),
         AgentConfig {
+            bg_concurrency: 4,
+            allow_nested_bg: false,
             max_steps: 10,
             ..Default::default()
         },
@@ -1677,6 +1699,8 @@ fn make_agent_with_registry(
 ) -> Agent {
     let provider: Arc<dyn Provider> = Arc::new(MockProvider::new("mock", "mock-model"));
     let config = AgentConfig {
+        bg_concurrency: 4,
+        allow_nested_bg: false,
         max_steps: 1,
         system_prompt: String::new(),
         session_id: String::new(),
@@ -1730,11 +1754,12 @@ impl crate::tool::Tool for ReadOnlyStubTool {
     }
 }
 
-/// cross_process + 自定义代理 → 显式拒绝（本批 inline-only；静默错配提示词
-/// 属数据丢失级别的坏行为）。
+/// `max_subagent_depth=0` 对 cross_process 同样生效（15.2b 补的守卫）。
+/// 真实 fork 链路由 ctrlc 集成测试覆盖；单测不执行 fork——fork 探测依赖
+/// 50ms 即时退出检查，对 libtest 二进制不可靠（会挂满 30 分钟超时）。
 #[tokio::test]
-async fn custom_agent_rejected_in_cross_process() {
-    let agent = make_agent(1, 0);
+async fn cross_process_respects_max_depth_zero() {
+    let agent = make_agent(0, 0);
     let decls = vec![declaration("deploy-helper", None, None)];
     let args = serde_json::json!({
         "role": "deploy-helper",
@@ -1743,7 +1768,50 @@ async fn custom_agent_rejected_in_cross_process() {
     });
     let res = agent.execute_subagent_inner(&args, &decls).await;
     let msg = format!("{}", res.unwrap_err());
-    assert!(msg.contains("inline-only"), "got: {msg}");
+    assert!(
+        msg.contains("disabled (max_subagent_depth=0)"),
+        "got: {msg}"
+    );
+}
+
+/// cross_process + 自定义代理在 15.2a 起被放行（v2 payload 携带声明）——
+/// 路由层不再有 inline-only 拒绝；plan-mode 守卫见 plan_mode_* 用例，
+/// 发布物料见 bg_tests::cross_process_bg_plan_is_v2_payload。
+#[tokio::test]
+async fn cross_process_no_longer_rejects_declared_agents() {
+    // plan mode 下未声明 tools 的自定义代理被拒——错误来自 plan 守卫而非
+    // inline-only 检查，证明路由已过 inline-only。
+    struct PlanModeSandbox;
+    impl crate::sandbox::FileSandbox for PlanModeSandbox {
+        fn check_write(&self, _path: &std::path::Path) -> std::result::Result<(), String> {
+            Err("plan mode: writes denied".to_string())
+        }
+        fn check_read(&self, _path: &std::path::Path) -> std::result::Result<(), String> {
+            Ok(())
+        }
+        fn is_plan_mode(&self) -> bool {
+            true
+        }
+        fn allow_subagent_role(&self, role: &str) -> bool {
+            role == "explore" || role == "general"
+        }
+    }
+    let agent = make_agent(1, 0).with_sandbox(Some(
+        Arc::new(PlanModeSandbox) as Arc<dyn crate::sandbox::FileSandbox>
+    ));
+    let decls = vec![declaration("deploy-helper", None, None)];
+    let args = serde_json::json!({
+        "role": "deploy-helper",
+        "task": "t",
+        "mode": "cross_process"
+    });
+    let res = agent.execute_subagent_inner(&args, &decls).await;
+    let msg = format!("{}", res.unwrap_err());
+    assert!(msg.contains("plan mode"), "got: {msg}");
+    assert!(
+        !msg.contains("inline-only"),
+        "inline-only rejection is gone: {msg}"
+    );
 }
 
 /// plan 模式：声明了全只读工具子集的自定义代理放行；未声明 tools（全注册
@@ -2016,6 +2084,8 @@ fn budgeted_agent(
         provider as Arc<dyn Provider>,
         Arc::new(registry),
         AgentConfig {
+            bg_concurrency: 4,
+            allow_nested_bg: false,
             max_steps: 10,
             auto_mode,
             ..Default::default()

@@ -200,6 +200,8 @@ mod tests {
             provider,
             Arc::new(Registry::new()),
             AgentConfig {
+                bg_concurrency: 4,
+                allow_nested_bg: false,
                 max_steps: 1,
                 ..Default::default()
             },

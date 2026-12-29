@@ -459,6 +459,8 @@ async fn run_local_turn(
         .unwrap_or("");
 
     let agent_config = dtcloud_code_core::agent::AgentConfig {
+        bg_concurrency: 4,
+        allow_nested_bg: false,
         max_steps: 0,
         system_prompt,
         session_id,

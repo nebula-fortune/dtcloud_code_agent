@@ -286,6 +286,12 @@ pub struct AgentConfig {
     /// nested up to N levels. The top-level agent runs at depth 0. Default 1
     /// preserves the historical single-layer behaviour.
     pub max_subagent_depth: u32,
+    /// 后台子代理并发上限（`subagent bg:true`，15.2b / D-01 §4）。
+    /// 0 = 禁用后台子代理。默认 4；daemon 全局上限（16）由 15.3a 状态源统一。
+    pub bg_concurrency: u32,
+    /// 后台子代理内部再 spawn 后台子代理：默认禁止（D-01 §4 扇出深度 1），
+    /// 显式开启时上限 2 层。
+    pub allow_nested_bg: bool,
     /// Effective token budget for the active provider (0 = use a 32K defensive
     /// floor). Drives tool-output truncation in `truncate::post_process_tool_results`
     /// — the universal char ceiling is `(ctx/8).min(32K).max(8K)` and the per-turn
@@ -326,6 +332,8 @@ impl Default for AgentConfig {
             ),
             session_id: String::new(),
             max_subagent_depth: 1,
+            bg_concurrency: 4,
+            allow_nested_bg: false,
             context_window: 0,
             auto_mode: false,
             cache_warming: false,
@@ -418,6 +426,10 @@ pub struct Agent {
     /// `config.max_subagent_depth` to bound recursion (qwen-style nested
     /// sub-agents). Defaults to 0; only set on child agents.
     pub(crate) subagent_depth: u32,
+    /// 本 Agent 是否由 `subagent bg:true` 产出（嵌套后台默认禁止的判据）。
+    pub(crate) is_bg_child: bool,
+    /// 本 Agent 的后台子代理注册表（`subagent bg:true` 落点，15.2b）。
+    pub(crate) bg_children: Arc<std::sync::Mutex<super::bg_children::BgChildren>>,
     /// Cross-batch tool-call loop guard window. Detects a model emitting the
     /// same `(tool, arguments)` pair across many sequential LLM batches with
     /// no progress between them — the stuck-agent spam pattern. Cleared at

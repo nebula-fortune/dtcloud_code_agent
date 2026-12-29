@@ -217,6 +217,50 @@ impl Agent {
         self.model_override = model.filter(|m| !m.is_empty());
     }
 
+    /// 取消全部运行中的后台子代理（父取消联动的宿主入口；`Agent::run` 的
+    /// select 之外，宿主退出/repl 关闭时调用）。返回取消数量。
+    pub fn cancel_bg_children(&self) -> usize {
+        self.bg_children
+            .lock()
+            .map(|mut reg| reg.cancel_all())
+            .unwrap_or(0)
+    }
+
+    /// 取消并等待全部后台子代理收敛（优雅退出；锁内只取消+取句柄，
+    /// await 在锁外）。
+    pub async fn shutdown_bg_children(&self) {
+        let handles: Vec<tokio::task::JoinHandle<()>> = self
+            .bg_children
+            .lock()
+            .map(|mut reg| {
+                reg.cancel_all();
+                reg.take_handles()
+            })
+            .unwrap_or_default();
+        for handle in handles {
+            let _ = handle.await;
+        }
+    }
+
+    /// 后台子代理清单快照（15.3a 状态源统一前的只读面）。
+    pub fn bg_children_snapshot(&self) -> Vec<(String, String, String)> {
+        self.bg_children
+            .lock()
+            .map(|reg| {
+                reg.list()
+                    .iter()
+                    .map(|c| {
+                        (
+                            c.id.clone(),
+                            format!("{:?}", c.status),
+                            c.result.clone().unwrap_or_default(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Set the agent-level tool whitelist (声明式自定义代理的 `tools` 子集，
     /// `crates/core/src/agents.rs`). 每个 user-message 边界从本字段重灌
     /// `active_skill_acl`（边界会清 ACL，字段级来源保证跨 turn 持续生效）；

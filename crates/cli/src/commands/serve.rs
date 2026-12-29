@@ -40,6 +40,8 @@ pub struct ServeAgentFactory {
 impl AgentFactory for ServeAgentFactory {
     fn build(&self, session_id: &str) -> CoreResult<dtcloud_code_core::agent::Agent> {
         let agent_config = dtcloud_code_core::agent::AgentConfig {
+            bg_concurrency: self.config.agent.bg_concurrency,
+            allow_nested_bg: self.config.agent.allow_nested_bg,
             max_steps: self.max_steps,
             system_prompt: self.system_prompt.clone(),
             session_id: session_id.to_string(),

@@ -151,6 +151,8 @@ fn agent_with_tools(tools: Vec<Arc<ProbeTool>>) -> Agent {
     }
     let provider: Arc<dyn Provider> = Arc::new(MockProvider::new("mock", "mock-model"));
     let config = AgentConfig {
+        bg_concurrency: 4,
+        allow_nested_bg: false,
         max_steps: 1,
         system_prompt: String::new(),
         session_id: String::new(),
