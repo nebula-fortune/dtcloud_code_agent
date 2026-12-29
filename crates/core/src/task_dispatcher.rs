@@ -15,32 +15,52 @@ use tracing::{error, info, warn};
 const TASKS_DIR: &str = "tasks";
 const INBOX_DIR: &str = "inbox";
 
-fn get_base_dir() -> PathBuf {
+/// 任务队列根目录。生产路径 `~/.dtcode-task-queue`；HOME/USERPROFILE 不可
+/// 解析时**返回错误**而不是回落共享 `/tmp`——队列文件含父会话上下文与
+/// 任务指令，共享临时目录是跨用户信息泄露面（15.2a 加固：去掉 /tmp 兜底）。
+fn base_dir() -> std::io::Result<PathBuf> {
+    // cfg(test) 与 not(test) 互斥编译，二者恰好一个是块尾表达式。
     #[cfg(test)]
     {
         static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-        ROOT.get_or_init(|| {
-            tempfile::TempDir::new()
-                .expect("create test task queue root")
-                .keep()
-        })
-        .clone()
+        Ok(ROOT
+            .get_or_init(|| {
+                tempfile::TempDir::new()
+                    .expect("create test task queue root")
+                    .keep()
+            })
+            .clone())
     }
     #[cfg(not(test))]
-    // 用 util::home_dir（$HOME 优先，Windows 回退 %USERPROFILE%）——
-    // std::env::home_dir() 已废弃且各平台行为有坑。
-    crate::util::home_dir()
-        .map(|h| h.join(".dtcode-task-queue"))
-        .unwrap_or_else(|| PathBuf::from("/tmp/dtcode-task-queue"))
+    {
+        // 用 util::home_dir（$HOME 优先，Windows 回退 %USERPROFILE%）——
+        // std::env::home_dir() 已废弃且各平台行为有坑。
+        crate::util::home_dir()
+            .map(|h| h.join(".dtcode-task-queue"))
+            .ok_or_else(|| std::io::Error::other("HOME/USERPROFILE not set; task queue disabled"))
+    }
 }
 
 /// Get the path to the tasks directory.
-pub fn get_tasks_dir() -> PathBuf {
-    get_base_dir().join(TASKS_DIR)
+pub fn get_tasks_dir() -> std::io::Result<PathBuf> {
+    base_dir().map(|b| b.join(TASKS_DIR))
 }
 
+/// 取消标记路径：`task-run cancel <id>` 写入该文件，运行中的 task-run
+/// 轮询到即自行取消（D-01 §3 取消通道的文件形态）。
+pub fn cancel_marker_path(task_id: &str) -> std::io::Result<PathBuf> {
+    get_tasks_dir().map(|d| d.join(format!("{task_id}.cancel")))
+}
+
+/// 确保目录存在；Unix 上收紧到 0700（任务 payload 含父会话上下文）。
 fn ensure_dir(path: &Path) {
-    let _ = std::fs::create_dir_all(path);
+    if std::fs::create_dir_all(path).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+        }
+    }
 }
 
 fn get_self_exe() -> String {
@@ -105,10 +125,33 @@ fn read_event_file(path: &Path) -> Option<String> {
     }
 }
 
-/// 事件文件原子写：写 temp 后 rename 进 inbox，保证 Create 事件触发时
-/// 内容已完整可见。
+/// 事件 task_id 过滤：解析失败的内容丢弃（不转发垃圾）；
+/// `expected_task_id` 为 None 时不过滤（仅测试用）。
+fn passes_filter(content: &str, expected_task_id: Option<&str>) -> bool {
+    let Some(expected) = expected_task_id else {
+        return true;
+    };
+    crate::task_payload::parse_event(content)
+        .is_some_and(|event| crate::task_payload::event_matches(expected, None, &event))
+}
+
+/// 事件/任务文件原子写：写 temp（0600）后 rename，保证 Create 事件触发时
+/// 内容已完整可见，且同机其他用户不可读（15.2a：0700 目录 + 0600 文件）。
 pub fn write_event_atomic(path: &Path, content: &str) -> std::io::Result<()> {
     let tmp = path.with_extension("json.tmp");
+    #[cfg(unix)]
+    {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(content.as_bytes())?;
+    }
+    #[cfg(not(unix))]
     std::fs::write(&tmp, content)?;
     std::fs::rename(&tmp, path)
 }
@@ -121,7 +164,7 @@ pub struct TaskDispatcher {
 
 impl TaskDispatcher {
     fn new_inner() -> Result<Self, Box<dyn std::error::Error>> {
-        let base_dir = get_base_dir();
+        let base_dir = base_dir()?;
         ensure_dir(&base_dir.join(TASKS_DIR));
         Ok(Self { base_dir })
     }
@@ -164,16 +207,16 @@ impl TaskDispatcher {
 }
 
 fn report_spawn_error(task_id: &str, parent_task_id: &str, reason: &str) {
-    let inbox_dir = get_base_dir()
+    let Ok(base) = base_dir() else {
+        warn!("Task queue unavailable (no HOME); cannot report spawn error for {task_id}");
+        return;
+    };
+    let inbox_dir = base
         .join(INBOX_DIR)
         .join(sanitize_inbox_name(parent_task_id));
     ensure_dir(&inbox_dir);
-    let event = serde_json::json!({
-        "type": "error",
-        "task_id": task_id,
-        "parent_task_id": parent_task_id,
-        "error": reason,
-    });
+    // v2 事件信封（nonce 未知时为 null——spawn 失败发生在 nonce 消费之前）。
+    let event = crate::task_payload::error_event(task_id, parent_task_id, None, reason);
     let event_path = inbox_dir.join(format!("error-{task_id}.json"));
     // 原子写（temp + rename）：watcher 在 Create 事件即读文件，非原子
     // fs::write 会让它读到空/半截内容（Windows 上尤为明显）。
@@ -311,20 +354,29 @@ pub fn ensure_dispatcher_started() {
 }
 
 /// TaskWatcher: inotify watcher on inbox/`parent-task-id`/ directory,
-/// yields done/error/blocked events through an async channel.
+/// yields done/error/blocked/cancelled events through an async channel.
+///
+/// `expected_task_id`：同一 inbox 目录可能并发多个子任务（同一父会话
+/// 扇出），按事件 payload 的 `task_id` 过滤，只放行本任务的事件——
+/// 不过滤时任务 A 会把任务 B 的 done 当成自己的结果（串台）。
 pub struct TaskWatcher {
     event_rx: mpsc::UnboundedReceiver<String>,
 }
 
 impl TaskWatcher {
-    pub fn new(parent_task_id: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        let base_dir = get_base_dir();
+    pub fn new(
+        parent_task_id: &str,
+        expected_task_id: Option<&str>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let base = base_dir()?;
         // parent_task_id 消毒后再拼路径：调用方传入的值可能源自不可信
         // 任务 JSON 的 parent_id 字段，杜绝目录穿越。
-        let inbox_path = base_dir
+        let inbox_path = base
             .join(INBOX_DIR)
             .join(sanitize_inbox_name(parent_task_id));
         ensure_dir(&inbox_path);
+        // 过滤参数转 owned：要 move 进 spawn_blocking 闭包（'static）。
+        let expected_task_id = expected_task_id.map(str::to_string);
 
         let (tx, rx) = mpsc::unbounded_channel();
         let (notify_tx, notify_rx) = std::sync::mpsc::sync_channel::<NotifyEvent>(64);
@@ -352,6 +404,25 @@ impl TaskWatcher {
                                     // 永久阻塞的线程。
             let mut seen: std::collections::HashSet<std::path::PathBuf> =
                 std::collections::HashSet::new();
+
+            // 初始扫描（在 watch 注册之后）：修复「发布→注册」竞态——
+            // task 文件落盘后 runner 可能先于 watcher 注册写完事件，
+            // 只靠 inotify 会永久漏掉这条终态事件。
+            if let Ok(entries) = std::fs::read_dir(&inbox_path) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().and_then(|e| e.to_str()) == Some("json")
+                        && seen.insert(path.clone())
+                    {
+                        if let Some(content) = read_event_file(&path) {
+                            if passes_filter(&content, expected_task_id.as_deref()) {
+                                let _ = tx.send(content);
+                            }
+                        }
+                    }
+                }
+            }
+
             loop {
                 match notify_rx.recv_timeout(std::time::Duration::from_millis(500)) {
                     Ok(event) => {
@@ -370,7 +441,9 @@ impl TaskWatcher {
                                 continue;
                             }
                             if let Some(content) = read_event_file(&path) {
-                                let _ = tx.send(content);
+                                if passes_filter(&content, expected_task_id.as_deref()) {
+                                    let _ = tx.send(content);
+                                }
                             }
                         }
                     }
@@ -444,13 +517,16 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         );
-        let mut watcher = TaskWatcher::new(&parent_id).expect("create watcher");
+        let mut watcher = TaskWatcher::new(&parent_id, None).expect("create watcher");
 
         // Let the watch register, then drop an event file into the inbox.
         // Windows ReadDirectoryChangesW 注册在测试进程高并行负载下可能远
         // 慢于 200ms（写早了 Create 事件就丢），放宽到 1s。
         tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
-        let inbox = get_base_dir().join(INBOX_DIR).join(&parent_id);
+        let inbox = base_dir()
+            .expect("base dir")
+            .join(INBOX_DIR)
+            .join(&parent_id);
         let event_path = inbox.join("done-abc.json");
         // 原子写（与生产写入方一致）：Create 事件触发时内容必已完整，
         // 避免 watcher 读到空/半截文件后丢事件。
@@ -463,5 +539,96 @@ mod tests {
         assert!(event.contains("\"done\""), "unexpected event: {event}");
 
         let _ = std::fs::remove_dir_all(&inbox);
+    }
+
+    /// 15.2a：同一 inbox 里其他任务的事件必须被 task_id 过滤掉——
+    /// 并发扇出时任务 A 不能把任务 B 的 done 当成自己的结果。
+    #[tokio::test]
+    async fn watcher_filters_events_by_task_id() {
+        let parent_id = format!(
+            "test-filter-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let inbox = base_dir()
+            .expect("base dir")
+            .join(INBOX_DIR)
+            .join(&parent_id);
+        std::fs::create_dir_all(&inbox).unwrap();
+        // 其他任务的 done 事件先落盘（在 watcher 注册之前）。
+        write_event_atomic(
+            &inbox.join("done-11111111-1111-4111-8111-111111111111.json"),
+            r#"{"type":"done","task_id":"11111111-1111-4111-8111-111111111111"}"#,
+        )
+        .unwrap();
+
+        let mut watcher =
+            TaskWatcher::new(&parent_id, Some("22222222-2222-4222-8222-222222222222"))
+                .expect("create watcher");
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+        // 本任务的 done 事件后到。
+        write_event_atomic(
+            &inbox.join("done-22222222-2222-4222-8222-222222222222.json"),
+            r#"{"type":"done","task_id":"22222222-2222-4222-8222-222222222222"}"#,
+        )
+        .unwrap();
+
+        let event = watcher
+            .poll_event(std::time::Duration::from_secs(5))
+            .await
+            .expect("own task event must arrive");
+        assert!(event.contains("22222222"), "got wrong task event: {event}");
+
+        let _ = std::fs::remove_dir_all(&inbox);
+    }
+
+    /// 15.2a：注册 watch 前已存在的终态事件必须被初始扫描捞回来——
+    /// runner 先于 watcher 写完事件是真实时序，漏掉就是 30 分钟假等。
+    #[tokio::test]
+    async fn watcher_initial_scan_picks_up_preexisting_event() {
+        let parent_id = format!(
+            "test-scan-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let inbox = base_dir()
+            .expect("base dir")
+            .join(INBOX_DIR)
+            .join(&parent_id);
+        std::fs::create_dir_all(&inbox).unwrap();
+        // 事件在 watcher 创建之前就存在。
+        write_event_atomic(
+            &inbox.join("done-abc.json"),
+            r#"{"type":"done","task_id":"abc"}"#,
+        )
+        .unwrap();
+
+        let mut watcher = TaskWatcher::new(&parent_id, None).expect("create watcher");
+        let event = watcher
+            .poll_event(std::time::Duration::from_secs(5))
+            .await
+            .expect("pre-existing event must be picked up by initial scan");
+        assert!(event.contains("\"done\""), "unexpected event: {event}");
+
+        let _ = std::fs::remove_dir_all(&inbox);
+    }
+
+    /// 15.2a：事件/任务文件 0600、目录 0700（Unix）。
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_sets_owner_only_mode() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("evt.json");
+        write_event_atomic(&path, "{}").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "event file must be 0600");
     }
 }

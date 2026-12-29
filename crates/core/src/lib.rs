@@ -90,6 +90,7 @@ pub mod sse;
 pub mod ssrf;
 pub mod system_verify;
 pub mod task_dispatcher;
+pub mod task_payload;
 pub mod task_registry;
 pub mod telemetry;
 pub mod text_search;

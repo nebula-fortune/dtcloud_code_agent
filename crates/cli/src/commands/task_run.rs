@@ -3,6 +3,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use dtcloud_code_core::task_payload;
+use dtcloud_code_core::task_registry::{self, RegistryConn};
+
 async fn wait_for_cancellation(cancelled: Arc<AtomicBool>) {
     while !cancelled.load(Ordering::SeqCst) {
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -26,10 +29,10 @@ async fn load_config_until_cancelled(
 /// 在独立线程初始化任务 registry，避免 SQLite 建库/WAL 切换阻塞取消。
 async fn init_registry_until_cancelled(
     cancelled: Arc<AtomicBool>,
-) -> anyhow::Result<Option<dtcloud_code_core::task_registry::RegistryConn>> {
+) -> anyhow::Result<Option<RegistryConn>> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
-        let result = dtcloud_code_core::task_registry::init_registry()
+        let result = task_registry::init_registry()
             .map_err(|error| anyhow::anyhow!("registry init failed: {error}"));
         let _ = sender.send(result);
     });
@@ -39,13 +42,91 @@ async fn init_registry_until_cancelled(
     }
 }
 
-/// Execute a task loaded from the shared task queue directory.
+/// 在独立线程组装 task-run 的 system prompt（`agents::load_all` 读盘）。
+/// 组装失败（声明缺失等）以 `Err` 返回，由调用方落 error 事件。
+async fn compose_prompt_until_cancelled(
+    payload: task_payload::TaskPayloadV2,
+    cancelled: Arc<AtomicBool>,
+) -> anyhow::Result<Option<(String, Option<dtcloud_code_core::agents::AgentDeclaration>)>> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(task_payload::compose_task_run_system_prompt(&payload));
+    });
+    tokio::select! {
+        result = receiver => Ok(Some(
+            result
+                .map_err(|_| anyhow::anyhow!("提示词组装线程异常退出"))?
+                .map_err(|e| anyhow::anyhow!("{e}"))?,
+        )),
+        _ = wait_for_cancellation(cancelled) => Ok(None),
+    }
+}
+
+/// 轮询取消标记文件（`dtcode task-run cancel <id>` 写入的
+/// `tasks/<id>.cancel`）。跨进程取消通道（D-01 §3）——不依赖信号，
+/// 宿主进程随时可发。
+async fn wait_for_cancel_marker(task_id: String) {
+    loop {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let exists = tokio::task::spawn_blocking({
+            let task_id = task_id.clone();
+            move || {
+                dtcloud_code_core::task_dispatcher::cancel_marker_path(&task_id)
+                    .ok()
+                    .and_then(|p| std::path::Path::try_exists(&p).ok())
+                    .unwrap_or(false)
+            }
+        })
+        .await;
+        if exists.unwrap_or(false) {
+            return;
+        }
+    }
+}
+
+/// 注册表状态 + inbox 终态事件的成对落盘（nonce 已嵌在 event 信封里）。
+async fn finish_task(
+    conn: RegistryConn,
+    task_id: String,
+    parent_task_id: String,
+    final_status: &str,
+    event: serde_json::Value,
+) -> anyhow::Result<()> {
+    let inbox_dir = dtcloud_code_core::task_dispatcher::get_tasks_dir()?
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("Invalid tasks directory"))?
+        .join("inbox")
+        .join(parent_task_id.clone());
+    let event_path = inbox_dir.join(format!(
+        "{}-{task_id}.json",
+        event
+            .get("type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("error")
+    ));
+    let final_status = final_status.to_string();
+    let (write_res, status_res) = tokio::task::spawn_blocking(move || {
+        let write_res =
+            dtcloud_code_core::task_dispatcher::write_event_atomic(&event_path, &event.to_string());
+        let status_res = task_registry::update_status(&conn, &task_id, &final_status);
+        (write_res, status_res)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("finish task join failed: {e}"))?;
+    write_res.map_err(|e| anyhow::anyhow!("Failed to write task event: {e}"))?;
+    status_res.map_err(|e| anyhow::anyhow!("update status failed: {e}"))?;
+    Ok(())
+}
+
+/// Execute a task loaded from the shared task queue directory (v2 协议).
 ///
-/// 1. Load task JSON from `~/.dtcode-task-queue/tasks/<task-id>.json`
-/// 2. Execute the task (runs the task's prompt as a one-shot agent)
-/// 3. Write completion event to `inbox/<parent-task-id>/`
-/// 4. Update registry status
-/// 5. Exit
+/// 1. 读 `~/.dtcode-task-queue/tasks/<task-id>.json` 并按 v2/legacy 解析
+///    （`task_payload::parse_task_payload`——旧 spawn 侧把 payload 字符串化，
+///    本函数历史上因此一直拿空提示词）
+/// 2. 信任快照重校验：spawn 时受信、当前不受信 → 拒绝（fail-closed）
+/// 3. 按 payload 组装角色/声明提示词、模型与工具子集
+/// 4. 运行一次性 agent；Ctrl-C 或取消标记文件 → `cancelled`
+/// 5. 终态事件（done 带真实回复与 usage / blocked / cancelled）+ registry 状态
 pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
     let cancelled = Arc::new(AtomicBool::new(false));
     let handler_flag = Arc::clone(&cancelled);
@@ -54,40 +135,20 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
         eprintln!("任务取消信号已接收，正在停止 task-run");
     })?;
 
-    let tasks_dir =
-        Path::new(&std::env::var("HOME").map_err(|_| anyhow::anyhow!("HOME not set"))?[..])
-            .join(".dtcode-task-queue")
-            .join("tasks");
-
+    let tasks_dir = dtcloud_code_core::task_dispatcher::get_tasks_dir()?;
     let task_path = tasks_dir.join(format!("{task_id}.json"));
     let content = tokio::task::spawn_blocking(move || std::fs::read_to_string(&task_path))
         .await
         .map_err(|e| anyhow::anyhow!("task file read join failed: {e}"))?
         .map_err(|e| anyhow::anyhow!("Failed to read task file: {e}"))?;
-    let task: serde_json::Value = serde_json::from_str(&content)
+    let file: serde_json::Value = serde_json::from_str(&content)
         .map_err(|e| anyhow::anyhow!("Failed to parse task file: {e}"))?;
-
-    let payload = task
-        .get("payload")
-        .ok_or_else(|| anyhow::anyhow!("No payload in task file"))?;
-    let task_prompt = payload.get("task").and_then(|v| v.as_str()).unwrap_or("");
-    let parent_task_id = task
-        .get("parent_id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("root");
-
-    let inbox_dir = tasks_dir
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("Invalid tasks directory"))?
-        .join("inbox")
-        .join(parent_task_id);
-    tokio::task::spawn_blocking({
-        let inbox_dir = inbox_dir.clone();
-        move || std::fs::create_dir_all(&inbox_dir)
-    })
-    .await
-    .map_err(|e| anyhow::anyhow!("inbox dir join failed: {e}"))?
-    .map_err(|e| anyhow::anyhow!("Failed to create inbox directory: {e}"))?;
+    let parsed = task_payload::parse_task_payload(&file, task_id)
+        .map_err(|e| anyhow::anyhow!("Invalid task payload: {e}"))?;
+    let payload = parsed.payload;
+    let task_prompt = payload.task.clone();
+    let parent_task_id = parsed.parent_id.clone();
+    let nonce = (!payload.nonce.is_empty()).then(|| payload.nonce.clone());
 
     // Update registry status to running
     let Some(conn) = init_registry_until_cancelled(Arc::clone(&cancelled)).await? else {
@@ -95,12 +156,33 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
     };
     let task_id_owned = task_id.to_string();
     let (conn, status_res) = tokio::task::spawn_blocking(move || {
-        let res = dtcloud_code_core::task_registry::update_status(&conn, &task_id_owned, "running");
+        let res = task_registry::update_status(&conn, &task_id_owned, "running");
         (conn, res)
     })
     .await
     .map_err(|e| anyhow::anyhow!("update status join failed: {e}"))?;
     status_res.map_err(|e| anyhow::anyhow!("update status failed: {e}"))?;
+
+    // 信任快照重校验（fail-closed）：spawn 时刻受信、现在不受信——工作区在
+    // 任务排队期间被撤权/内容变更，按 D-01 §3 拒绝执行而不是带着旧授权跑。
+    // 快照不受信则照常：不受信工作区的敏感配置段已被 config loader 整段
+    // 忽略（15.0a），无提权面。
+    if payload.workspace.trusted {
+        if let Some(root) = payload.workspace.root.as_deref() {
+            let trusted_now = dtcloud_code_config::trust::is_workspace_trusted(Path::new(root));
+            if !trusted_now {
+                eprintln!("⚠️  Task {task_id} refused: workspace lost trust since spawn");
+                let event = task_payload::error_event(
+                    task_id,
+                    &parent_task_id,
+                    nonce.as_deref(),
+                    "workspace untrusted at run time (trust snapshot mismatch)",
+                );
+                finish_task(conn, task_id.to_string(), parent_task_id, "error", event).await?;
+                return Ok(());
+            }
+        }
+    }
 
     // Load config (non-interactive; fail loud if no API key) + shared agent
     // prelude (see `commands::setup_provider_and_registry`). Detached task
@@ -118,12 +200,33 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
     let provider = setup.provider;
     let registry = setup.registry;
 
+    // v2：按 payload 组装角色/声明提示词（读盘，独立线程）。声明解不到等
+    // 组装失败落 error 事件并置 registry error——静默跑错角色比失败更糟，
+    // 留僵尸 running 更糟。
+    let composed = compose_prompt_until_cancelled(payload.clone(), Arc::clone(&cancelled)).await;
+    let (system_prompt, declared) = match composed {
+        Ok(Some(v)) => v,
+        Ok(None) => return Ok(()),
+        Err(reason) => {
+            eprintln!("⚠️  Task {task_id} failed to compose prompt: {reason}");
+            let reason = reason.to_string();
+            let event =
+                task_payload::error_event(task_id, &parent_task_id, nonce.as_deref(), &reason);
+            finish_task(conn, task_id.to_string(), parent_task_id, "error", event).await?;
+            return Ok(());
+        }
+    };
+
+    let max_steps = payload
+        .agent
+        .max_steps
+        .unwrap_or(config.agent.max_steps)
+        .clamp(1, 100);
+
     // Build agent config for task execution
     let agent_config = dtcloud_code_core::agent::AgentConfig {
-        max_steps: config.agent.max_steps,
-        system_prompt: format!(
-            "You are a task-runner agent. Execute the following task and report results:\n\n{task_prompt}"
-        ),
+        max_steps,
+        system_prompt,
         session_id: format!("task-run-{task_id}"),
         max_subagent_depth: 2,
         context_window: setup.effective_context_window,
@@ -155,14 +258,35 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
             ..super::AgentAssembly::new(&config)
         },
     );
+    // v2 payload 的工具子集与模型覆盖（声明式代理；不做用户动作标记）。
+    agent = agent.with_allowed_tools(
+        declared
+            .as_ref()
+            .and_then(|d| d.tools.clone())
+            .or_else(|| payload.agent.tools.clone()),
+    );
+    agent.set_declared_model_override(
+        declared
+            .as_ref()
+            .and_then(|d| d.model.clone())
+            .or_else(|| payload.agent.model.clone()),
+    );
 
-    eprintln!("🚀 Task {task_id} starting (parent: {parent_task_id})");
+    eprintln!(
+        "🚀 Task {task_id} starting (parent: {parent_task_id}, role: {})",
+        payload.agent.role
+    );
 
     let agent_cancel = agent.cancel_token();
     let cancelled_for_wait = Arc::clone(&cancelled);
+    let cancel_marker_watcher = wait_for_cancel_marker(task_id.to_string());
     let result = tokio::select! {
-        result = agent.run(task_prompt) => result,
+        result = agent.run(&task_prompt) => result,
         _ = wait_for_cancellation(cancelled_for_wait) => {
+            agent_cancel.cancel();
+            Err(dtcloud_code_core::error::CoreError::Cancelled)
+        }
+        _ = cancel_marker_watcher => {
             agent_cancel.cancel();
             Err(dtcloud_code_core::error::CoreError::Cancelled)
         }
@@ -176,60 +300,92 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
     // Write completion/error event based on result
     match result {
         Ok(()) => {
-            let event_path = inbox_dir.join(format!("done-{task_id}.json"));
-            let event = serde_json::json!({
-                "type": "done",
-                "task_id": task_id,
-                "parent_task_id": parent_task_id,
-                "result": { "message": "Task completed successfully" }
-            })
-            .to_string();
-            let task_id_owned = task_id.to_string();
-            let (write_res, status_res) = tokio::task::spawn_blocking(move || {
-                let write_res =
-                    dtcloud_code_core::task_dispatcher::write_event_atomic(&event_path, &event);
-                let status_res =
-                    dtcloud_code_core::task_registry::update_status(&conn, &task_id_owned, "done");
-                (write_res, status_res)
-            })
-            .await
-            .map_err(|e| anyhow::anyhow!("done event join failed: {e}"))?;
-            write_res.map_err(|e| anyhow::anyhow!("Failed to write done event: {e}"))?;
-            status_res.map_err(|e| anyhow::anyhow!("update status failed: {e}"))?;
+            // v2：done 事件带真实回复与 usage——旧事件只有占位 message，
+            // 父侧「completed successfully」拿不到任何结果。
+            let reply = agent
+                .session()
+                .messages()
+                .iter()
+                .rev()
+                .find(|m| m.role == dtcloud_code_core::message::Role::Assistant)
+                .map_or_else(|| "(no response)".to_string(), |m| m.content.clone());
+            let (prompt_tokens, completion_tokens) = agent.token_usage();
+            finish_task(
+                conn,
+                task_id.to_string(),
+                parent_task_id.clone(),
+                "done",
+                task_payload::done_event(
+                    task_id,
+                    &parent_task_id,
+                    nonce.as_deref(),
+                    0,
+                    &reply,
+                    u64::from(prompt_tokens),
+                    u64::from(completion_tokens),
+                ),
+            )
+            .await?;
             eprintln!("✅ Task {task_id} completed successfully");
+        }
+        Err(dtcloud_code_core::error::CoreError::Cancelled) => {
+            // 取消不是失败：独立事件类型，registry 状态 cancelled——
+            // 父侧/编排面不再把它误报成「需要人工介入」。
+            finish_task(
+                conn,
+                task_id.to_string(),
+                parent_task_id.clone(),
+                "cancelled",
+                task_payload::cancelled_event(
+                    task_id,
+                    &parent_task_id,
+                    nonce.as_deref(),
+                    "cancelled by parent or signal",
+                ),
+            )
+            .await?;
+            eprintln!("🛑 Task {task_id} cancelled");
         }
         Err(e) => {
             // User-first: write blocked event so parent can notify user for intervention
             // before escalating to hard error
-            let event_path = inbox_dir.join(format!("blocked-{task_id}.json"));
-            let event = serde_json::json!({
-                "type": "blocked",
-                "task_id": task_id,
-                "parent_task_id": parent_task_id,
-                "reason": e.to_string(),
-                "blocked_at": chrono::Utc::now().to_rfc3339()
-            })
-            .to_string();
-            let task_id_owned = task_id.to_string();
-            let (write_res, status_res) = tokio::task::spawn_blocking(move || {
-                let write_res =
-                    dtcloud_code_core::task_dispatcher::write_event_atomic(&event_path, &event);
-                let status_res = dtcloud_code_core::task_registry::update_status(
-                    &conn,
-                    &task_id_owned,
-                    "blocked",
-                );
-                (write_res, status_res)
-            })
-            .await
-            .map_err(|e| anyhow::anyhow!("blocked event join failed: {e}"))?;
-            write_res.map_err(|e| anyhow::anyhow!("Failed to write blocked event: {e}"))?;
-            status_res.map_err(|e| anyhow::anyhow!("update status failed: {e}"))?;
+            finish_task(
+                conn,
+                task_id.to_string(),
+                parent_task_id.clone(),
+                "blocked",
+                task_payload::blocked_event(
+                    task_id,
+                    &parent_task_id,
+                    nonce.as_deref(),
+                    &e.to_string(),
+                ),
+            )
+            .await?;
             eprintln!("⚠️  Task {task_id} blocked for user intervention: {e}");
             // Return Ok to avoid double-logging; the orchestrator receives the blocked
             // event via TaskWatcher and handles escalation (timeout → hard error)
         }
     }
 
+    Ok(())
+}
+
+/// `dtcode task-run cancel <task_id>`：写取消标记文件，运行中的 task-run
+/// 轮询到后自行取消（跨进程取消通道，D-01 §3）。任务不存在或已终态时
+/// 写标记也无害——runner 已退出，标记由下次清理回收。
+pub async fn cancel_task(task_id: &str) -> anyhow::Result<()> {
+    // task_id 与生成侧一致地强校验：标记路径拼自调用方输入。
+    uuid::Uuid::parse_str(task_id)
+        .map_err(|_| anyhow::anyhow!("invalid task id (expected UUID): {task_id}"))?;
+    let marker = dtcloud_code_core::task_dispatcher::cancel_marker_path(task_id)
+        .map_err(|e| anyhow::anyhow!("task queue unavailable: {e}"))?;
+    tokio::task::spawn_blocking(move || {
+        dtcloud_code_core::task_dispatcher::write_event_atomic(&marker, "cancelled")
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("cancel marker join failed: {e}"))?
+    .map_err(|e| anyhow::anyhow!("Failed to write cancel marker: {e}"))?;
+    eprintln!("🛑 Cancel marker written for task {task_id}");
     Ok(())
 }

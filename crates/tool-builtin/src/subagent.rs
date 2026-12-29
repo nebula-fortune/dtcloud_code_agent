@@ -18,7 +18,7 @@ impl Tool for Subagent {
     }
 
     fn description(&self) -> &'static str {
-        "Spawn a specialized sub-agent to accomplish a task. Args: 'role' (builtin: general|explore|scout|reviewer|tester|architect, or a custom agent declared in .dtcloud-code/agents/*.md), 'task' (the prompt), 'mode' (inline|cross_process; custom agents are inline-only), and optional 'bg' (true to run in background). The sub-agent shares recent conversation context and returns results. Background sub-agents return a tracking ID."
+        "Spawn a specialized sub-agent to accomplish a task. Args: 'role' (builtin: general|explore|scout|reviewer|tester|architect, or a custom agent declared in .dtcloud-code/agents/*.md), 'task' (the prompt), 'mode' (inline|cross_process), and optional 'bg'. inline runs in this process and shares recent conversation context; cross_process forks an independent dtcode process (survives context limits, cancellable) and returns the child's final reply with token usage. bg:true is NOT yet supported and errors — run in the foreground instead."
     }
 
     fn schema(&self) -> serde_json::Value {
@@ -35,13 +35,13 @@ impl Tool for Subagent {
                 },
                 "bg": {
                     "type": "boolean",
-                    "description": "Run in background (returns tracking ID instead of waiting)"
+                    "description": "Background execution is not yet supported; true returns an error. Omit it."
                 },
                 "mode": {
                     "type": "string",
                     "enum": ["inline", "cross_process"],
                     "default": "inline",
-                    "description": "Execution mode: 'inline' (same process, default), 'cross_process' (fork independent dtcode process for environment tasks)"
+                    "description": "Execution mode: 'inline' (same process, default), 'cross_process' (independent dtcode process; returns the sub-agent's final reply and usage; cancellable)"
                 }
             },
             "required": ["task"]
