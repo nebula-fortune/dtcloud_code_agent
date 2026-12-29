@@ -96,6 +96,26 @@ pub async fn registry_for_root(
     Ok(registry)
 }
 
+/// turn 级文件沙箱（15.0c 桌面 parity）。
+///
+/// 与 CLI/serve 走同一份 `permission::assembly::build_sandbox`（读 `[sandbox]`
+/// 段的 workspace_root / allow_write / deny_paths 等——此前桌面端硬编码进程
+/// cwd + 空列表，配置里的沙箱边界全部失效）。差异只有一点：会话配了 worktree
+/// 时沙箱根换成**会话工作根**——工具注册表（`registry_for_root`）以会话根构建，
+/// 沙箱若仍用进程 cwd，两个根不一致，worktree 里的合法写入会被拦、worktree 外
+/// 的越界写反而被放行。
+pub(crate) fn turn_sandbox(
+    config: &dtcloud_code_config::Config,
+    session_root: Option<&std::path::Path>,
+    mode: dtcloud_code_permission::SandboxMode,
+) -> Option<std::sync::Arc<dyn dtcloud_code_core::sandbox::FileSandbox>> {
+    let mut config = config.clone();
+    if let Some(root) = session_root {
+        config.sandbox.workspace_root = root.display().to_string();
+    }
+    dtcloud_code_permission::assembly::build_sandbox(&config, mode)
+}
+
 /// 启动 MCP 服务器并将其工具注册到 Registry。
 ///
 /// 与 CLI 装配面（`plugin_tools::connect`）走同一个信任闸门
@@ -225,4 +245,134 @@ pub(crate) async fn ensure_initialized(state: &State<'_, AppState>) -> Result<()
 
     *initialized = true;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::turn_sandbox;
+    use dtcloud_code_config::Config;
+    use dtcloud_code_permission::{ApprovalPolicy, SandboxMode};
+    use std::path::PathBuf;
+
+    fn temp_case_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "dtcode-desktop-sandbox-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create case dir");
+        dir
+    }
+
+    fn config_with_workspace_root(root: &std::path::Path) -> Config {
+        let mut config = Config::default();
+        config.sandbox.workspace_root = root.display().to_string();
+        config
+    }
+
+    /// 15.0c 主修复：会话配了 worktree 时沙箱根必须跟着换成 worktree——
+    /// worktree 内写放行、配置的 workspace 根写拒绝。此前沙箱根固定为进程
+    /// cwd，与工具注册表（以 worktree 根构建）不同根：worktree 里的合法写
+    /// 被拦、worktree 外的越界写反而放行。
+    #[test]
+    fn worktree_session_sandbox_boundary_is_the_worktree() {
+        let workspace = temp_case_dir("workspace");
+        let worktree = temp_case_dir("worktree");
+        let config = config_with_workspace_root(&workspace);
+
+        let sandbox = turn_sandbox(&config, Some(&worktree), SandboxMode::WorkspaceWrite)
+            .expect("sandbox is always wired");
+
+        let in_worktree = worktree.join("new.txt");
+        std::fs::write(&in_worktree, b"x").expect("seed file");
+        assert!(
+            sandbox.check_write(&in_worktree).is_ok(),
+            "worktree 内的写入应放行"
+        );
+
+        let in_workspace = workspace.join("new.txt");
+        std::fs::write(&in_workspace, b"x").expect("seed file");
+        assert!(
+            sandbox.check_write(&in_workspace).is_err(),
+            "worktree 会话不得写 worktree 外的 workspace 根"
+        );
+
+        let _ = std::fs::remove_dir_all(&workspace);
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// 没配 worktree 时行为与 CLI/serve 一致：`[sandbox].workspace_root` 是边界。
+    #[test]
+    fn plain_session_sandbox_uses_config_workspace_root() {
+        let workspace = temp_case_dir("plain");
+        let outside = temp_case_dir("outside");
+        let config = config_with_workspace_root(&workspace);
+
+        let sandbox =
+            turn_sandbox(&config, None, SandboxMode::WorkspaceWrite).expect("sandbox wired");
+
+        let in_root = workspace.join("ok.txt");
+        std::fs::write(&in_root, b"x").expect("seed file");
+        assert!(sandbox.check_write(&in_root).is_ok(), "根内写入应放行");
+
+        let outside_path = outside.join("no.txt");
+        std::fs::write(&outside_path, b"x").expect("seed file");
+        assert!(
+            sandbox.check_write(&outside_path).is_err(),
+            "根外写入应拒绝"
+        );
+
+        let _ = std::fs::remove_dir_all(&workspace);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    /// plan（只读）模式：根内的写入也拒绝（写面由只读工具注册表 + 沙箱双重兜底）。
+    #[test]
+    fn plan_mode_blocks_writes_even_inside_the_root() {
+        let workspace = temp_case_dir("plan");
+        let config = config_with_workspace_root(&workspace);
+
+        let sandbox = turn_sandbox(&config, None, SandboxMode::ReadOnly).expect("sandbox wired");
+
+        assert!(
+            sandbox.is_plan_mode(),
+            "只读沙箱应向 agent 报告 plan 模式（子代理据此受限）"
+        );
+        let in_root = workspace.join("no.txt");
+        std::fs::write(&in_root, b"x").expect("seed file");
+        assert!(
+            sandbox.check_write(&in_root).is_err(),
+            "plan 模式下根内写入也应拒绝"
+        );
+
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    /// 权限门在桌面端真正生效（此前没有 gate，[permissions] 完全不生效）：
+    /// Untrusted 审批 + 无交互 approver → 非只读工具调用 fail-closed，
+    /// 只读工具照常放行——与 serve 的非交互语义一致。
+    #[tokio::test]
+    async fn permission_gate_fails_closed_for_writes_without_approver() {
+        let config = Config::default();
+        let gate = dtcloud_code_permission::assembly::build_permission_gate(
+            &config,
+            false,
+            ApprovalPolicy::Untrusted,
+            SandboxMode::ReadOnly,
+        )
+        .expect("非 yolo 配置必须产生 gate");
+
+        assert!(
+            gate.check("edit_file", false, &serde_json::json!({}))
+                .await
+                .is_err(),
+            "无 approver 时写类工具调用必须 fail-closed"
+        );
+        assert!(
+            gate.check("read_file", true, &serde_json::json!({}))
+                .await
+                .is_ok(),
+            "只读工具调用照常放行"
+        );
+    }
 }

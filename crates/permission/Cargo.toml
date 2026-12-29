@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+dtcloud-code-config = { workspace = true }
 dtcloud-code-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

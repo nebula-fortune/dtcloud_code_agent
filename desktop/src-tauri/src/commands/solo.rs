@@ -2,7 +2,6 @@
 
 use crate::commands::agent_components::build_agent_components;
 use crate::commands::state::AppState;
-use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -101,12 +100,27 @@ async fn run_solo_planning(
     let mut agent = dtcloud_code_core::agent::Agent::new(provider, registry, agent_config)
         .with_chunk_sender(tx);
 
-    // 设置只读沙箱（规划阶段）
-    let cwd = std::env::current_dir()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| ".".into());
-    let sandbox = dtcloud_code_permission::Sandbox::from_config(&cwd, &[], &[], &[]);
-    agent = agent.with_sandbox(Some(Arc::new(sandbox)));
+    // 只读沙箱 + 权限门（15.0c 桌面 parity）：SOLO 规划阶段只读，与 CLI/serve
+    // 同一份 `permission::assembly` builder（读 `[sandbox]` / `[permissions]` 配置，
+    // 此前硬编码进程 cwd + 空列表）。桌面端无交互 approver，Ask fail-closed。
+    let config = dtcloud_code_config::loader::load_or_auto(None);
+    agent = agent.with_sandbox(super::agent_components::turn_sandbox(
+        &config,
+        None,
+        dtcloud_code_permission::SandboxMode::ReadOnly,
+    ));
+    agent = agent.with_network_sandbox(dtcloud_code_permission::assembly::build_network_sandbox(
+        &config,
+        dtcloud_code_permission::SandboxMode::ReadOnly,
+    ));
+    if let Some(gate) = dtcloud_code_permission::assembly::build_permission_gate(
+        &config,
+        false,
+        dtcloud_code_permission::ApprovalPolicy::Untrusted,
+        dtcloud_code_permission::SandboxMode::ReadOnly,
+    ) {
+        agent = agent.with_permission_gate_arc(Some(gate));
+    }
 
     // 转发事件到前端
     let app_fwd = app.clone();
