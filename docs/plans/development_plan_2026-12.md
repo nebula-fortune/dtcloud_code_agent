@@ -28,6 +28,8 @@
 
 ### 0.2 仍需在 M0 拍板的 Open Decisions
 
+> 2026-12-29：OD-1～OD-6 已按 RFC 拍板结论确认关闭（M0 评审拍板随 !296 入库），见 [m0_decision_record.md](m0_decision_record.md)；本表保留为拍板前的推荐项存档。Batch 15（M1）取得开工许可。
+
 | # | 决策 | 推荐 |
 |---|---|---|
 | OD-1 | 后台子代理：进程内 vs 跨进程的入口矩阵；Desktop/WebUI/serve/ACP/TUI 各走哪条 | CLI/daemon 进程内 `tokio::spawn` + 可选 `task-run` v2；Desktop 走 daemon/进程内，禁止 `current_exe` 假设；具体见 D-01 |
