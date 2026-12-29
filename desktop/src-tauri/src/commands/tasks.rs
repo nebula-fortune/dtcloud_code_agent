@@ -146,6 +146,8 @@ pub async fn task_create(app: AppHandle, title: String, prompt: String) -> Resul
         );
 
         let agent_config = dtcloud_code_core::agent::AgentConfig {
+            bg_concurrency: 4,
+            allow_nested_bg: false,
             max_steps: 10,
             system_prompt,
             session_id: dtcloud_code_core::session_store::new_session_id(),

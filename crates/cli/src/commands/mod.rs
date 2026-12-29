@@ -303,6 +303,8 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
         eprintln!("  请在 dt_frame 检出目录内运行，或用 `dtcode new dtframe <name>` 新建。");
     }
     let agent_config = dtcloud_code_core::agent::AgentConfig {
+        bg_concurrency: config.agent.bg_concurrency,
+        allow_nested_bg: config.agent.allow_nested_bg,
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
         session_id: session_id.clone(),
@@ -405,6 +407,8 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             None
         };
         let planner_config = dtcloud_code_core::agent::AgentConfig {
+            bg_concurrency: config.agent.bg_concurrency,
+            allow_nested_bg: config.agent.allow_nested_bg,
             max_steps: config.agent.planner_max_steps,
             system_prompt: default_system_prompt(),
             // 共享会话：见上方会话链语义注释。
@@ -418,6 +422,8 @@ pub async fn run(cfg: RunConfig<'_>) -> anyhow::Result<()> {
             guardian: config.guardian.clone(),
         };
         let executor_config = dtcloud_code_core::agent::AgentConfig {
+            bg_concurrency: config.agent.bg_concurrency,
+            allow_nested_bg: config.agent.allow_nested_bg,
             max_steps: max_steps.unwrap_or(config.agent.max_steps),
             system_prompt: default_system_prompt(),
             session_id: session_id.clone(),

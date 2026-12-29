@@ -225,6 +225,8 @@ pub async fn run_task(task_id: &str) -> anyhow::Result<()> {
 
     // Build agent config for task execution
     let agent_config = dtcloud_code_core::agent::AgentConfig {
+        bg_concurrency: config.agent.bg_concurrency,
+        allow_nested_bg: config.agent.allow_nested_bg,
         max_steps,
         system_prompt,
         session_id: format!("task-run-{task_id}"),

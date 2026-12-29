@@ -82,6 +82,8 @@ async fn run_solo_planning(
     let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(&solo_prompt);
 
     let agent_config = dtcloud_code_core::agent::AgentConfig {
+        bg_concurrency: 4,
+        allow_nested_bg: false,
         max_steps: 10,
         system_prompt,
         session_id,

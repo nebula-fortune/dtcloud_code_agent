@@ -943,6 +943,8 @@ mod compaction_calibration_tests {
 
     fn compact_agent(session: Session, sid: &str, window: u32, chunks: Vec<Chunk>) -> Agent {
         let config = super::super::types::AgentConfig {
+            bg_concurrency: 4,
+            allow_nested_bg: false,
             max_steps: 0,
             system_prompt: String::new(),
             session_id: sid.to_string(),
@@ -1120,6 +1122,8 @@ mod tools_snapshot_order_tests {
             .collect();
         let disclosure = McpDisclosure::new(entries);
         let config = super::super::types::AgentConfig {
+            bg_concurrency: 4,
+            allow_nested_bg: false,
             max_steps: 0,
             system_prompt: String::new(),
             session_id: "t-snapshot".to_string(),

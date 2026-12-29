@@ -172,6 +172,8 @@ async fn agent_commit_subject_taken_from_model_text() {
         // writes to ~/.dtcloud-code/sessions.db). The git-centric commit path
         // does not depend on persistence.
         AgentConfig {
+            bg_concurrency: 4,
+            allow_nested_bg: false,
             max_steps: 5,
             system_prompt: "test".into(),
             session_id: String::new(),
@@ -246,6 +248,8 @@ async fn agent_commit_falls_back_when_model_gives_no_prose() {
         ])),
         Arc::new(registry),
         AgentConfig {
+            bg_concurrency: 4,
+            allow_nested_bg: false,
             max_steps: 5,
             system_prompt: "test".into(),
             session_id: String::new(),

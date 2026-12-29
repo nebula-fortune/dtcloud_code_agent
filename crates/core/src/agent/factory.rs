@@ -63,6 +63,10 @@ pub(crate) fn empty_state(
         subagent_provider: None,
         subagent_registry: None,
         subagent_depth: 0,
+        is_bg_child: false,
+        bg_children: std::sync::Arc::new(std::sync::Mutex::new(
+            super::bg_children::BgChildren::new(),
+        )),
         loop_guard: crate::loop_guard::LoopGuardState::default(),
         // turn guards / policy
         active_skill_acl: None,

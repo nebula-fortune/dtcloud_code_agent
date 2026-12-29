@@ -636,6 +636,8 @@ mod tests {
     fn test_coordinator_config_debug() {
         let cfg = CoordinatorConfig {
             planner_config: AgentConfig {
+                bg_concurrency: 4,
+                allow_nested_bg: false,
                 max_steps: 3,
                 system_prompt: "plan".into(),
                 session_id: "s1".into(),
@@ -648,6 +650,8 @@ mod tests {
                 verify: Default::default(),
             },
             executor_config: AgentConfig {
+                bg_concurrency: 4,
+                allow_nested_bg: false,
                 max_steps: 10,
                 system_prompt: "exec".into(),
                 session_id: "s2".into(),
@@ -723,6 +727,8 @@ mod tests {
 
         let config = CoordinatorConfig {
             planner_config: AgentConfig {
+                bg_concurrency: 4,
+                allow_nested_bg: false,
                 max_steps: 1,
                 system_prompt: "p".into(),
                 session_id: "p".into(),
@@ -735,6 +741,8 @@ mod tests {
                 verify: Default::default(),
             },
             executor_config: AgentConfig {
+                bg_concurrency: 4,
+                allow_nested_bg: false,
                 max_steps: 1,
                 system_prompt: "e".into(),
                 session_id: "e".into(),
@@ -871,10 +879,14 @@ mod tests {
         };
         let config = CoordinatorConfig {
             planner_config: AgentConfig {
+                bg_concurrency: 4,
+                allow_nested_bg: false,
                 max_steps: 10,
                 ..Default::default()
             },
             executor_config: AgentConfig {
+                bg_concurrency: 4,
+                allow_nested_bg: false,
                 max_steps: 10,
                 ..Default::default()
             },

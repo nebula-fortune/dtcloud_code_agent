@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 // `impl Agent` block stays in this file for now; the rest of the agent's
 // per-feature logic is split across the files in this module.
 pub mod batcher;
+pub(crate) mod bg_children;
 pub(crate) mod cache_warming;
 mod config;
 mod dispatch;
@@ -23,6 +24,8 @@ pub(crate) mod subagent;
 mod turn;
 mod types;
 
+#[cfg(test)]
+mod bg_tests;
 #[cfg(test)]
 mod dispatch_parallel_tests;
 #[cfg(test)]

@@ -43,6 +43,8 @@ pub struct ChatAgentFactory {
 impl AgentFactory for ChatAgentFactory {
     fn build(&self, session_id: &str) -> CoreResult<dtcloud_code_core::agent::Agent> {
         let agent_config = dtcloud_code_core::agent::AgentConfig {
+            bg_concurrency: self.config.agent.bg_concurrency,
+            allow_nested_bg: self.config.agent.allow_nested_bg,
             max_steps: self.max_steps,
             system_prompt: self.system_prompt.clone(),
             session_id: session_id.to_string(),
@@ -372,6 +374,8 @@ pub async fn chat_tui(
         system_prompt.push_str(&ctx);
     }
     let agent_config = dtcloud_code_core::agent::AgentConfig {
+        bg_concurrency: config.agent.bg_concurrency,
+        allow_nested_bg: config.agent.allow_nested_bg,
         max_steps: max_steps.unwrap_or(config.agent.max_steps),
         system_prompt,
         session_id,

@@ -305,31 +305,49 @@ fn handle_task_file(path: &Path) {
     }
 
     // Fork task-runner process
+    spawn_runner_detached(&task_id, &parent_task_id);
+}
+
+/// 直接 fork `dtcode task-run` runner（15.2b：跨进程后台路径与 dispatcher
+/// watcher 共用）。调用方必须已通过 registry claim 拿到执行权——claim 互斥
+/// 是「本函数 + watcher」两个 fork 源不双跑的唯一保证。失败时写父 inbox
+/// error 事件并置 registry error，返回 false。
+pub fn spawn_runner_detached(task_id: &str, parent_task_id: &str) -> bool {
     let exe = get_self_exe();
     info!("Forking task-runner for task {task_id}: {exe} task-run --task-id {task_id}");
     let mut cmd = Command::new(&exe);
-    cmd.arg("task-run").arg("--task-id").arg(&task_id);
+    cmd.arg("task-run").arg("--task-id").arg(task_id);
     match cmd.spawn() {
         Ok(mut child) => {
             std::thread::sleep(std::time::Duration::from_millis(50));
             match child.try_wait() {
-                Ok(Some(status)) if !status.success() => handle_spawn_failure(
-                    &task_id,
-                    &parent_task_id,
-                    format!("task-runner exited immediately with status {status}"),
-                ),
-                Ok(Some(_)) => {}
+                Ok(Some(status)) if !status.success() => {
+                    handle_spawn_failure(
+                        task_id,
+                        parent_task_id,
+                        format!("task-runner exited immediately with status {status}"),
+                    );
+                    false
+                }
+                Ok(Some(_)) => true,
                 Ok(None) => {
                     // Runner is detached and long-lived; reap it on a helper
                     // thread so it never becomes a zombie when it exits.
                     std::thread::spawn(move || {
                         let _ = child.wait();
                     });
+                    true
                 }
-                Err(e) => handle_spawn_failure(&task_id, &parent_task_id, e.to_string()),
+                Err(e) => {
+                    handle_spawn_failure(task_id, parent_task_id, e.to_string());
+                    false
+                }
             }
         }
-        Err(e) => handle_spawn_failure(&task_id, &parent_task_id, e.to_string()),
+        Err(e) => {
+            handle_spawn_failure(task_id, parent_task_id, e.to_string());
+            false
+        }
     }
 }
 

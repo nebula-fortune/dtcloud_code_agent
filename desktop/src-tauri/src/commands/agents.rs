@@ -281,6 +281,8 @@ pub async fn subagent_run(app: AppHandle, agent_name: String, task: String) -> R
     let full_prompt = dtcloud_code_core::project_instructions::build_system_prompt(system_prompt);
 
     let agent_config = dtcloud_code_core::agent::AgentConfig {
+        bg_concurrency: 4,
+        allow_nested_bg: false,
         max_steps: 5,
         system_prompt: full_prompt,
         session_id,

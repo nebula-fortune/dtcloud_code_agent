@@ -263,6 +263,8 @@ mod tests {
 
     fn test_agent_config() -> dtcloud_code_core::agent::AgentConfig {
         dtcloud_code_core::agent::AgentConfig {
+            bg_concurrency: 4,
+            allow_nested_bg: false,
             max_steps: 1,
             system_prompt: String::new(),
             session_id: "test-session".to_string(),

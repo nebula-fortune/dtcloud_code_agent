@@ -168,6 +168,13 @@ pub struct AgentConfig {
     /// `agent → subagent → subagent` but blocks a third spawn.
     #[serde(default = "default_max_subagent_depth")]
     pub max_subagent_depth: u32,
+    /// 后台子代理并发上限（`subagent bg:true`，15.2b / D-01 §4）。
+    /// 0 = 禁用后台子代理；daemon 全局上限由状态源（15.3a）另行施加。
+    #[serde(default = "default_bg_concurrency")]
+    pub bg_concurrency: u32,
+    /// 后台子代理内部再 spawn 后台子代理：默认禁止（扇出深度 1）。
+    #[serde(default)]
+    pub allow_nested_bg: bool,
     /// Effective token budget for the active provider (0 = use a 32K defensive
     /// floor). Drives tool-output truncation in the agent run loop — the
     /// universal char ceiling is `(ctx/8).min(32K).max(8K)` and the per-turn
@@ -203,6 +210,10 @@ fn default_max_subagent_depth() -> u32 {
     1
 }
 
+fn default_bg_concurrency() -> u32 {
+    4
+}
+
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
@@ -211,6 +222,8 @@ impl Default for AgentConfig {
             planner_max_steps: 0,
             reasoning_language: "auto".to_string(),
             max_subagent_depth: 1,
+            bg_concurrency: default_bg_concurrency(),
+            allow_nested_bg: false,
             context_window: 0,
             auto_mode: false,
             cache_warming: false,
