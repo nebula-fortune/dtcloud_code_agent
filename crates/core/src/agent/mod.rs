@@ -19,7 +19,7 @@ mod config;
 mod dispatch;
 mod factory;
 mod helpers;
-mod subagent;
+pub(crate) mod subagent;
 mod turn;
 mod types;
 

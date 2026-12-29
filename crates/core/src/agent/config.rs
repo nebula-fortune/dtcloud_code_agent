@@ -208,6 +208,15 @@ impl Agent {
         self.user_overrode_model = true;
     }
 
+    /// Set the model override from a **declared** source (声明式自定义代理的
+    /// `model` frontmatter、task-run v2 payload 的 `agent.model`)。与
+    /// [`Self::set_model_override`] 的差别：这不是用户动作，不置位
+    /// `user_overrode_model` 校准信号——与 inline 子代理直接写
+    /// `model_override` 的既有语义一致。
+    pub fn set_declared_model_override(&mut self, model: Option<String>) {
+        self.model_override = model.filter(|m| !m.is_empty());
+    }
+
     /// Set the agent-level tool whitelist (声明式自定义代理的 `tools` 子集，
     /// `crates/core/src/agents.rs`). 每个 user-message 边界从本字段重灌
     /// `active_skill_acl`（边界会清 ACL，字段级来源保证跨 turn 持续生效）；

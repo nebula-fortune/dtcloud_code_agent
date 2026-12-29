@@ -415,6 +415,13 @@ enum Commands {
         #[arg(long)]
         task_id: String,
     },
+    /// Cancel a queued/running task by writing its cancel marker
+    /// (`tasks/<id>.cancel`); the runner polls it and terminates cleanly.
+    TaskRunCancel {
+        /// Task ID to cancel.
+        #[arg(long)]
+        task_id: String,
+    },
     /// Print shell completion script to stdout. Usage:
     ///   dtcode completions bash > /etc/bash_completion.d/dtcode
     ///   dtcode completions zsh  > "${fpath[1]}/_dtcode"
@@ -518,6 +525,7 @@ async fn main() -> anyhow::Result<()> {
             | Some(Commands::CheckSelf)
             | Some(Commands::UpdateSelf { .. })
             | Some(Commands::TaskRun { .. })
+            | Some(Commands::TaskRunCancel { .. })
             | Some(Commands::Completions { .. })
             | Some(Commands::Doctor)
     ) {
@@ -901,6 +909,9 @@ async fn main() -> anyhow::Result<()> {
             commands::self_update::apply_update(yes).await?;
         }
         Some(Commands::TaskRun { task_id }) => commands::task_run::run_task(&task_id).await?,
+        Some(Commands::TaskRunCancel { task_id }) => {
+            commands::task_run::cancel_task(&task_id).await?
+        }
         Some(Commands::Completions { .. }) => {
             // Handled above (before tracing init). This branch is
             // unreachable but required for match exhaustiveness.

@@ -30,14 +30,17 @@ pub struct TaskRecord {
 /// Uses `~/.dtcode-task-queue/registry.db` by default.
 pub fn init_registry() -> Result<RegistryConn> {
     init_registry_at(
-        std::env::home_dir()
+        crate::util::home_dir()
             .ok_or_else(|| {
                 rusqlite::Error::SqliteFailure(
                     rusqlite::ffi::Error {
                         code: rusqlite::ffi::ErrorCode::Unknown,
                         extended_code: 0,
                     },
-                    Some("HOME not set".to_string()),
+                    // 统一走 util::home_dir（$HOME 优先，Windows 回退
+                    // %USERPROFILE%）；不再依赖已废弃且行为漂移的
+                    // std::env::home_dir。
+                    Some("HOME/USERPROFILE not set".to_string()),
                 )
             })?
             .join(".dtcode-task-queue")
@@ -67,6 +70,13 @@ pub fn init_registry_at(db_path: std::path::PathBuf) -> Result<RegistryConn> {
             Some(format!("Failed to create task-queue dir: {e}")),
         )
     })?;
+    // 任务队列目录 0700：任务 payload 含父会话上下文，同机其他用户不可读
+    // （15.2a 安全加固；Windows 无此语义，跳过）。
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+    }
 
     let conn = Connection::open(&db_path)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -104,8 +114,9 @@ pub fn create_task(conn: &RegistryConn, task: &TaskRecord) -> Result<()> {
 }
 
 /// Update the status of a task. Sets finished_at when status is a terminal state.
+/// Terminal vocabulary: done / error / blocked / cancelled（v2 区分取消与失败）。
 pub fn update_status(conn: &RegistryConn, task_id: &str, status: &str) -> Result<()> {
-    if status == "done" || status == "error" || status == "blocked" {
+    if matches!(status, "done" | "error" | "blocked" | "cancelled") {
         let now = now_iso();
         conn.execute(
             "UPDATE tasks SET status = ?1, finished_at = ?2 WHERE id = ?3",
@@ -275,6 +286,32 @@ mod tests {
         let t = get_task(&conn, "test-002").expect("get").unwrap();
         assert_eq!(t.status, "done");
         assert!(t.finished_at.is_some(), "done should set finished_at");
+    }
+
+    /// v2：cancelled 是终态（区别于 blocked/error），同样落 finished_at。
+    /// 15.2b 之前跨进程取消只能靠 SIGINT，此前一律写 blocked——父侧
+    /// 会误报「需要人工介入」。
+    #[test]
+    fn test_cancelled_is_terminal() {
+        let conn = test_conn();
+        let task = TaskRecord {
+            id: "cancel-001".to_string(),
+            type_name: "reviewer".to_string(),
+            status: "running".to_string(),
+            payload: "".to_string(),
+            parent_id: None,
+            session_id: None,
+            error: None,
+            created_at: now_iso(),
+            finished_at: None,
+        };
+        create_task(&conn, &task).expect("create task");
+        update_status(&conn, "cancel-001", "cancelled").expect("update");
+        let t = get_task(&conn, "cancel-001").expect("get").unwrap();
+        assert_eq!(t.status, "cancelled");
+        assert!(t.finished_at.is_some(), "cancelled should set finished_at");
+        // 已取消的任务不可再被认领。
+        assert!(!claim_task(&conn, "cancel-001").expect("claim cancelled"));
     }
 
     #[test]
