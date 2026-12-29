@@ -88,6 +88,7 @@ pub mod skills;
 pub mod slash_command;
 pub mod sse;
 pub mod ssrf;
+pub mod subagent_state;
 pub mod system_verify;
 pub mod task_dispatcher;
 pub mod task_payload;

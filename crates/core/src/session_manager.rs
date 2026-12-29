@@ -43,6 +43,10 @@ pub struct RuntimeSessionInfo {
 struct PoolState {
     agents: HashMap<String, Arc<Mutex<Agent>>>,
     last_access: HashMap<String, Instant>,
+    /// 每会话的后台子代理注册表（15.3a）：Agent 构造时登记其
+    /// `bg_children` Arc——读取子代理状态无需抓 Agent 锁（运行中的
+    /// 会话也能看到自己的后台子代理）。
+    bg_children: HashMap<String, Arc<std::sync::Mutex<crate::agent::bg_children::BgChildren>>>,
 }
 
 pub struct SessionManager {
@@ -58,6 +62,7 @@ impl SessionManager {
             state: Mutex::new(PoolState {
                 agents: HashMap::new(),
                 last_access: HashMap::new(),
+                bg_children: HashMap::new(),
             }),
             max_sessions: None,
         }
@@ -162,6 +167,14 @@ impl SessionManager {
             return Ok(Arc::clone(existing)); // discard our build
         }
         self.ensure_capacity(&mut state).await;
+        // 登记 bg_children：通过 try_lock 在建会话瞬间抓一次 Arc（此时代理
+        // 必然空闲——刚构建还未交出）。抓不到不影响会话创建。
+        if let Ok(agent_ref) = arc.try_lock() {
+            state.bg_children.insert(
+                session_id.to_string(),
+                std::sync::Arc::clone(&agent_ref.bg_children),
+            );
+        }
         state
             .agents
             .insert(session_id.to_string(), Arc::clone(&arc));
@@ -169,6 +182,35 @@ impl SessionManager {
             .last_access
             .insert(session_id.to_string(), Instant::now());
         Ok(arc)
+    }
+
+    /// 子代理运行态统一快照（15.3a）：inline 后台（各会话注册表）+
+    /// cross-process（task_registry 全量）。运行中的会话照样可读——
+    /// 注册表 Arc 已脱离 Agent 锁。
+    pub async fn subagent_snapshots(&self) -> Vec<crate::subagent_state::SubagentSnapshot> {
+        let registries: Vec<(
+            String,
+            Arc<std::sync::Mutex<crate::agent::bg_children::BgChildren>>,
+        )> = {
+            let state = self.state.lock().await;
+            state
+                .bg_children
+                .iter()
+                .map(|(k, v)| (k.clone(), std::sync::Arc::clone(v)))
+                .collect()
+        };
+        let mut snaps = Vec::new();
+        for (session_id, reg) in registries {
+            if let Ok(reg) = reg.lock() {
+                snaps.extend(crate::subagent_state::from_bg_children(&session_id, &reg));
+            }
+        }
+        // cross-process 读独立 SQLite（阻塞）→ spawn_blocking。
+        let cross = tokio::task::spawn_blocking(crate::subagent_state::from_registry)
+            .await
+            .unwrap_or_default();
+        snaps.extend(cross);
+        snaps
     }
 
     /// Create a brand-new session: generate a fresh random id, build + pool the
@@ -244,6 +286,7 @@ impl SessionManager {
             if arc.try_lock().is_ok() {
                 state.agents.remove(session_id);
                 state.last_access.remove(session_id);
+                state.bg_children.remove(session_id);
                 return true;
             }
         }
