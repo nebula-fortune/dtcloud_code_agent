@@ -14,6 +14,7 @@ const GitPanel = lazy(() => import("./GitPanel").then((module) => ({ default: mo
 const RulesPanel = lazy(() => import("./RulesPanel").then((module) => ({ default: module.RulesPanel })));
 const MemoriesPanel = lazy(() => import("./MemoriesPanel").then((module) => ({ default: module.MemoriesPanel })));
 const AutomationsPanel = lazy(() => import("./AutomationsPanel").then((module) => ({ default: module.AutomationsPanel })));
+const SubagentsPanel = lazy(() => import("./SubagentsPanel").then((module) => ({ default: module.SubagentsPanel })));
 
 function LazyPanel({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();
@@ -34,7 +35,7 @@ interface Props {
 /** 自带 PanelHeader 横条的面板：壳层不再画自己的标题栏（避免双横条），
  *  由 SidebarSection 把关闭钮浮动到 PanelHeader 行。新增面板若带
  *  PanelHeader，记得加进这里。 */
-export const PANELS_WITH_HEADER: ReadonlySet<SP> = new Set(["explorer", "git", "rules", "memories", "automations", "skills", "mcp", "tools"] as const);
+export const PANELS_WITH_HEADER: ReadonlySet<SP> = new Set(["explorer", "git", "rules", "memories", "automations", "subagents", "skills", "mcp", "tools"] as const);
 
 /** 侧栏面板 dispatcher：按 panel id 渲染对应面板组件（每面板一个文件，全部懒加载）。 */
 export function SidebarPanel({ panel, onInsertContext, onDirtyChange }: Props) {
@@ -51,6 +52,8 @@ export function SidebarPanel({ panel, onInsertContext, onDirtyChange }: Props) {
       return <LazyPanel><RulesPanel onDirtyChange={onDirtyChange} /></LazyPanel>;
     case "memories":
       return <LazyPanel><MemoriesPanel onDirtyChange={onDirtyChange} /></LazyPanel>;
+    case "subagents":
+      return <LazyPanel><SubagentsPanel /></LazyPanel>;
     case "automations":
       return <LazyPanel><AutomationsPanel /></LazyPanel>;
     case "mcp":

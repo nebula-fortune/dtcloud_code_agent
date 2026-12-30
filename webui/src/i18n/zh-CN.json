@@ -32,7 +32,8 @@
     "chat": "对话",
     "more": "更多",
     "diff": "变更",
-    "review": "审查"
+    "review": "审查",
+    "subagents": "子代理"
   },
   "titleBar": {
     "toggleSidebar": "切换侧边栏",

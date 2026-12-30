@@ -384,5 +384,19 @@
       "skip": "skipped",
       "catchup": "catch-up"
     }
+  },
+  "subagentsPanel": {
+    "title": "Subagents",
+    "loading": "Loading…",
+    "empty": "No subagent runs",
+    "cancel": "Cancel subagent {{id}}",
+    "status": {
+      "running": "Running",
+      "pending": "Pending",
+      "done": "Done",
+      "cancelled": "Cancelled",
+      "blocked": "Blocked",
+      "error": "Failed"
+    }
   }
 }

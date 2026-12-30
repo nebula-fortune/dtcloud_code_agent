@@ -100,8 +100,6 @@ impl BgChildren {
     }
 
     /// 协作取消一个子代理。未知 id 或已非 Running 返回 false。
-    /// （15.3a 状态源统一前的保留 API——单条取消入口届时接 /tasks。）
-    #[allow(dead_code)]
     pub fn cancel(&mut self, id: &str) -> bool {
         let Some(child) = self.children.get_mut(id) else {
             return false;

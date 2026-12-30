@@ -49,6 +49,7 @@
     "./components/panels/RulesPanel": "./src/components/panels/RulesPanel.tsx",
     "./components/panels/MemoriesPanel": "./src/components/panels/MemoriesPanel.tsx",
     "./components/panels/AutomationsPanel": "./src/components/panels/AutomationsPanel.tsx",
+    "./components/panels/SubagentsPanel": "./src/components/panels/SubagentsPanel.tsx",
     "./styles/chat.css": "./src/styles/chat.css",
     "./hooks/*": "./src/hooks/*",
     "./hooks/useTheme": "./src/hooks/useTheme.ts",

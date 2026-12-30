@@ -384,5 +384,19 @@
       "skip": "跳过",
       "catchup": "逐次补跑"
     }
+  },
+  "subagentsPanel": {
+    "title": "子代理",
+    "loading": "加载中…",
+    "empty": "暂无子代理运行",
+    "cancel": "取消子代理 {{id}}",
+    "status": {
+      "running": "运行中",
+      "pending": "排队中",
+      "done": "完成",
+      "cancelled": "已取消",
+      "blocked": "等待审批",
+      "error": "失败"
+    }
   }
 }
