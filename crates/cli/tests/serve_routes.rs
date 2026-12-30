@@ -960,4 +960,86 @@ mod tests {
         let _ = dtcloud_code_core::session_store::delete_session(&session_id);
         server.abort();
     }
+
+    // ── 15.3a/15.3b：子代理运行态端点 ──
+
+    /// GET /api/subagents：返回 { subagents: [...], total } 结构。total 的
+    /// 具体值来自进程 task_registry（cross-process 面读真实 HOME 库），
+    /// 环境相关——路由测试只断言结构与一致性；聚合映射已由 core 单测
+    /// 注入覆盖（subagent_state::tests）。
+    #[tokio::test]
+    async fn subagents_list_returns_collection() {
+        let app = build_app(make_state());
+        let resp = app
+            .oneshot(authed("GET", "/api/subagents", Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let json = body_json(resp.into_body()).await;
+        assert!(json["subagents"].is_array());
+        assert_eq!(
+            json["total"],
+            json["subagents"].as_array().map(|a| a.len()).unwrap_or(0)
+        );
+    }
+
+    /// 未带 session cookie 的 /api/subagents 必须被拒（/api/* 鉴权面）。
+    #[tokio::test]
+    async fn subagents_list_requires_auth() {
+        let app = build_app(make_state());
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/subagents")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// POST /api/subagents/cancel：未知 id 返回 cancelled=false（不 500）。
+    #[tokio::test]
+    async fn subagents_cancel_unknown_id_reports_not_cancelled() {
+        let app = build_app(make_state());
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/subagents/cancel")
+                    .header("cookie", session_cookie())
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"id":"nonexistent-run"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let json = body_json(resp.into_body()).await;
+        assert_eq!(json["cancelled"], false);
+    }
+
+    /// 缺 id 的取消请求按「未取消」应答（reason: missing id）。
+    #[tokio::test]
+    async fn subagents_cancel_missing_id_is_rejected() {
+        let app = build_app(make_state());
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/subagents/cancel")
+                    .header("cookie", session_cookie())
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let json = body_json(resp.into_body()).await;
+        assert_eq!(json["cancelled"], false);
+        assert_eq!(json["reason"], "missing id");
+    }
 }

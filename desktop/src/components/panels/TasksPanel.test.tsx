@@ -1,15 +1,27 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TasksPanel } from "./TasksPanel";
-import { onTaskEvent, tauriDeleteTask, tauriListTasks, tauriTaskCreate } from "../../lib/tauri";
+import {
+  onSubagentEvent,
+  onTaskEvent,
+  tauriDeleteTask,
+  tauriListTasks,
+  tauriSubagentCancel,
+  tauriSubagentsList,
+  tauriTaskCreate,
+} from "../../lib/tauri";
 
 vi.mock("../../lib/tauri", async (importOriginal) => ({
-  // 保留真实实现（含 isTaskEventPayload 守卫），只 mock 与后端通信的函数
+  // 保留真实实现（含 isTaskEventPayload/isSubagentEventPayload 守卫），只
+  // mock 与后端通信的函数
   ...(await importOriginal<typeof import("../../lib/tauri")>()),
   tauriTaskCreate: vi.fn(),
   tauriListTasks: vi.fn(),
   tauriDeleteTask: vi.fn(),
+  tauriSubagentsList: vi.fn(),
+  tauriSubagentCancel: vi.fn(),
   onTaskEvent: vi.fn(),
+  onSubagentEvent: vi.fn(),
 }));
 
 describe("TasksPanel pending actions", () => {
@@ -17,6 +29,11 @@ describe("TasksPanel pending actions", () => {
     vi.clearAllMocks();
     vi.mocked(tauriListTasks).mockResolvedValue([]);
     vi.mocked(onTaskEvent).mockResolvedValue(vi.fn());
+    // 15.3b 起 TasksPanel 也注册 subagent-event 监听与快照轮询——
+    // 不铺 mock 会在组件 effect 里 .then 到 undefined、setSubagents
+    // 拿到 undefined。
+    vi.mocked(onSubagentEvent).mockResolvedValue(vi.fn());
+    vi.mocked(tauriSubagentsList).mockResolvedValue([]);
   });
 
   it("prevents duplicate task creation", async () => {
@@ -110,5 +127,74 @@ describe("TasksPanel pending actions", () => {
     expect(screen.getByText("tasks.status.running")).toBeInTheDocument();
 
     warn.mockRestore();
+  });
+});
+
+// 15.3b：子代理运行态区（快照聚合 + 取消 + 事件终态收敛）
+describe("TasksPanel 子代理区", () => {
+  const RUNNING = {
+    id: "sub-run-1",
+    kind: "inline_bg",
+    role: "explore",
+    status: "running",
+    prompt: "survey",
+    result: null,
+    tokens_prompt: 3,
+    tokens_completion: 5,
+    started_at: null,
+    finished_at: null,
+    result_ref: null,
+  };
+  const DONE = {
+    id: "550e8400-e29b-41d4-a716-446655440000",
+    kind: "cross_process",
+    role: "reviewer",
+    status: "done",
+    prompt: "",
+    result: "out",
+    tokens_prompt: 11,
+    tokens_completion: 22,
+    started_at: null,
+    finished_at: null,
+    result_ref: "inbox/x/done-1.json",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(tauriListTasks).mockResolvedValue([]);
+    vi.mocked(tauriSubagentsList).mockResolvedValue([RUNNING, DONE]);
+    vi.mocked(onTaskEvent).mockResolvedValue(vi.fn());
+    vi.mocked(onSubagentEvent).mockResolvedValue(vi.fn());
+  });
+
+  it("渲染子代理行（角色/状态/用量）且任务空态被抑制", async () => {
+    render(<TasksPanel />);
+    expect(await screen.findByText("explore")).toBeInTheDocument();
+    expect(screen.getByText("reviewer")).toBeInTheDocument();
+    expect(screen.getByText("11+22")).toBeInTheDocument();
+    expect(screen.queryByText("tasks.empty")).not.toBeInTheDocument();
+  });
+
+  it("仅 running/pending 有取消按钮，点击调 tauriSubagentCancel", async () => {
+    render(<TasksPanel />);
+    const cancel = await screen.findByRole("button", { name: "tasks.subagents.cancel" });
+    fireEvent.click(cancel);
+    await waitFor(() => expect(tauriSubagentCancel).toHaveBeenCalledWith("sub-run-1"));
+    expect(screen.queryByRole("button", { name: /550e8400/ })).not.toBeInTheDocument();
+  });
+
+  it("subagent 终态事件触发快照重载，text 增量不触发", async () => {
+    render(<TasksPanel />);
+    await screen.findByText("explore");
+    const handler = vi.mocked(onSubagentEvent).mock.calls[0]?.[0] as
+      | ((payload: unknown) => void)
+      | undefined;
+    expect(handler).toBeTypeOf("function");
+    vi.mocked(tauriSubagentsList).mockClear();
+    act(() => { handler?.({ event_type: "done", id: "sub-run-1" }); });
+    await waitFor(() => expect(tauriSubagentsList).toHaveBeenCalled());
+    vi.mocked(tauriSubagentsList).mockClear();
+    act(() => { handler?.({ event_type: "text", id: "sub-run-1", data: "x" }); });
+    expect(tauriSubagentsList).not.toHaveBeenCalled();
   });
 });
