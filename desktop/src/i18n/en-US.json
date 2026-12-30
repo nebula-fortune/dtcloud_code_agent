@@ -319,7 +319,20 @@
       "done": "Completed",
       "error": "Failed"
     },
-    "empty": "No tasks"
+    "empty": "No tasks",
+    "subagents": {
+      "header": "Subagents",
+      "empty": "No subagent runs",
+      "cancel": "Cancel subagent {{id}}",
+      "status": {
+        "running": "Running",
+        "pending": "Pending",
+        "done": "Done",
+        "cancelled": "Cancelled",
+        "blocked": "Blocked",
+        "error": "Failed"
+      }
+    }
   },
   "agent": {
     "title": "Agents",

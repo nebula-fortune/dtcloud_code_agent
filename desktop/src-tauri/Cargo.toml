@@ -33,6 +33,8 @@ toml_edit = "0.22"
 toml = "0.8"
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
+uuid = { version = "1", features = ["v4"] }
+chrono = "0.4"
 # DTCode 核心依赖
 dtcloud-code-core = { path = "../../crates/core" }
 dtcloud-code-config = { path = "../../crates/config" }

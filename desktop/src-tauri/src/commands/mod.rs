@@ -33,6 +33,7 @@ mod solo;
 mod spec;
 mod ssh;
 mod state;
+mod subagent_runs;
 // symbols 模块仅剩正则符号提取逻辑，仅供单元测试使用（无对外命令）。
 #[cfg(test)]
 mod symbols;

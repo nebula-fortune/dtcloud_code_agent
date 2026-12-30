@@ -586,8 +586,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
+ "js-sys",
  "num-traits",
  "serde",
+ "wasm-bindgen",
  "windows-link",
 ]
 
@@ -1102,6 +1104,7 @@ name = "dtcloud-code-desktop"
 version = "0.11.0"
 dependencies = [
  "aes-gcm",
+ "chrono",
  "dtcloud-code-config",
  "dtcloud-code-core",
  "dtcloud-code-memory",
@@ -1132,6 +1135,7 @@ dependencies = [
  "tokio-util",
  "toml 0.8.2",
  "toml_edit 0.22.27",
+ "uuid",
 ]
 
 [[package]]

@@ -24,6 +24,7 @@ import {
   checkForUpdate,
   RUNTIME_UNAVAILABLE_CODE,
   isTaskEventPayload,
+  isSubagentEventPayload,
   onChatEvent,
   onTerminalOutput,
   tauriGetDaemonAutostart,
@@ -156,5 +157,31 @@ describe("isTaskEventPayload", () => {
     ["non-string status", { event_type: "progress", id: "t-1", status: 1 }],
   ])("rejects %s", (_label, payload) => {
     expect(isTaskEventPayload(payload)).toBe(false);
+  });
+});
+
+// 15.3b 契约守卫：subagent-event 负载是 JSON 对象（Rust emit json!），
+// 历史上前端把它当 string 收——G3 契约错位。守卫拒绝非契约形态，
+// 消费方不得用类型断言硬转（同 TasksPanel 的 isTaskEventPayload 范式）。
+describe("isSubagentEventPayload", () => {
+  it("接受五种合法事件形态", () => {
+    const samples = [
+      { event_type: "start", id: "sub-1", agent: "search", task: "t" },
+      { event_type: "text", id: "sub-1", data: "delta" },
+      { event_type: "done", id: "sub-1", result: "final" },
+      { event_type: "error", id: "sub-1", data: "boom" },
+      { event_type: "cancelled", id: "sub-1" },
+    ];
+    for (const sample of samples) {
+      expect(isSubagentEventPayload(sample)).toBe(true);
+    }
+  });
+
+  it("拒绝非对象与缺字段负载", () => {
+    expect(isSubagentEventPayload("raw string")).toBe(false);
+    expect(isSubagentEventPayload(null)).toBe(false);
+    expect(isSubagentEventPayload({ event_type: "done" })).toBe(false);
+    expect(isSubagentEventPayload({ id: "sub-1" })).toBe(false);
+    expect(isSubagentEventPayload({ event_type: "unknown-kind", id: "sub-1" })).toBe(false);
   });
 });
