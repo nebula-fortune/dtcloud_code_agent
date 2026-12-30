@@ -638,6 +638,167 @@ mod tests {
         let _ = std::fs::remove_dir_all(&inbox);
     }
 
+    /// 15.4 回归：同一父会话 3 个并发子任务，各自的 watcher 只收到自己的
+    /// done 事件（task_id 过滤在并发扇出下的完整闭环——15.3b 三端可见的
+    /// 数据正确性前提）。
+    #[tokio::test]
+    async fn three_concurrent_tasks_events_do_not_cross_talk() {
+        let parent_id = format!(
+            "test-3conc-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let inbox = base_dir()
+            .expect("base dir")
+            .join(INBOX_DIR)
+            .join(&parent_id);
+        std::fs::create_dir_all(&inbox).unwrap();
+        let ids = [
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222",
+            "33333333-3333-4333-8333-333333333333",
+        ];
+        // 三个 watcher 先注册（同真实 spawn 顺序：watcher 先于事件）。
+        let mut watchers = Vec::new();
+        for id in ids {
+            watchers.push(TaskWatcher::new(&parent_id, Some(id)).expect("watcher"));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        // 乱序写三个终态事件。
+        for (idx, id) in ids.iter().enumerate().rev() {
+            write_event_atomic(
+                &inbox.join(format!("done-{id}.json")),
+                &format!(r#"{{"type":"done","task_id":"{id}","seq":{idx}}}"#),
+            )
+            .unwrap();
+        }
+        for (idx, mut watcher) in watchers.into_iter().enumerate() {
+            let expected = ids[idx];
+            let event = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                watcher.poll_event(std::time::Duration::from_secs(5)),
+            )
+            .await
+            .expect("own event within 5s")
+            .expect("event present");
+            assert!(
+                event.contains(expected),
+                "watcher {idx} must only see its own task: {event}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&inbox);
+    }
+
+    /// 15.4 回归：快速任务——事件先于 watcher 注册落盘 + 注册后两条
+    /// 相继到达，初始扫描 + inotify 合起来必须三条全收到（不丢事件）。
+    #[tokio::test]
+    async fn fast_task_events_are_not_lost_across_registration() {
+        let parent_id = format!(
+            "test-fast-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let inbox = base_dir()
+            .expect("base dir")
+            .join(INBOX_DIR)
+            .join(&parent_id);
+        std::fs::create_dir_all(&inbox).unwrap();
+        // 注册前先落一条（快速任务：runner 先于 watcher 完成）。
+        write_event_atomic(
+            &inbox.join("done-11111111-1111-4111-8111-111111111111.json"),
+            r#"{"type":"done","task_id":"11111111-1111-4111-8111-111111111111"}"#,
+        )
+        .unwrap();
+        let mut watcher = TaskWatcher::new(&parent_id, None).expect("watcher");
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        write_event_atomic(
+            &inbox.join("done-22222222-2222-4222-8222-222222222222.json"),
+            r#"{"type":"done","task_id":"22222222-2222-4222-8222-222222222222"}"#,
+        )
+        .unwrap();
+        write_event_atomic(
+            &inbox.join("cancelled-33333333-3333-4333-8333-333333333333.json"),
+            r#"{"type":"cancelled","task_id":"33333333-3333-4333-8333-333333333333"}"#,
+        )
+        .unwrap();
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let event = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                watcher.poll_event(std::time::Duration::from_secs(5)),
+            )
+            .await
+            .expect("event within 5s")
+            .expect("event present");
+            seen.push(event);
+        }
+        assert!(
+            seen.iter().any(|e| e.contains("11111111")),
+            "初始扫描捞回注册前事件: {seen:?}"
+        );
+        assert!(
+            seen.iter().any(|e| e.contains("22222222")),
+            "inotify 收注册后事件: {seen:?}"
+        );
+        assert!(
+            seen.iter().any(|e| e.contains("cancelled")),
+            "cancelled 事件不丢: {seen:?}"
+        );
+        let _ = std::fs::remove_dir_all(&inbox);
+    }
+
+    /// 15.4 回归：取消标记（.cancel 非 .json）与终态事件并存——watcher
+    /// 只认 .json，标记不产生假事件、不阻塞真实终态。
+    #[tokio::test]
+    async fn cancel_marker_does_not_pollute_inbox_events() {
+        let parent_id = format!(
+            "test-mark-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let inbox = base_dir()
+            .expect("base dir")
+            .join(INBOX_DIR)
+            .join(&parent_id);
+        std::fs::create_dir_all(&inbox).unwrap();
+        let mut watcher = TaskWatcher::new(&parent_id, None).expect("watcher");
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        // 取消标记先写（15.2a 语义：取消竞态中 runner 仍会写终态）。
+        write_event_atomic(&inbox.join("abc.cancel"), "cancelled").unwrap();
+        write_event_atomic(
+            &inbox.join("done-abc.json"),
+            r#"{"type":"done","task_id":"abc"}"#,
+        )
+        .unwrap();
+        let event = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            watcher.poll_event(std::time::Duration::from_secs(5)),
+        )
+        .await
+        .expect("done within 5s")
+        .expect("done present");
+        assert!(event.contains("\"done\""), "got: {event}");
+        // 没有第二条事件（标记未混入）。
+        let extra = tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            watcher.poll_event(std::time::Duration::from_millis(500)),
+        )
+        .await;
+        if let Ok(Some(payload)) = extra {
+            panic!("cancel marker must not yield an event; got: {payload}");
+        }
+        let _ = std::fs::remove_dir_all(&inbox);
+    }
+
     /// 15.2a：事件/任务文件 0600、目录 0700（Unix）。
     #[cfg(unix)]
     #[test]
