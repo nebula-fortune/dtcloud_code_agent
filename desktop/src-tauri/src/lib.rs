@@ -145,6 +145,8 @@ pub fn run() {
             commands::delete_agent,
             // 子智能体
             commands::subagent_run,
+            commands::subagents_list,
+            commands::subagent_cancel,
             commands::list_subagents,
             // Skills
             commands::list_skills,

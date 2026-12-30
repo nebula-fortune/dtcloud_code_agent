@@ -1,6 +1,16 @@
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { tauriTaskCreate, tauriListTasks, tauriDeleteTask, onTaskEvent, isTaskEventPayload } from "../../lib/tauri";
+import {
+  tauriTaskCreate,
+  tauriListTasks,
+  tauriDeleteTask,
+  tauriSubagentsList,
+  tauriSubagentCancel,
+  onTaskEvent,
+  onSubagentEvent,
+  isTaskEventPayload,
+  type SubagentSnapshot,
+} from "../../lib/tauri";
 import { usePanelRefresh } from "../../hooks/usePanelRefresh";
 import { formatError } from "../../lib/utils";
 import { useToast } from "../common/useToast";
@@ -19,10 +29,12 @@ export function TasksPanel() {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [subagents, setSubagents] = useState<SubagentSnapshot[]>([]);
   const [newTitle, setNewTitle] = useState("");
   const [newPrompt, setNewPrompt] = useState("");
   const [creating, setCreating] = useState(false);
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
+  const [cancellingIds, setCancellingIds] = useState<Set<string>>(new Set());
   const { confirm, state: confirmState, handleResult } = useConfirm();
 
   const load = async () => {
@@ -30,8 +42,15 @@ export function TasksPanel() {
     catch (e) { toast(formatError(e, t("error.loadFailed")), "error"); }
   };
 
+  // 子代理运行态：15.3a 的统一快照（desktop 内嵌 + cross-process registry）。
+  const loadSubagents = async () => {
+    try { setSubagents(await tauriSubagentsList()); }
+    catch { // 快照面失败不阻塞任务面板主功能
+    }
+  };
+
   // 统一刷新：挂载（面板激活）+ 窗口重新聚焦/恢复可见时重载
-  usePanelRefresh(load);
+  usePanelRefresh(() => { void load(); void loadSubagents(); });
 
   useEffect(() => {
     // cancelled 标志：onTaskEvent 是 Promise，若组件在 resolve 前卸载，
@@ -59,6 +78,21 @@ export function TasksPanel() {
     return () => { cancelled = true; unlisten?.(); };
   }, []);
 
+  // 子代理事件（start/text/done/error/cancelled）：终态与启动都触发快照
+  // 重载；text 增量不刷（列表只展示状态与 usage）。
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    onSubagentEvent((event) => {
+      if (event.event_type !== "text") void loadSubagents();
+    }).then((un) => {
+      if (cancelled) un(); else unlisten = un;
+    }).catch(() => {
+      // 监听注册失败：快照仍走轮询兜底
+    });
+    return () => { cancelled = true; unlisten?.(); };
+  }, []);
+
   // shared 模式（daemon 的 /daemon/bg）没有 task-event 推送：存在 running 任务
   // 时轻量轮询列表补齐终态刷新（in_process 下事件已覆盖，轮询仅作兜底兜—
   // 无 running 任务时不建定时器，空闲零开销）。
@@ -66,9 +100,16 @@ export function TasksPanel() {
     if (!tasks.some((task) => task.status === "running")) return;
     const timer = window.setInterval(() => { void load(); }, 5_000);
     return () => window.clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- load 每次渲染重建，
-    // 依赖 tasks 即可让轮询随 running 集合变化重建
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load 每次渲染重建，依赖 tasks 即可让轮询随 running 集合变化重建
   }, [tasks]);
+
+  // 子代理快照轮询兜底：存在 pending/running 时 2s 轮询（事件面缺失的
+  // shared/cross-process 场景仍能收敛终态；全部终态时零开销）。
+  useEffect(() => {
+    if (!subagents.some((s) => s.status === "running" || s.status === "pending")) return;
+    const timer = window.setInterval(() => { void loadSubagents(); }, 2_000);
+    return () => window.clearInterval(timer);
+  }, [subagents]);
 
   const handleCreate = async () => {
     if (!newTitle.trim() || creating) return;
@@ -103,6 +144,23 @@ export function TasksPanel() {
     }
   };
 
+  const handleSubagentCancel = async (id: string) => {
+    if (cancellingIds.has(id)) return;
+    setCancellingIds((prev) => new Set(prev).add(id));
+    try {
+      await tauriSubagentCancel(id);
+      await loadSubagents();
+    } catch (e) {
+      toast(formatError(e, t("error.loadFailed")), "error");
+    } finally {
+      setCancellingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
+
   const getStatusDotClass = (status: string) => {
     switch (status) {
       case "running": return "bg-primary";
@@ -123,11 +181,47 @@ export function TasksPanel() {
     return key ? t(key) : status;
   };
 
+  const getSubagentStatusLabel = (status: string) => {
+    const key = `tasks.subagents.status.${status}`;
+    // 未知状态原样回显（后端新增状态不阻塞前端渲染）。
+    return t(key) === key ? status : t(key);
+  };
+
   return (
     <div className="flex flex-col h-full">
       <PanelHeader icon="tasks" title={t("tasks.header")} />
 
       <div className="flex-1 overflow-y-auto p-3">
+        {subagents.length > 0 && (
+          <>
+            <p className="text-xs text-muted px-3 pb-1">{t("tasks.subagents.header")}</p>
+            {subagents.map((sub) => (
+              <div key={`${sub.kind}-${sub.id}`} className="px-3 py-2 mb-2 bg-surface-2 rounded group">
+                <div className="flex items-center gap-2">
+                  <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${getStatusDotClass(sub.status)}`} />
+                  <span className="text-sm text-content flex-1 truncate">
+                    {sub.role}
+                    {sub.kind === "cross_process" && <span className="ml-1 text-xs text-muted">· cross</span>}
+                  </span>
+                  {(sub.tokens_prompt !== null || sub.tokens_completion !== null) && (
+                    <span className="text-xs text-muted shrink-0">
+                      {sub.tokens_prompt ?? 0}+{sub.tokens_completion ?? 0}
+                    </span>
+                  )}
+                  <span className="text-xs text-muted shrink-0">{getSubagentStatusLabel(sub.status)}</span>
+                  {(sub.status === "running" || sub.status === "pending") && (
+                    <button onClick={() => handleSubagentCancel(sub.id)}
+                      disabled={cancellingIds.has(sub.id)}
+                      aria-label={t("tasks.subagents.cancel", { id: sub.id })}
+                      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 text-muted hover:text-danger disabled:cursor-wait disabled:opacity-100 shrink-0">
+                      <Icon name={cancellingIds.has(sub.id) ? "loading" : "close"} size={14} className={cancellingIds.has(sub.id) ? "animate-spin" : ""} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </>
+        )}
         {tasks.map((task) => (
           <div key={task.id} className="px-3 py-2 mb-2 bg-surface-2 rounded group">
             <div className="flex items-center gap-2">
@@ -143,7 +237,9 @@ export function TasksPanel() {
             </div>
           </div>
         ))}
-        {tasks.length === 0 && <p className="text-xs text-muted text-center mt-4">{t("tasks.empty")}</p>}
+        {tasks.length === 0 && subagents.length === 0 && (
+          <p className="text-xs text-muted text-center mt-4">{t("tasks.empty")}</p>
+        )}
       </div>
 
       <form

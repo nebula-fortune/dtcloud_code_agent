@@ -219,13 +219,22 @@ fn subagent_system_prompt(agent_name: &str) -> &'static str {
 }
 
 /// 子智能体在独立上下文中运行，适合模块化任务。
+///
+/// 15.3b 改为真后台（!301 语义对齐）：spawn 即登记运行态并立即返回 id，
+/// 子代理在后台任务里跑；事件经 `subagent-event` 推送（payload 为 JSON
+/// 对象——前端契约见 tauri.ts 的 `SubagentEventPayload`）。运行态经
+/// `subagents_list` 查询、`subagent_cancel` 取消（此前命令阻塞到跑完，
+/// 且前端无消费方，语义变更安全）。
 #[tauri::command]
-pub async fn subagent_run(app: AppHandle, agent_name: String, task: String) -> Result<(), String> {
+pub async fn subagent_run(
+    app: AppHandle,
+    agent_name: String,
+    task: String,
+) -> Result<String, String> {
     // shared 模式（工单① 切片 2）：子代理任务进 daemon 的 bg 会话池（与
     // chat/automation 同池），preset（system prompt / 只读沙箱 / max_steps）
-    // 经 `/daemon/bg` options 传达。注意：shared 无 `subagent-event` 推送
-    // （daemon bg 只有列表查询）——前端当前无 subagent 事件的消费方，
-    // 若未来要做进度面板，需按 `/daemon/bg` 轮询（同 TasksPanel 范式）。
+    // 经 `/daemon/bg` options 传达。daemon bg 的运行态走 /daemon/bg 轮询
+    // （TasksPanel 范式），不经本端注册表。
     if super::daemon::is_shared_mode().await {
         let system_prompt = dtcloud_code_core::project_instructions::build_system_prompt(
             subagent_system_prompt(&agent_name),
@@ -250,7 +259,12 @@ pub async fn subagent_run(app: AppHandle, agent_name: String, task: String) -> R
                 .unwrap_or("unknown daemon error");
             return Err(format!("daemon 拒绝子代理任务（{code}）：{msg}"));
         }
-        return Ok(());
+        let bg_id = value
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown")
+            .to_string();
+        return Ok(bg_id);
     }
 
     let task_id = format!(
@@ -259,16 +273,6 @@ pub async fn subagent_run(app: AppHandle, agent_name: String, task: String) -> R
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis()
-    );
-
-    let _ = app.emit(
-        "subagent-event",
-        serde_json::json!({
-            "event_type": "start",
-            "id": task_id,
-            "agent": agent_name,
-            "task": task,
-        }),
     );
 
     // 根据子 Agent 类型选择系统提示
@@ -323,41 +327,60 @@ pub async fn subagent_run(app: AppHandle, agent_name: String, task: String) -> R
         agent = agent.with_permission_gate_arc(Some(gate));
     }
 
-    // 转发事件
-    let app_fwd = app.clone();
-    let task_id_clone = task_id.clone();
-    let forwarder = tokio::spawn(async move {
+    // 登记运行态（cancel token = agent 自身令牌：取消走协作路径）
+    let cancel_token = agent.cancel_token();
+    super::subagent_runs::register(
+        task_id.clone(),
+        agent_name.clone(),
+        task.clone(),
+        cancel_token.clone(),
+    );
+
+    let _ = app.emit(
+        "subagent-event",
+        serde_json::json!({
+            "event_type": "start",
+            "id": task_id,
+            "agent": agent_name,
+            "task": task,
+        }),
+    );
+
+    // 后台任务：事件转发 + run + 终态回填（命令立即返回 id）。
+    let task_owned = task;
+    let task_id_for_run = task_id.clone();
+    tokio::spawn(async move {
         use dtcloud_code_core::agent::StreamEvent;
         let mut full_text = String::new();
         while let Some(event) = rx.recv().await {
             match event {
                 StreamEvent::TextDelta(t) => {
                     full_text.push_str(&t);
-                    let _ = app_fwd.emit(
+                    let _ = app.emit(
                         "subagent-event",
                         serde_json::json!({
                             "event_type": "text",
-                            "id": task_id_clone,
+                            "id": task_id_for_run,
                             "data": t,
                         }),
                     );
                 }
                 StreamEvent::Done => {
-                    let _ = app_fwd.emit(
+                    let _ = app.emit(
                         "subagent-event",
                         serde_json::json!({
                             "event_type": "done",
-                            "id": task_id_clone,
+                            "id": task_id_for_run,
                             "result": full_text,
                         }),
                     );
                 }
                 StreamEvent::Error(e) => {
-                    let _ = app_fwd.emit(
+                    let _ = app.emit(
                         "subagent-event",
                         serde_json::json!({
                             "event_type": "error",
-                            "id": task_id_clone,
+                            "id": task_id_for_run,
                             "data": e,
                         }),
                     );
@@ -365,12 +388,116 @@ pub async fn subagent_run(app: AppHandle, agent_name: String, task: String) -> R
                 _ => {}
             }
         }
+
+        let run_result = agent.run(&task_owned).await;
+        let (pt, ct) = agent.token_usage();
+        match run_result {
+            Ok(()) => {
+                super::subagent_runs::finish(
+                    &task_id_for_run,
+                    "done",
+                    Some(full_text),
+                    None,
+                    Some(pt),
+                    Some(ct),
+                );
+            }
+            Err(dtcloud_code_core::error::CoreError::Cancelled) => {
+                let _ = app.emit(
+                    "subagent-event",
+                    serde_json::json!({
+                        "event_type": "cancelled",
+                        "id": task_id_for_run,
+                    }),
+                );
+                super::subagent_runs::finish(
+                    &task_id_for_run,
+                    "cancelled",
+                    Some(full_text),
+                    None,
+                    Some(pt),
+                    Some(ct),
+                );
+            }
+            Err(e) => {
+                let _ = app.emit(
+                    "subagent-event",
+                    serde_json::json!({
+                        "event_type": "error",
+                        "id": task_id_for_run,
+                        "data": e.to_string(),
+                    }),
+                );
+                super::subagent_runs::finish(
+                    &task_id_for_run,
+                    "error",
+                    Some(full_text),
+                    Some(e.to_string()),
+                    Some(pt),
+                    Some(ct),
+                );
+            }
+        }
     });
 
-    let _ = agent.run(&task).await;
-    let _ = forwarder.await;
+    Ok(task_id)
+}
 
-    Ok(())
+/// 列出子代理运行态（15.3b）：desktop 内嵌运行（本注册表）+ cross-process
+/// （task_registry，15.3a 的 usage/result_ref 列）。shared 模式下内嵌表
+/// 恒空，跨进程面仍可见 daemon 派生的任务。
+#[tauri::command]
+pub async fn subagents_list() -> Result<Vec<serde_json::Value>, String> {
+    let mut items: Vec<serde_json::Value> = super::subagent_runs::list()
+        .into_iter()
+        .map(|run| {
+            serde_json::json!({
+                "id": run.id,
+                "kind": "inline",
+                "role": run.agent_name,
+                "status": run.status,
+                "prompt": run.task,
+                "result": run.result,
+                "error": run.error,
+                "tokens_prompt": run.tokens_prompt,
+                "tokens_completion": run.tokens_completion,
+                "started_at": run.started_at,
+                "finished_at": run.finished_at,
+                "result_ref": serde_json::Value::Null,
+            })
+        })
+        .collect();
+    // cross-process 读独立 SQLite（阻塞）→ spawn_blocking。
+    let cross = tokio::task::spawn_blocking(dtcloud_code_core::subagent_state::from_registry)
+        .await
+        .map_err(|e| format!("subagent snapshot join failed: {e}"))?;
+    for snap in cross {
+        items.push(serde_json::to_value(&snap).map_err(|e| e.to_string())?);
+    }
+    Ok(items)
+}
+
+/// 取消一个子代理：desktop 内嵌走 cancel token；cross-process（uuid 形态）
+/// 走 15.2a 的取消标记文件（task-run 轮询后自行取消）。
+#[tauri::command]
+pub async fn subagent_cancel(id: String) -> Result<bool, String> {
+    if super::subagent_runs::cancel(&id) {
+        return Ok(true);
+    }
+    // uuid 形态视为 cross-process 任务；非 uuid（"sub-<millis>" 之外的
+    // 外来输入）直接拒绝——标记路径拼自调用方输入。
+    if uuid::Uuid::parse_str(&id).is_err() {
+        return Ok(false);
+    }
+    let marker = dtcloud_code_core::task_dispatcher::cancel_marker_path(&id)
+        .map_err(|e| format!("task queue unavailable: {e}"))?;
+    tokio::task::spawn_blocking(move || {
+        dtcloud_code_core::task_dispatcher::write_event_atomic(&marker, "cancelled")
+    })
+    .await
+    .map_err(|e| format!("cancel marker join failed: {e}"))?
+    .map_err(|e| format!("Failed to write cancel marker: {e}"))?;
+    Ok(true)
 }
 
 /// 列出可用的子智能体类型。

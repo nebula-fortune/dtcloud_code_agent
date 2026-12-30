@@ -329,7 +329,51 @@ export const tauriListSubagents = () =>
   invoke<Array<Record<string, unknown>>>("list_subagents");
 
 export const tauriSubagentRun = (agentName: string, task: string) =>
-  invoke<void>("subagent_run", { agentName, task });
+  invoke<string>("subagent_run", { agentName, task });
+
+// ── 子代理运行态（15.3b：与 15.3a 的 SubagentSnapshot 快照同构）──
+export interface SubagentSnapshot {
+  id: string;
+  /** inline = desktop 内嵌运行；cross_process = task_registry 任务 */
+  kind: "inline" | "cross_process";
+  role: string;
+  status: "running" | "pending" | "done" | "cancelled" | "blocked" | "error" | string;
+  prompt: string;
+  result: string | null;
+  error?: string | null;
+  tokens_prompt: number | null;
+  tokens_completion: number | null;
+  session_id?: string | null;
+  started_at?: string | null;
+  last_activity?: string | null;
+  finished_at?: string | null;
+  result_ref?: string | null;
+}
+
+export const tauriSubagentsList = () =>
+  invoke<SubagentSnapshot[]>("subagents_list");
+
+export const tauriSubagentCancel = (id: string) =>
+  invoke<boolean>("subagent_cancel", { id });
+
+/** `subagent-event` 事件负载（Rust 侧 emit JSON 对象——
+ * 历史上前端把它当 string 收，G3 契约错位已修正）。 */
+export interface SubagentEventPayload {
+  event_type: "start" | "text" | "done" | "error" | "cancelled";
+  id: string;
+  agent?: string;
+  task?: string;
+  data?: string;
+  result?: string;
+}
+
+export function isSubagentEventPayload(value: unknown): value is SubagentEventPayload {
+  if (typeof value !== "object" || value === null) return false;
+  const v = value as Record<string, unknown>;
+  if (typeof v.id !== "string") return false;
+  const known = ["start", "text", "done", "error", "cancelled"];
+  return typeof v.event_type === "string" && known.includes(v.event_type);
+}
 
 // ── Skills ──
 export const tauriListSkills = () =>
@@ -536,8 +580,15 @@ export function onTaskEvent(handler: (event: unknown) => void): Promise<Unlisten
   return listen<unknown>("task-event", (e) => handler(e.payload));
 }
 
-export function onSubagentEvent(handler: (data: string) => void): Promise<UnlistenFn> {
-  return listen<string>("subagent-event", (e) => handler(e.payload));
+export function onSubagentEvent(handler: (data: SubagentEventPayload) => void): Promise<UnlistenFn> {
+  return listen<unknown>("subagent-event", (e) => {
+    // 负载不符合契约时记录并忽略，不做类型断言硬转（同 TasksPanel 范式）。
+    if (isSubagentEventPayload(e.payload)) {
+      handler(e.payload);
+    } else {
+      console.warn("[tauri] 忽略非法 subagent-event 负载:", e.payload);
+    }
+  });
 }
 
 export function onFigmaEvent(handler: (event: PanelStreamEvent) => void): Promise<UnlistenFn> {

@@ -319,7 +319,20 @@
       "done": "已完成",
       "error": "失败"
     },
-    "empty": "暂无任务"
+    "empty": "暂无任务",
+    "subagents": {
+      "header": "子代理",
+      "empty": "暂无子代理运行",
+      "cancel": "取消子代理 {{id}}",
+      "status": {
+        "running": "运行中",
+        "pending": "排队中",
+        "done": "完成",
+        "cancelled": "已取消",
+        "blocked": "等待审批",
+        "error": "失败"
+      }
+    }
   },
   "agent": {
     "title": "智能体",
