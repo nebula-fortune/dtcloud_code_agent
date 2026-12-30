@@ -21,6 +21,7 @@ describe("navItems registry", () => {
       "rules",
       "memories",
       "automations",
+      "subagents",
       "mcp",
       "settings",
       "tools",

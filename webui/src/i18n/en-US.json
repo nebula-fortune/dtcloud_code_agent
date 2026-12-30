@@ -32,7 +32,8 @@
     "chat": "Chat",
     "more": "More",
     "diff": "Changes",
-    "review": "Review"
+    "review": "Review",
+    "subagents": "Subagents"
   },
   "titleBar": {
     "toggleSidebar": "Toggle sidebar",

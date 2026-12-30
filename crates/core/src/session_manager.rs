@@ -184,6 +184,23 @@ impl SessionManager {
         Ok(arc)
     }
 
+    /// 取消一个后台子代理（15.3b WebUI 取消端点落点）：遍历各会话注册表。
+    /// 返回是否命中 inline 运行；false 时调用方可回退 cross-process 标记。
+    pub async fn cancel_subagent(&self, id: &str) -> bool {
+        let registries: Vec<Arc<std::sync::Mutex<crate::agent::bg_children::BgChildren>>> = {
+            let state = self.state.lock().await;
+            state.bg_children.values().cloned().collect()
+        };
+        for reg in registries {
+            if let Ok(mut reg) = reg.lock() {
+                if reg.cancel(id) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// 子代理运行态统一快照（15.3a）：inline 后台（各会话注册表）+
     /// cross-process（task_registry 全量）。运行中的会话照样可读——
     /// 注册表 Arc 已脱离 Agent 锁。

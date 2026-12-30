@@ -182,3 +182,20 @@ export const httpModelTransport: ModelTransport = {
   switchModel: (name) => postJson<{ message?: string }>("/api/model/switch", { model: name })
     .then((data) => data.message ?? ""),
 };
+
+
+// 子代理运行态（15.3b）：serve `/api/subagents*`（session cookie 鉴权）。
+import type { SubagentsTransport } from "@dtcloud/shared-ui/components/panels/SubagentsPanel";
+import type { SubagentSnapshotView } from "@dtcloud/shared-ui/components/panels/SubagentsPanel";
+
+export const httpSubagentsTransport: SubagentsTransport = {
+  list: () =>
+    jsonFetch<{ subagents?: SubagentSnapshotView[] }>("/api/subagents").then(
+      (data) => data.subagents ?? [],
+    ),
+  cancel: (id: string) =>
+    jsonFetch<{ cancelled?: boolean }>("/api/subagents/cancel", {
+      method: "POST",
+      body: JSON.stringify({ id }),
+    }).then((data) => data.cancelled === true),
+};

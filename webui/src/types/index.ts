@@ -32,5 +32,6 @@ export type SidebarPanel =
   | "mcp"
   | "tools"
   | "automations"
+  | "subagents"
   | "settings"
   | "sessions";

@@ -571,6 +571,7 @@ fn build_app_with_auth(state: AppState, require_auth: bool) -> axum::Router {
     let api = axum::Router::new()
         .route("/api/health", get(health))
         .route("/api/subagents", get(subagents_handler))
+        .route("/api/subagents/cancel", post(subagents_cancel_handler))
         .route("/api/chat", post(chat_handler))
         .route("/api/chat/stream", post(chat_stream_handler))
         .route("/api/chat/regenerate", post(chat_regenerate_handler))
@@ -713,6 +714,36 @@ async fn health() -> axum::Json<serde_json::Value> {
         "status": "ok",
         "version": env!("CARGO_PKG_VERSION")
     }))
+}
+
+/// POST /api/subagents/cancel：取消一个后台子代理（15.3b）。
+/// 先试 inline（各会话注册表），未命中且 id 为 uuid 形态时落 15.2a 的
+/// 取消标记文件（task-run 轮询后自行取消）。
+async fn subagents_cancel_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    body: axum::Json<serde_json::Value>,
+) -> axum::Json<serde_json::Value> {
+    let id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    if id.is_empty() {
+        return axum::Json(serde_json::json!({ "cancelled": false, "reason": "missing id" }));
+    }
+    if state.manager.cancel_subagent(id).await {
+        return axum::Json(serde_json::json!({ "cancelled": true }));
+    }
+    // cross-process：uuid 校验后写取消标记（路径拼自调用方输入）。
+    if uuid::Uuid::parse_str(id).is_ok() {
+        let marker = dtcloud_code_core::task_dispatcher::cancel_marker_path(id);
+        if let Ok(marker) = marker {
+            let written = tokio::task::spawn_blocking(move || {
+                dtcloud_code_core::task_dispatcher::write_event_atomic(&marker, "cancelled")
+            })
+            .await
+            .map(|res| res.is_ok())
+            .unwrap_or(false);
+            return axum::Json(serde_json::json!({ "cancelled": written }));
+        }
+    }
+    axum::Json(serde_json::json!({ "cancelled": false, "reason": "unknown subagent" }))
 }
 
 /// GET /api/subagents：子代理运行态统一快照（15.3a）。
